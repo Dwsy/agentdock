@@ -171,8 +171,8 @@ func (svc *Service) readFileWSL(ctx context.Context, request ReadRequest, select
 		return nil, err
 	}
 	content, _ := loaded["content"].(string)
-	maxBytes := boundedInt(intValue(request.MaxBytes, 262144), 262144, 1, maxTextOutputBytes)
-	sliced, meta := sliceText(content, intValue(request.StartLine, 1), intValue(request.EndLine, 0), maxBytes)
+	maxBytes, maxLines := readOutputCaps(request.MaxBytes)
+	sliced, meta := sliceTextCapped(content, intValue(request.StartLine, 1), intValue(request.EndLine, 0), maxBytes, maxLines)
 	result := Result{
 		"path":        path,
 		"content":     sliced,
@@ -192,6 +192,7 @@ func (svc *Service) readFileWSL(ctx context.Context, request ReadRequest, select
 	if meta.TruncatedReason != "" {
 		result["truncated_reason"] = meta.TruncatedReason
 	}
+	svc.applyRTKReadFilter(ctx, result)
 	return addFileRuntimeResult(result, selection), nil
 }
 
@@ -236,6 +237,6 @@ func (svc *Service) searchTextWSL(ctx context.Context, request SearchRequest, se
 		"include_globs":   includeGlobs,
 		"exclude_globs":   append([]string(nil), request.ExcludeGlobs...),
 		"context_lines":   boundedInt(intValue(request.ContextLines, 0), 0, 0, 20),
-		"max_results":     boundedInt(intValue(request.MaxResults, 100), 100, 1, 1000),
+		"max_results":     boundedInt(intValue(request.MaxResults, 20), 20, 1, 1000),
 	})
 }

@@ -1,14 +1,13 @@
 package command
 
 import (
-	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
 
 	"github.com/uvwt/agentdock/internal/config"
+	"github.com/uvwt/agentdock/internal/rtk"
 )
 
 // RTK integration mirrors Alma's best-practice behaviour: a set of safe,
@@ -38,46 +37,16 @@ var rtkCompositeRe = regexp.MustCompile(`[|&;` + "`" + `$(){}]`)
 var rtkEnvAssignmentRe = regexp.MustCompile(`^[A-Za-z_]\w*=`)
 var rtkQuotedAssignmentRe = regexp.MustCompile(`["'\\]`)
 
-var rtkBinaryDir string
-var rtkBinaryDirResolved bool
-
-// findRTK locates the rtk executable. It checks PATH and the usual install
-// locations, preferring an already-resolved result.
+// findRTK locates the rtk executable. Resolution lives in internal/rtk so the
+// command rewriter and the read_file filter share one lookup rule.
 func findRTK() string {
-	if rtkBinaryDirResolved {
-		return rtkBinaryDir
-	}
-	rtkBinaryDirResolved = true
-	if path, err := exec.LookPath("rtk"); err == nil {
-		rtkBinaryDir = path
-		return rtkBinaryDir
-	}
-	home, _ := os.UserHomeDir()
-	candidates := []string{}
-	if home != "" {
-		candidates = append(candidates,
-			filepath.Join(home, ".local", "bin", "rtk"),
-			filepath.Join(home, ".cargo", "bin", "rtk"),
-		)
-	}
-	candidates = append(candidates, "/usr/local/bin/rtk", "/opt/homebrew/bin/rtk")
-	for _, p := range candidates {
-		if info, err := os.Stat(p); err == nil && !info.IsDir() {
-			rtkBinaryDir = p
-			return rtkBinaryDir
-		}
-	}
-	return ""
+	return rtk.Binary()
 }
 
 // rtkPrefix returns the literal prefix Alma uses to route a command through
 // rtk, e.g. `/opt/homebrew/bin/rtk ` (bash) or empty when unavailable.
 func rtkPrefix() string {
-	p := findRTK()
-	if p == "" {
-		return ""
-	}
-	return p + " "
+	return rtk.Prefix()
 }
 
 // splitCommandHead returns the leading env-assignment prefix and the first
@@ -159,8 +128,5 @@ func isBashShell(shell string) bool {
 
 // rtkDBPath returns the path used for RTK_DB_PATH so rtk records its savings.
 func rtkDBPath(cfg config.Config) string {
-	if cfg.AgentDockHome == "" {
-		return ""
-	}
-	return filepath.Join(cfg.AgentDockHome, "rtk-tracking.db")
+	return rtk.DBPath(cfg.AgentDockHome)
 }

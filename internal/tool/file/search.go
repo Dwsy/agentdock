@@ -87,7 +87,7 @@ func (svc *Service) SearchText(ctx context.Context, request SearchRequest) (Resu
 		IncludeHidden:  request.IncludeHidden,
 		IncludeGlobs:   includeGlobs,
 		ExcludeGlobs:   append([]string(nil), request.ExcludeGlobs...),
-		MaxResults:     boundedInt(intValue(request.MaxResults, 100), 100, 1, 1000),
+		MaxResults:     boundedInt(intValue(request.MaxResults, 20), 20, 1, 1000),
 		ContextLines:   boundedInt(intValue(request.ContextLines, 0), 0, 0, 20),
 	}
 	if result, available, err := svc.searchTextRG(ctx, p, opts); available {

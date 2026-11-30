@@ -23,7 +23,7 @@ func newWSLHelperRuntimeTestService(t *testing.T) *Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(ws, nil, func(string, map[string]string) ([]string, error) {
+	return New(nil, ws, nil, func(string, map[string]string) ([]string, error) {
 		return os.Environ(), nil
 	})
 }

@@ -430,8 +430,8 @@ func StartCommandWithTTY(ctx context.Context, build CommandFactory, timeout time
 		StartedAt: time.Now(), Done: make(chan struct{}), exitCode: -1,
 		Terminal: "pipes",
 	}
-	stdout := sessionOutputWriter{session: s}
-	stderr := sessionOutputWriter{session: s, stderr: true}
+	stdout := &sessionOutputWriter{session: s}
+	stderr := &sessionOutputWriter{session: s, stderr: true}
 
 	var runner commandRunner
 	usedInteractive := false
@@ -619,9 +619,10 @@ func (s *Session) snapshot(status string, maxBytes int, advance bool) Snapshot {
 type sessionOutputWriter struct {
 	session *Session
 	stderr  bool
+	ansi    ansiState
 }
 
-func (w sessionOutputWriter) Write(data []byte) (int, error) {
+func (w *sessionOutputWriter) Write(data []byte) (int, error) {
 	s := w.session
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -630,7 +631,8 @@ func (w sessionOutputWriter) Write(data []byte) (int, error) {
 	if w.stderr {
 		dst = &s.stderr
 	}
-	n, err := dst.Write(data)
+	w.ansi.writePlain(dst, data)
+	n := len(data)
 	if w.stderr {
 		s.stderrTotalBytes += n
 		dropped := trimBuffer(dst, 4*1024*1024)
@@ -642,7 +644,7 @@ func (w sessionOutputWriter) Write(data []byte) (int, error) {
 		s.stdoutDroppedBytes += dropped
 		s.stdoutCursor = adjustCursorAfterDrop(s.stdoutCursor, dropped)
 	}
-	return n, err
+	return n, nil
 }
 
 // tailTruncation 是保留尾部的裁剪结果。Spilled 表示有内容被丢弃，

@@ -18,6 +18,66 @@ type textMeta struct {
 }
 
 func sliceText(content string, startLine, endLine, maxBytes int) (string, textMeta) {
+	return sliceTextCapped(content, startLine, endLine, maxBytes, 0)
+}
+
+// countReturnedLines 统计一段文本会占用多少行号：
+// 结尾换行不额外占一行，与 read_file 返回的行范围口径一致。
+func countReturnedLines(value string) int {
+	if value == "" {
+		return 0
+	}
+	lines := strings.Count(value, "\n")
+	if !strings.HasSuffix(value, "\n") {
+		lines++
+	}
+	return lines
+}
+
+// headCap 是「行数或字节先到为准」的裁剪结果，Reason 记录真正先命中的那个上限。
+type headCap struct {
+	Text   string
+	Lines  int
+	Reason string
+}
+
+// capHead 单趟扫描，同时判断行数与字节上限，先命中者生效并记录原因，绝不留半行。
+// 仅当首行单独超过 maxBytes 时才退化为按 UTF-8 边界截断该行，避免返回空内容。
+func capHead(value string, maxBytes, maxLines int) headCap {
+	if value == "" {
+		return headCap{}
+	}
+	if maxLines <= 0 && maxBytes <= 0 {
+		return headCap{Text: value, Lines: countReturnedLines(value)}
+	}
+	pos, lineNo, used := 0, 0, 0
+	for pos < len(value) {
+		nl := strings.IndexByte(value[pos:], '\n')
+		lineEnd, consume := len(value), len(value)-pos
+		if nl >= 0 {
+			lineEnd = pos + nl
+			consume = nl + 1
+		}
+		if maxLines > 0 && lineNo+1 > maxLines {
+			return headCap{Text: value[:pos], Lines: lineNo, Reason: "max_lines"}
+		}
+		if maxBytes > 0 && used+consume > maxBytes {
+			if lineNo == 0 {
+				// 首行就超过字节预算：截到 UTF-8 边界，报一行，否则模型拿到空内容无从续读。
+				kept := textutil.SafeTruncateString(value[pos:lineEnd], maxBytes).Text
+				return headCap{Text: kept, Lines: 1, Reason: "max_bytes"}
+			}
+			return headCap{Text: value[:pos], Lines: lineNo, Reason: "max_bytes"}
+		}
+		used += consume
+		lineNo++
+		pos += consume
+	}
+	return headCap{Text: value, Lines: lineNo}
+}
+
+// sliceTextCapped 按 startLine/endLine 取片段，再按「maxLines 行或 maxBytes 字节先到为准」裁剪。
+func sliceTextCapped(content string, startLine, endLine, maxBytes, maxLines int) (string, textMeta) {
 	if startLine < 1 {
 		startLine = 1
 	}
@@ -54,25 +114,18 @@ func sliceText(content string, startLine, endLine, maxBytes int) (string, textMe
 	if !hasEnd || endLine == total {
 		endByte = len(content)
 	}
-	requested := content[startByte:endByte]
-	selected := requested
+	capped := capHead(content[startByte:endByte], maxBytes, maxLines)
 	meta := textMeta{Start: startLine, End: endLine, Total: total}
-	if maxBytes > 0 && len(requested) > maxBytes {
-		truncated := textutil.SafeTruncateString(requested, maxBytes)
-		selected = truncated.Text
-		returnedLines := strings.Count(selected, "\n") + 1
-		if selected == "" {
-			returnedLines = 0
-		}
-		meta.End = startLine + returnedLines - 1
+	if capped.Reason != "" {
+		meta.Truncated = true
+		meta.TruncatedReason = capped.Reason
+		meta.End = startLine + capped.Lines - 1
 		if meta.End < startLine {
 			meta.End = startLine
 		}
 		meta.NextStartLine = meta.End + 1
-		meta.Truncated = true
-		meta.TruncatedReason = "max_bytes"
 	}
-	return selected, meta
+	return capped.Text, meta
 }
 
 func truncateString(value string, maxBytes int) string {

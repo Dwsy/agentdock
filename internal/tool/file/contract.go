@@ -38,7 +38,7 @@ func InputSchema(name string) (map[string]any, bool) {
 		AddRuntimeProperties(props)
 		props["start_line"] = intProp("1-based start line.")
 		props["end_line"] = intProp("Inclusive end line.")
-		props["max_bytes"] = boundedIntProp("Maximum output bytes. Defaults to 262144 and is capped at 4194304.", 1, MaxTextOutputBytes)
+		props["max_bytes"] = boundedIntProp("Maximum output bytes. Defaults to 51200 and is capped at 4194304. Output is also limited to 2000 lines by default; a larger max_bytes lifts the line limit.", 1, MaxTextOutputBytes)
 		required = []string{"path"}
 	case ToolListDir:
 		props["path"] = stringProp(PathDescription("Host directory path. Relative paths resolve from ~/AgentDock."))
@@ -62,7 +62,7 @@ func InputSchema(name string) (map[string]any, bool) {
 		props["glob"] = stringProp("Single include glob relative to path. * stays within one path segment; ** crosses directories.")
 		props["exclude_globs"] = map[string]any{"type": "array", "description": "Exclude glob patterns relative to path, using the same * and ** semantics as include_globs.", "items": map[string]any{"type": "string"}}
 		props["context_lines"] = boundedIntProp("Context lines around each match. Capped at 20.", 0, 20)
-		props["max_results"] = boundedIntProp("Maximum matches. Defaults to 100 and is capped at 1000.", 1, 1000)
+		props["max_results"] = boundedIntProp("Maximum matches. Defaults to 20 and is capped at 1000.", 1, 1000)
 		required = []string{"query"}
 	case ToolFileEdit:
 		props["action"] = map[string]any{"type": "string", "description": "File edit action.", "enum": []string{"replace", "patch", "add", "delete", "move"}}
@@ -108,6 +108,9 @@ func OutputSchema(name string) (map[string]any, bool) {
 		props["end_line"] = intProp("Returned end line.")
 		props["next_start_line"] = intProp("Next line to read when output was truncated.")
 		props["total_lines"] = intProp("Total line count.")
+		props["rtk_filtered"] = boolProp("Whether RTK compressed the returned content.")
+		props["rtk_level"] = stringProp("RTK read filter level applied to the content.")
+		props["rtk_saved_bytes"] = intProp("Bytes saved by the RTK filter.")
 	case ToolListDir:
 		props["path"] = stringProp("Listed Host directory path. Relative paths resolve from ~/AgentDock.")
 		props["engine"] = stringProp("Directory listing engine used: fd or go_fallback.")

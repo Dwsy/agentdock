@@ -16,7 +16,7 @@ func newFileTestService(t *testing.T) (*Service, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(ws, nil, nil), root
+	return New(nil, ws, nil, nil), root
 }
 
 func decodeFileTestRequest[T any](input any) (T, error) {

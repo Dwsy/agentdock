@@ -33,7 +33,7 @@ func newWSLPatchIntegrationService(t *testing.T) (*Service, fileRuntimeSelection
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := New(ws, nil, func(string, map[string]string) ([]string, error) {
+	service := New(nil, ws, nil, func(string, map[string]string) ([]string, error) {
 		return os.Environ(), nil
 	})
 	selection := fileRuntimeSelection{Runtime: "wsl"}

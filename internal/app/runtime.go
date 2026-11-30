@@ -13,6 +13,7 @@ import (
 	"github.com/uvwt/agentdock/internal/config"
 	"github.com/uvwt/agentdock/internal/envstore"
 	"github.com/uvwt/agentdock/internal/evolution"
+	"github.com/uvwt/agentdock/internal/health"
 	"github.com/uvwt/agentdock/internal/manualllm"
 	mcpclient "github.com/uvwt/agentdock/internal/mcp/client"
 	"github.com/uvwt/agentdock/internal/observability"
@@ -67,6 +68,7 @@ type Runtime struct {
 	networkCapture *observability.CaptureStore
 	artifacts      publicartifacts.Store
 	tracing        *observability.Tracing
+	health         *health.Collector
 	resourceOnce   sync.Once
 	resourceSvc    *resourcelibrary.Service
 	resourceErr    error
@@ -119,6 +121,7 @@ func NewRuntime(cfg config.Config) (*Runtime, error) {
 		toolNames: toolNames, toolValidators: toolValidators, toolProfiles: toolProfiles,
 		observer:   observability.NewRecorder(observability.DefaultRecentCapacity, filepath.Join(cfg.AgentDockHome, "analytics-state.json")),
 		events:     observability.NewEventBus(),
+		health:     health.NewCollector(),
 		commandCtx: commandCtx, commandCancel: commandCancel,
 	}
 	runtime.command = toolcommand.New(func() config.Config { return runtime.cfg }, ws, envs, func(ctx context.Context, skillRef string) (toolcommand.SkillLease, error) {

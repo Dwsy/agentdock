@@ -2,12 +2,15 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/uvwt/agentdock/internal/buildinfo"
 	"github.com/uvwt/agentdock/internal/config"
+	"github.com/uvwt/agentdock/internal/health"
 	mcpclient "github.com/uvwt/agentdock/internal/mcp/client"
 	"github.com/uvwt/agentdock/internal/observability"
 	toolmcp "github.com/uvwt/agentdock/internal/tool/mcp"
@@ -115,6 +118,47 @@ func (r *Runtime) RuntimeDiagnostics() Result {
 		"source":       runtimeAPISource,
 		"recent_calls": observability.ProjectDiagnostics(r.observer.RecentCalls()),
 	}
+}
+
+// RuntimeHealth 按需采集宿主机健康快照（10s 本地内存缓存 + singleflight 防击穿 + 2s 采样硬超时）。
+// 采集失败或超时直接返回结构化错误，供控制面与前端优雅降级，不影响心跳保活链路。
+func (r *Runtime) RuntimeHealth(ctx context.Context, force bool) (Result, error) {
+	collector := r.health
+	if collector == nil {
+		collector = health.NewCollector()
+	}
+	snapshot, err := collector.Snapshot(ctx, force)
+	if err != nil {
+		if errors.Is(err, health.ErrTimeout) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, &ToolError{
+				Code:      "HEALTH_TIMEOUT",
+				Message:   "health snapshot timed out",
+				Category:  "timeout",
+				Retryable: true,
+			}
+		}
+		return nil, &ToolError{
+			Code:      "HEALTH_COLLECTION_FAILED",
+			Message:   fmt.Sprintf("collect health snapshot: %v", err),
+			Category:  "internal",
+			Retryable: true,
+		}
+	}
+	result := Result{
+		"ok":             true,
+		"source":         runtimeAPISource,
+		"os":             snapshot.OS,
+		"cpu_percent":    snapshot.CPUPercent,
+		"memory":         snapshot.Memory,
+		"disk":           snapshot.Disk,
+		"uptime_seconds": snapshot.UptimeSeconds,
+		"collected_at":   snapshot.CollectedAt.UTC().Format(time.RFC3339),
+		"cached":         snapshot.Cached,
+	}
+	if snapshot.Load != nil {
+		result["load"] = snapshot.Load
+	}
+	return result, nil
 }
 
 // RuntimeOverview 是 Nexus/NexusDock Cloud 的轻量控制面投影。

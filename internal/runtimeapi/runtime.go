@@ -51,6 +51,12 @@ type DiagnosticsRuntime interface {
 	RuntimeDiagnostics() app.Result
 }
 
+// HealthRuntime 是增量只读能力：按需返回节点健康快照。
+// 保持它独立于 Runtime 主接口，让旧实现或测试替身明确返回“不支持”，避免强迫所有替身实现空方法。
+type HealthRuntime interface {
+	RuntimeHealth(ctx context.Context, force bool) (app.Result, error)
+}
+
 // CatalogRuntime 是桌面控制面板的只读能力：工具定义与规则扫描结果。
 // 它不参与 MCP 工具契约，也不从 Nexus 暴露。
 type CatalogRuntime interface {
@@ -203,6 +209,7 @@ type ResourceLibraryRuntime interface {
 }
 
 const ResourceLibraryPath = "/internal/runtime/resource-library"
+const HealthPath = "/internal/runtime/health"
 
 // PluginManageRuntime is the optional Plugin management capability.
 type PluginManageRuntime interface {

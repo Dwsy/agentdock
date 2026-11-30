@@ -18,6 +18,7 @@ import {
   AlertTriangle,
   Settings2,
   Terminal,
+  ShieldCheck,
   Share2,
   Globe,
   Image as ImageIcon,
@@ -49,6 +50,7 @@ import PublishedPage from './pages/Published';
 import CapabilitiesPage from './pages/Capabilities';
 import ConfigPage from './pages/Config';
 import ManualLLMPage from './pages/ManualLLM';
+import PrivacyPage from './pages/Privacy';
 import RemoteAccessPage from './pages/RemoteAccess';
 import DashboardBackground from './components/DashboardBackground';
 import { Panel } from './ui';
@@ -98,6 +100,7 @@ const NAV = [
   { id: 'tasks', label: '任务与告警', icon: ListChecks, group: '管理' },
   { id: 'published', label: '文件发布', icon: Share2, group: '管理' },
   { id: 'manual_llm', label: '手动推理', icon: Terminal, group: '管理' },
+  { id: 'privacy', label: '隐私脱敏', icon: ShieldCheck, group: '管理' },
   { id: 'capabilities', label: '能力目录', icon: Boxes, group: '管理' },
   { id: 'config', label: '配置', icon: Settings2, group: '管理' },
   { id: 'remote', label: '远程访问', icon: Globe, group: '管理' },
@@ -116,6 +119,7 @@ const PAGE_KEYS: Record<PageId, readonly SnapshotKey[]> = {
   tasks: ['tasks'],
   published: ['artifacts'],
   manual_llm: [],
+  privacy: [],
   capabilities: ['catalog', 'skills', 'plugins', 'mcp'],
   config: [],
   remote: [],
@@ -387,6 +391,8 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
         return <PublishedPage data={artifacts} onRefresh={() => load(true)} />;
       case 'manual_llm':
         return <ManualLLMPage data={manualLLM} onRefresh={() => void load(true)} onOpenConfig={() => navigate('config')} />;
+      case 'privacy':
+        return <PrivacyPage />;
       case 'capabilities':
         return <CapabilitiesPage catalog={catalog} skills={skills} plugins={plugins} mcp={mcp} status={status} />;
       case 'config':
@@ -469,7 +475,7 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
       </aside>
 
       {/* 主内容：与悬浮侧栏留出同一外距 */}
-      <div className="app-main min-w-0">
+      <div className={`app-main min-w-0${page === 'traces' ? ' app-main-traces' : ''}`}>
         <header className="app-topbar glass-panel flex items-center gap-2 px-3 sm:px-4">
           <button
             ref={menuButtonRef}
@@ -520,7 +526,7 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
           </div>
         </header>
 
-        <main className="pb-10 pt-4">
+        <main className={page === 'traces' ? 'trace-main pt-4' : 'pb-10 pt-4'}>
           {error && (
             <div className="mb-4 flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-sm text-red-500">
               <AlertTriangle size={15} /> 最近一次刷新失败：{error}（展示的是上次成功的数据）

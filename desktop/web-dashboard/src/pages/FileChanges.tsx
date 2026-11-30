@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FolderTree, FolderGit2, Search, GitCompare, FileText, Columns2, ChevronDown, ChevronRight, Clock3, Copy, Check, ChartColumn } from 'lucide-react';
+import { FolderTree, FolderGit2, Search, GitCompare, FileText, Columns2, ChevronDown, ChevronRight, Clock3, ChartColumn } from 'lucide-react';
 import { api, type FileChanges as FileChangesData, type FileChange, type Tasks as TasksData } from '../api';
 import { Panel, SectionTitle, Badge, fmt, relTime } from '../ui';
 import HistoryChart from '../components/HistoryChart';
@@ -9,10 +9,12 @@ import FileTree from '../components/FileTree';
 import { buildProjectGroups } from '../lib/taskProjects';
 import { changeDisplayPath, fileChangeKey, groupChangesByProject, type ChangeProjectGroup } from '../lib/changeProjects';
 import DiffViewer from '../components/DiffViewer';
+import CopyButton, { FileNameCopy } from '../components/CopyButton';
 import MarkdownView from '../components/MarkdownView';
 import { fileDiffPreview } from '../lib/diffPreview';
 import { loadTraceDetail, traceChangeDiff, traceFileDiff } from '../lib/traceDetail';
 import { usePersistedState } from '../lib/usePersistedState';
+import { moveListSelection } from '../lib/listKeyboard';
 
 function isMarkdown(path: string) {
   return /\.(md|mdx)$/i.test(path);
@@ -20,7 +22,6 @@ function isMarkdown(path: string) {
 
 function FileDetail({ change }: { change: FileChange }) {
   const [tab, setTab] = usePersistedState<'diff' | 'render'>('file-detail-tab', 'diff');
-  const [copied, setCopied] = useState(false);
   const markdown = isMarkdown(change.path);
   // 批量预览在旧记录里每行都可能是同一段多文件 diff；Markdown 正文只能取
   // 当前选中文件的分节，否则会把别的文件新增行拼进来。
@@ -42,22 +43,12 @@ function FileDetail({ change }: { change: FileChange }) {
         ? ''
         : '该文件的 diff 分节中没有新增行，无法还原 Markdown 正文';
 
-  const copyPath = async () => {
-    try {
-      await navigator.clipboard.writeText(change.path);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // 剪贴板写入被拒绝时保持未复制状态，不能谎报成功。
-    }
-  };
-
   return (
     <div className="animate-fade-in">
       <div className="mb-3 flex flex-wrap items-start gap-3 rounded-xl border border-border/60 bg-card/40 p-3.5">
         <Badge className={change.action === 'create' ? 'bg-sky-500/10 text-sky-500' : change.action === 'delete' ? 'bg-red-500/10 text-red-500' : 'bg-violet-500/10 text-violet-500'}>{change.action}</Badge>
         <div className="min-w-0 flex-1">
-          <div className="break-all font-mono text-xs" title={change.path}>{change.path}</div>
+          <FileNameCopy path={change.path} displayPath={change.path} className="text-xs" />
           <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
             <span className="flex items-center gap-1"><Clock3 size={11} /> {relTime(change.started_at)}</span>
             <span>{change.tool}</span>
@@ -65,9 +56,7 @@ function FileDetail({ change }: { change: FileChange }) {
             {change.deletions != null && <span className="text-red-500">-{change.deletions}</span>}
           </div>
         </div>
-        <button onClick={copyPath} className="glass-control rounded-md p-1.5 text-muted-foreground" title="复制路径">
-          {copied ? <Check size={13} /> : <Copy size={13} />}
-        </button>
+        <CopyButton text={change.path} label="复制路径" />
       </div>
 
       <div className="mb-2 flex flex-wrap gap-1">
@@ -161,8 +150,13 @@ function ProjectGroupBlock({
   return (
     <div>
       <button
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-1 rounded-md py-1 pr-2 text-left text-xs text-muted-foreground hover:bg-muted/40"
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          setOpen((v) => !v);
+        }}
+        aria-expanded={open}
+        aria-keyshortcuts="ArrowUp ArrowDown"
+        className="flex w-full items-center gap-1 rounded-md py-1 pr-2 text-left text-xs text-muted-foreground hover:bg-muted/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         title={group.full || group.name}
       >
         {open ? <ChevronDown size={13} className="shrink-0" /> : <ChevronRight size={13} className="shrink-0" />}
@@ -239,22 +233,20 @@ export default function FileChanges({ data, tasks }: { data: FileChangesData; ta
           icon={FolderTree}
           title="文件变更明细"
           action={
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="glass-control flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5">
-                <Search size={14} aria-hidden="true" className="shrink-0 text-muted-foreground" />
-                <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="搜索文件路径" placeholder="搜索路径…" className="w-32 min-w-0 bg-transparent text-xs outline-none placeholder:text-muted-foreground sm:w-40" />
-              </div>
-              <button ref={statsButton} type="button" aria-haspopup="dialog" onClick={() => setStatsOpen(true)}
-                className="glass-control inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2">
-                <ChartColumn size={14} aria-hidden="true" /> 编辑统计
-              </button>
-            </div>
+            <button ref={statsButton} type="button" aria-haspopup="dialog" onClick={() => setStatsOpen(true)}
+              className="glass-control inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2">
+              <ChartColumn size={14} aria-hidden="true" /> 编辑统计
+            </button>
           }
         />
         <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,300px)_minmax(0,1fr)]">
           {/* 左：目录树 / 按任务项目分组 */}
           <div className="rounded-xl border border-border/60 bg-muted/10 p-2">
-            <div className="mb-2 flex flex-wrap items-center gap-1 px-1 pt-1">
+            <div className="glass-control mb-2 flex items-center gap-2 rounded-lg px-2.5 py-1.5">
+              <Search size={14} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+              <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="搜索文件路径" placeholder="搜索路径…" className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground" />
+            </div>
+            <div className="mb-2 flex flex-wrap items-center gap-1 px-1">
               {([['tree', '目录树', FolderTree], ['project', '按项目', FolderGit2]] as const).map(([key, label, Icon]) => (
                 <button
                   key={key}
@@ -269,16 +261,21 @@ export default function FileChanges({ data, tasks }: { data: FileChangesData; ta
                 {rangeLabel} · {fmt.format(filtered.length)} 条
               </span>
             </div>
-            {mode === 'tree' ? (
-              <FileTree changes={filtered} selected={selectedKey ?? undefined} onSelect={(c) => setSelectedId(fileChangeKey(c))} />
-            ) : (
-              <div className="scrollbar-thin max-h-[640px] space-y-1 overflow-auto pr-1">
-                {grouped.map((group) => (
-                  <ProjectGroupBlock key={group.key || '__unclassified__'} group={group} selectedId={selectedKey} onSelect={(c) => setSelectedId(fileChangeKey(c))} />
-                ))}
-                {grouped.length === 0 && <div className="py-12 text-center text-sm text-muted-foreground">没有文件</div>}
-              </div>
-            )}
+            <div role="group" aria-label="文件变更记录" onKeyDown={(event) => {
+              const key = moveListSelection(event);
+              if (key !== undefined) setSelectedId(key);
+            }} className="scrollbar-thin max-h-[640px] space-y-1 overflow-auto pr-1">
+              {mode === 'tree' ? (
+                <FileTree changes={filtered} selected={selectedKey ?? undefined} onSelect={(c) => setSelectedId(fileChangeKey(c))} />
+              ) : (
+                <>
+                  {grouped.map((group) => (
+                    <ProjectGroupBlock key={group.key || '__unclassified__'} group={group} selectedId={selectedKey} onSelect={(c) => setSelectedId(fileChangeKey(c))} />
+                  ))}
+                  {grouped.length === 0 && <div className="py-12 text-center text-sm text-muted-foreground">没有文件</div>}
+                </>
+              )}
+            </div>
           </div>
           {/* 右：详情 */}
           <div className="min-w-0">

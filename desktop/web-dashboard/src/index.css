@@ -391,6 +391,61 @@ html:has(.background-dialog[open]) {
   }
 }
 
+.trace-main {
+  padding-bottom: max(var(--shell-gap), env(safe-area-inset-bottom));
+}
+
+@media (min-width: 1024px) and (min-height: 560px) {
+  .app-main-traces {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
+
+  .app-main-traces > .app-topbar {
+    flex-shrink: 0;
+  }
+
+  .trace-main {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .trace-main > :not(.trace-workspace),
+  .trace-workspace > :not(.trace-columns) {
+    flex-shrink: 0;
+  }
+
+  .trace-workspace,
+  .trace-list-pane {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .trace-workspace,
+  .trace-columns,
+  .trace-list {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .trace-columns {
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .trace-list-pane > :first-child {
+    flex-shrink: 0;
+  }
+
+  .trace-list,
+  .trace-detail-pane,
+  .trace-detail-pane .trace-result {
+    max-height: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .app-sidebar,
   .app-overlay,
@@ -413,6 +468,47 @@ html:has(.background-dialog[open]) {
 
 .dark .code-token {
   color: var(--hls-dark, inherit);
+}
+
+/* Markdown 代码块沿用各预设的语法色相，并按仪表盘底色调整对比度。 */
+pre[data-code-highlight-preset='one'] {
+  --syntax-keyword: #a626a4;
+  --syntax-string: #2b7029;
+  --syntax-number: #815701;
+  --syntax-title: #285dc7;
+  --syntax-comment: #606269;
+  --syntax-variable: #b12f27;
+  --syntax-property: #b12f27;
+}
+
+.dark pre[data-code-highlight-preset='one'] {
+  --syntax-keyword: #d98bec;
+  --syntax-string: #98c379;
+  --syntax-number: #d69e6a;
+  --syntax-title: #61afef;
+  --syntax-comment: #a7acb5;
+  --syntax-variable: #f48c97;
+  --syntax-property: #f48c97;
+}
+
+pre[data-code-highlight-preset='catppuccin'] {
+  --syntax-keyword: #772dd0;
+  --syntax-string: #2b7020;
+  --syntax-number: #a34208;
+  --syntax-title: #1558cf;
+  --syntax-comment: #5d6076;
+  --syntax-variable: #b50d33;
+  --syntax-property: #1558cf;
+}
+
+.dark pre[data-code-highlight-preset='catppuccin'] {
+  --syntax-keyword: #cba6f7;
+  --syntax-string: #a6e3a1;
+  --syntax-number: #fab387;
+  --syntax-title: #89b4fa;
+  --syntax-comment: #a3aac2;
+  --syntax-variable: #f38ba8;
+  --syntax-property: #89b4fa;
 }
 
 /* highlight.js 精简主题（适配明暗双色） */

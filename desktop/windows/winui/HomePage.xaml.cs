@@ -56,6 +56,7 @@ public sealed partial class HomePage : Page
 
         var snapshot = await _runtime.GetSnapshotAsync(includeNexusConnection: true);
         var dashboard = await _runtime.GetDashboardAsync(snapshot);
+        var nexus = await _runtime.GetNexusConnectionSnapshotAsync();
         _snapshot = snapshot;
         var serviceLoaded = _snapshot.CoreRunning;
         var serviceHealthy = serviceLoaded && _snapshot.Healthy;
@@ -77,12 +78,8 @@ public sealed partial class HomePage : Page
             ApplyStatus(AgentDockStateDot, AgentDockState, UiText.Get("NeedsAttention"), CapabilityState.Attention);
         }
 
-        RemoteConnectionState.Text = !string.IsNullOrWhiteSpace(_snapshot.Nexus.Error)
-            ? UiText.Get("Unavailable")
-            : _snapshot.NexusConnected
-                ? UiText.Get("Connected")
-                : _snapshot.Nexus.Paired ? UiText.Get("NotConnected") : UiText.Get("NotConfigured");
-        RemoteConnectionDetail.Text = RemoteServiceDetail(_snapshot);
+        RemoteConnectionState.Text = NexusStateText(nexus);
+        RemoteConnectionDetail.Text = NexusDetail(nexus);
         RuntimeAction.Content = serviceLoaded ? UiText.Get("Stop") : UiText.Get("Start");
 
         RenderCapabilities(_snapshot.Settings);
@@ -95,17 +92,30 @@ public sealed partial class HomePage : Page
         }
     }
 
-    private static string RemoteServiceDetail(RuntimeSnapshot snapshot)
+    private static string NexusStateText(NexusConnectionSnapshot nexus)
     {
-        if (!string.IsNullOrWhiteSpace(snapshot.Nexus.Error)) return UiText.Get("Unavailable");
-        if (!snapshot.Nexus.Paired) return UiText.Get("NotConfigured");
+        if (!string.IsNullOrWhiteSpace(nexus.Nexus.Error)) return UiText.Get("Unavailable");
+        if (nexus.NexusConnected) return UiText.Get("Connected");
+        return nexus.Nexus.Paired ? UiText.Get("NotConnected") : UiText.Get("NotConfigured");
+    }
 
-        var endpoint = snapshot.Nexus.Endpoint.Trim().TrimEnd('/');
-        if (string.Equals(endpoint, "https://mcp.nexusdock.co", StringComparison.OrdinalIgnoreCase))
-        {
-            return $"{UiText.Get("OfficialService")} · nexusdock.co";
-        }
-        return $"{UiText.Get("SelfHostedService")} · {snapshot.Nexus.Endpoint}";
+    /// <summary>
+    /// 远程连接详情：默认那条 Nexus 的服务类型与地址。
+    /// 链接了多条时补一句数量，多条 Nexus 并行在线是当前支持的形态。
+    /// </summary>
+    private static string NexusDetail(NexusConnectionSnapshot nexus)
+    {
+        if (!string.IsNullOrWhiteSpace(nexus.Nexus.Error)) return UiText.Get("Unavailable");
+        if (!nexus.Nexus.Paired) return UiText.Get("NotConfigured");
+
+        var endpoint = nexus.Nexus.Endpoint.Trim().TrimEnd('/');
+        var detail = string.Equals(endpoint, NexusEndpoints.Official, StringComparison.OrdinalIgnoreCase)
+            ? $"{UiText.Get("OfficialService")} · nexusdock.co"
+            : $"{UiText.Get("SelfHostedService")} · {nexus.Nexus.Endpoint}";
+
+        return nexus.NexusServers.Count > 1
+            ? $"{detail} · {UiText.Format("NexusServerCount", nexus.NexusServers.Count)}"
+            : detail;
     }
 
     private void RenderCapabilities(ControlPanelSettings settings)

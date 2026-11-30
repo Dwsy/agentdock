@@ -974,4 +974,18 @@
   <data name="TunnelOriginUnhealthy" xml:space="preserve"><value>本地服务不可用</value></data>
   <data name="TunnelPublicUnreachable" xml:space="preserve"><value>隧道已连接，公网地址暂不可用</value></data>
   <data name="TunnelConnectionDetail" xml:space="preserve"><value>{0} · 活动连接 {1} · 自动恢复 {2} 次</value></data>
+  <data name="NexusAliasLabel" xml:space="preserve"><value>昵称（可选）</value></data>
+  <data name="NexusDefaultBadge" xml:space="preserve"><value>默认</value></data>
+  <data name="NexusSetDefault" xml:space="preserve"><value>设为默认</value></data>
+  <data name="NexusUnpair" xml:space="preserve"><value>解绑</value></data>
+  <data name="NexusUnpairConfirmTitle" xml:space="preserve"><value>解绑这条 Nexus 服务器？</value></data>
+  <data name="NexusUnpairConfirmMessage" xml:space="preserve"><value>解绑后，这台设备将不再连接到 {0}。</value></data>
+  <data name="NexusUnpairCompleted" xml:space="preserve"><value>已解绑。</value></data>
+  <data name="NexusDefaultApplied" xml:space="preserve"><value>已设为默认。</value></data>
+  <data name="NexusServerVersion" xml:space="preserve"><value>版本 {0}</value></data>
+  <data name="NexusServerCount" xml:space="preserve"><value>{0} 个 Nexus 服务器</value></data>
+  <data name="NexusOffline" xml:space="preserve"><value>离线</value></data>
+  <data name="NexusRuntimeUnavailable" xml:space="preserve"><value>无法连接本机 AgentDock 运行时。</value></data>
+  <data name="NexusOperationFailed" xml:space="preserve"><value>Nexus 操作失败。</value></data>
+  <data name="NexusServerIdRequired" xml:space="preserve"><value>请先选择一条 Nexus 服务器。</value></data>
 </root>

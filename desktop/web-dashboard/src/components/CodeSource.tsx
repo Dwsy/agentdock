@@ -1,5 +1,7 @@
 import { Fragment, useEffect, useState, type CSSProperties } from 'react';
 import type { ThemedToken } from '@pierre/highlights';
+import type { CodeHighlightPreset } from '../lib/codeHighlight';
+import { useCodeHighlight } from './CodeHighlightProvider';
 
 export function fileLanguage(path?: string) {
   const name = path?.split(/[\\/]/).pop()?.toLowerCase();
@@ -7,20 +9,23 @@ export function fileLanguage(path?: string) {
 }
 
 export function useCodeTokens(text: string, language?: string) {
-  const [highlight, setHighlight] = useState<{ text: string; language: string; lines: ThemedToken[][] }>();
+  const { preference: { enabled, preset } } = useCodeHighlight();
+  const [highlight, setHighlight] = useState<{ text: string; language: string; preset: CodeHighlightPreset; lines: ThemedToken[][] }>();
 
   useEffect(() => {
-    if (!text || !language) return;
+    if (!enabled || !text || !language) return;
     let active = true;
     import('../lib/highlightCode').then(({ highlightCode }) => {
       if (!active) return;
-      const lines = highlightCode(text, language);
-      if (lines) setHighlight({ text, language, lines });
+      const lines = highlightCode(text, language, preset);
+      if (lines) setHighlight({ text, language, preset, lines });
     }).catch(() => { /* Keep the original plaintext if the highlighter is unavailable. */ });
     return () => { active = false; };
-  }, [text, language]);
+  }, [enabled, text, language, preset]);
 
-  return highlight?.text === text && highlight.language === language ? highlight.lines : undefined;
+  return enabled && highlight?.text === text && highlight.language === language && highlight.preset === preset
+    ? highlight.lines
+    : undefined;
 }
 
 export function CodeTokens({ text, tokens }: { text: string; tokens?: ThemedToken[] }) {

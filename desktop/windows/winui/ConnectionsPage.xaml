@@ -29,6 +29,15 @@
                         </StackPanel>
                     </Grid>
                     <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="13,0,0,0"/>
+                    <StackPanel x:Name="NexusServerList"
+                                Padding="13,12"
+                                Spacing="10"
+                                Visibility="Collapsed"/>
+                    <Rectangle x:Name="NexusListDivider"
+                               Height="1"
+                               Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
+                               Margin="13,0,0,0"
+                               Visibility="Collapsed"/>
                     <Grid MinHeight="60" Padding="13,6" ColumnSpacing="16">
                         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                         <StackPanel Spacing="2" VerticalAlignment="Center">
@@ -46,29 +55,30 @@
                         <TextBox x:Name="SelfHostedEndpointTextBox" Visibility="Collapsed" PlaceholderText="https://nexus.example.com" TextChanged="SelfHostedEndpointTextBox_TextChanged"/>
                     </StackPanel>
                     <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="13,0,0,0"/>
-                    <StackPanel Padding="13,12" Spacing="10">
+                    <StackPanel x:Name="PairingForm" Padding="13,12,13,6" Spacing="10">
                         <TextBlock x:Name="PairingIntro" FontSize="11.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                        <TextBox x:Name="NexusAliasTextBox"/>
                         <PasswordBox x:Name="PairingCodeBox"/>
                         <HyperlinkButton x:Name="NexusDevicesLink"
                                          HorizontalAlignment="Left"
                                          Padding="0"
                                          FontSize="11.5"
                                          Click="NexusDevicesLink_Click"/>
-                        <Grid ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock x:Name="ConnectionActionStatus"
-                                       VerticalAlignment="Center"
-                                       FontSize="11.5"
-                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                            <Button x:Name="ConnectButton"
-                                    Grid.Column="1"
-                                    HorizontalAlignment="Right"
-                                    Click="ConnectButton_Click"/>
-                        </Grid>
                     </StackPanel>
+                    <Grid ColumnSpacing="8" Padding="13,0,13,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="ConnectionActionStatus"
+                                   VerticalAlignment="Center"
+                                   FontSize="11.5"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <Button x:Name="ConnectButton"
+                                Grid.Column="1"
+                                HorizontalAlignment="Right"
+                                Click="ConnectButton_Click"/>
+                    </Grid>
                 </StackPanel>
             </local:SectionCard>
 

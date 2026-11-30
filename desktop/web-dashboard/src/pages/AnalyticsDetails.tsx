@@ -3,8 +3,9 @@ import { ChevronDown, ChevronRight, Layers3, List } from 'lucide-react';
 import type { AnalyticsCall, CallAnalytics, CallFilters, CallGroup, CallMetrics } from '../api';
 import ListPagination from '../components/ListPagination';
 import { recordDateTime } from '../lib/recordTime';
-import { Badge, Panel, SectionTitle, compact, fmt, ms } from '../ui';
+import { Badge, Panel, SectionTitle, bytes, compact, fmt, ms } from '../ui';
 
+export const dataVolume = (value?: number | null) => value == null ? '—' : bytes(value);
 export const countLabel = (count: number) => count < 100_000 ? fmt.format(count) : compact(count);
 export function errorRate(errors: number, count: number) {
   if (!count) return '—';
@@ -37,6 +38,8 @@ const sortOptions = {
   count: { label: '次数', value: (row: CallMetrics) => row.count },
   failures: { label: '失败次数', value: (row: CallMetrics) => row.error_count },
   rate: { label: '失败率', value: (row: CallMetrics) => row.count ? row.error_count / row.count : 0 },
+  inputBytes: { label: '入参大小', value: (row: CallMetrics) => row.input_bytes ?? -1 },
+  outputBytes: { label: '结果大小', value: (row: CallMetrics) => row.output_bytes ?? -1 },
   input: { label: "输入 Token", value: (row: CallMetrics) => row.input_tokens },
   output: { label: "输出 Token", value: (row: CallMetrics) => row.output_tokens },
   changes: { label: "代码变更行数", value: (row: CallMetrics) => row.insertions + row.deletions },
@@ -60,18 +63,21 @@ export function CallBreakdown({ data, filters, applyFilters, dimension, onDimens
     const value = sortOptions[sort].value;
     return [...data[dimension]].sort((a, b) => value(b) - value(a) || b.count - a.count || a.key.localeCompare(b.key));
   }, [data, dimension, sort]);
-  const [expanded, setExpanded] = useState(false);
+  const [groupPage, setGroupPage] = useState(1);
   const limit = 12;
+  const pageCount = Math.ceil(rows.length / limit);
+  const page = Math.min(groupPage, Math.max(1, pageCount));
   const isStage = dimension === "by_stage";
+  const stageBytes = data.stage_byte_attribution === 'parent_call_once_per_stage';
+  const stageExcludedSorts = stageBytes ? ['input', 'output', 'changes'] : ['inputBytes', 'outputBytes', 'input', 'output', 'changes'];
   const isError = dimension === "by_error";
-  const isLimited = dimension === "by_client" || dimension === "by_task" || isError;
   return (
     <Panel className="min-w-0 p-3.5 sm:p-5">
       <SectionTitle icon={Layers3} title="调用分组" hint="点选分组筛选" />
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div role="group" aria-label="分组维度" className="flex flex-wrap gap-1">
           {dimensions.map(({ field, label }) => (
-            <button key={field} type="button" aria-pressed={field === dimension} onClick={() => { onDimension(field); setExpanded(false); if (field === "by_stage" && ["input", "output", "changes"].includes(sort)) onSort("count"); }}
+            <button key={field} type="button" aria-pressed={field === dimension} onClick={() => { onDimension(field); setGroupPage(1); if (field === "by_stage" && stageExcludedSorts.includes(sort)) onSort("count"); }}
               className={`min-h-8 rounded-lg px-2.5 text-xs font-medium ${field === dimension ? 'bg-primary/12 text-primary' : 'text-muted-foreground hover:bg-accent'}`}>
               {label}
             </button>
@@ -79,19 +85,18 @@ export function CallBreakdown({ data, filters, applyFilters, dimension, onDimens
         </div>
         <label className="flex items-center gap-2 text-xs text-muted-foreground">
           降序
-          <select value={sort} onChange={(event) => onSort(event.target.value as GroupSort)}
+          <select value={sort} onChange={(event) => { onSort(event.target.value as GroupSort); setGroupPage(1); }}
             className="glass-control h-9 rounded-lg bg-card px-2 text-xs text-foreground">
-            {Object.entries(sortOptions).filter(([key]) => !isStage || !["input", "output", "changes"].includes(key)).map(([key, option]) => <option key={key} value={key}>{option.label}</option>)}
+            {Object.entries(sortOptions).filter(([key]) => !isStage || !stageExcludedSorts.includes(key)).map(([key, option]) => <option key={key} value={key}>{option.label}</option>)}
           </select>
         </label>
       </div>
-      {isStage && <p className="mb-2 text-xs text-muted-foreground">按阶段执行次数统计。点选阶段会筛出包含它的整次调用。</p>}
-      {isLimited && rows.length === 20 && <p className="mb-2 text-xs text-muted-foreground">显示调用次数最多的 20 组。</p>}
+      {isStage && <p className="mb-2 text-xs text-muted-foreground">按阶段执行次数统计。点选阶段会筛出包含它的整次调用。{stageBytes && '每次调用的完整入参与结果大小在其每个不同阶段分别计一次。'}</p>}
       {dimension === "by_client" && <p className="mb-2 text-xs text-muted-foreground">User-Agent 取自调用入口，可能来自中继。</p>}
       {rows.length ? (
         <>
           <ul className="divide-y divide-border/60">
-            {(expanded ? rows : rows.slice(0, limit)).map((row) => {
+            {rows.slice((page - 1) * limit, page * limit).map((row) => {
               const patch = current.select(row);
               const entries = Object.entries(patch) as [keyof CallFilters, string][];
               const selected = entries.some(([, value]) => value) && entries.every(([key, value]) => (filters[key] ?? '') === value);
@@ -106,8 +111,9 @@ export function CallBreakdown({ data, filters, applyFilters, dimension, onDimens
                     <span>{countLabel(row.count)} 次</span>
                     {isError ? <span>占失败 {errorRate(row.count, data.totals.error_count)}</span> :
                       <span className={row.error_count ? "text-destructive" : undefined}>{countLabel(row.error_count)} 失败 · {errorRate(row.error_count, row.count)}</span>}
-                    <span title={`P50 ${ms(row.p50_duration_ms)} · P99 ${ms(row.p99_duration_ms)} · 平均 ${ms(row.avg_duration_ms)}`}>P95 {ms(row.p95_duration_ms)}</span>
-                    {!isStage && <span>Token {countLabel(row.input_tokens)} 入 / {countLabel(row.output_tokens)} 出</span>}
+                    <span title={`P50 ${ms(row.p50_duration_ms)} · P99 ${ms(row.p99_duration_ms)} · 平均 ${ms(row.avg_duration_ms)}`}>P95 {row.duration_percentiles_approximate && '≈'}{ms(row.p95_duration_ms)}</span>
+                    {(!isStage || stageBytes) && <span>入参 {dataVolume(row.input_bytes)} / 结果 {dataVolume(row.output_bytes)}</span>}
+                    {!isStage && <span>估算 Token {countLabel(row.input_tokens)} 入 / {countLabel(row.output_tokens)} 出</span>}
                     {!isStage && (row.insertions > 0 || row.deletions > 0 || sort === "changes") && <span>+{countLabel(row.insertions)} / −{countLabel(row.deletions)} 行</span>}
                   </span>
                 </>
@@ -126,10 +132,11 @@ export function CallBreakdown({ data, filters, applyFilters, dimension, onDimens
               );
             })}
           </ul>
-          {rows.length > limit && (
-            <button type="button" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)} className="mt-2 min-h-8 rounded-lg px-2 text-xs font-medium text-primary hover:bg-accent">
-              {expanded ? '收起分组' : `展开全部 ${fmt.format(rows.length)} 个分组`}
-            </button>
+          {pageCount > 1 && (
+            <div className="mt-2">
+              <ListPagination label="调用分组分页" page={page} pageCount={pageCount} canNext={page < pageCount}
+                onPrevious={() => setGroupPage(page - 1)} onNext={() => setGroupPage(page + 1)} />
+            </div>
           )}
         </>
       ) : <p className="text-sm text-muted-foreground">当前筛选下没有{current.label}数据。</p>}
@@ -171,8 +178,10 @@ function RecentCallRow({ call }: { call: AnalyticsCall }) {
   const details = [
     ['开始时间', recordDateTime(call.started_at)],
     ['完成时间', recordDateTime(call.completed_at)],
-    ['输入 Token', call.input_tokens === undefined ? '—' : fmt.format(call.input_tokens)],
-    ['输出 Token', call.output_tokens === undefined ? '—' : fmt.format(call.output_tokens)],
+    ['工具入参 JSON 大小', dataVolume(call.input_bytes)],
+    ['工具结果 JSON 大小', dataVolume(call.output_bytes)],
+    ['估算输入 Token', call.input_tokens === undefined ? '—' : fmt.format(call.input_tokens)],
+    ['估算输出 Token', call.output_tokens === undefined ? '—' : fmt.format(call.output_tokens)],
     ['代码变更', call.insertions === undefined && call.deletions === undefined ? '—' : `+${fmt.format(call.insertions ?? 0)} / −${fmt.format(call.deletions ?? 0)}`],
     ["User-Agent", call.user_agent],
     ['任务 ID', call.task_id],

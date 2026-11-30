@@ -145,20 +145,94 @@ public sealed class RuntimeService : IDisposable
         return dashboardUri;
     }
 
+    /// <summary>
+    /// 读取 Nexus 连接状态。运行时接口是多条 Nexus 的唯一权威来源：
+    /// <c>nexus</c> 是默认那条，<c>nexus_list</c> 是全部已链接的服务器。
+    /// 运行时不可达（Core 未启动或版本过旧）时退回本机凭据文件，
+    /// 至少保留「已配对」这一既有语义。
+    /// </summary>
     public async Task<NexusConnectionSnapshot> GetNexusConnectionSnapshotAsync(
         CancellationToken cancellationToken = default)
     {
-        var manifest = await ReadRuntimeManifestAsync(cancellationToken) ?? new RuntimeManifest();
-        var nexus = ReadNexusDeviceStatus(manifest);
-        if (!nexus.Paired || !string.IsNullOrWhiteSpace(nexus.Error))
+        var remote = await ReadRemoteNexusStateAsync(cancellationToken);
+        if (remote is not null)
         {
-            return new NexusConnectionSnapshot(nexus, false);
+            return new NexusConnectionSnapshot(remote.Nexus, remote.Connected)
+            {
+                NexusServers = remote.Servers,
+                ActiveNexusId = remote.ActiveNexusId
+            };
         }
 
-        var binaryPath = ResolveCoreBinaryPath(manifest);
-        var serviceStatus = await ReadCoreStatusAsync(binaryPath, cancellationToken);
-        var connected = serviceStatus?.NexusConnected == true;
-        return new NexusConnectionSnapshot(nexus, connected);
+        var manifest = await ReadRuntimeManifestAsync(cancellationToken) ?? new RuntimeManifest();
+        var nexus = ReadNexusDeviceStatus(manifest);
+        return new NexusConnectionSnapshot(nexus, false);
+    }
+
+    private sealed record RemoteNexusState(
+        NexusDeviceStatus Nexus,
+        bool Connected,
+        IReadOnlyList<NexusServerStatus> Servers,
+        string ActiveNexusId);
+
+    /// <summary>
+    /// 读取 <c>/internal/runtime/remote</c>。运行时不可达时返回 null，
+    /// 调用方据此退回本机凭据文件。
+    /// </summary>
+    private async Task<RemoteNexusState?> ReadRemoteNexusStateAsync(
+        CancellationToken cancellationToken)
+    {
+        var uri = await CreateRuntimeApiUriAsync("/internal/runtime/remote", cancellationToken);
+        if (uri is null)
+        {
+            return null;
+        }
+
+        var payload = await ReadRuntimeApiAsync<NexusRemotePayload>(
+            uri,
+            ReadBearerToken(),
+            cancellationToken);
+        if (payload is null)
+        {
+            return null;
+        }
+
+        var servers = payload.NexusList ?? new List<NexusServerStatus>();
+        var active = servers.FirstOrDefault(server => server.Active);
+        var legacy = payload.Nexus;
+
+        // 默认那条以列表为准；列表为空时才用单对象视图（运行时较旧时只有它）。
+        var device = active is not null
+            ? new NexusDeviceStatus(
+                true,
+                active.Endpoint,
+                active.NodeId,
+                active.DeviceId,
+                active.DeviceTokenStored)
+            : legacy is null
+                ? new NexusDeviceStatus(false, "", "", "", false)
+                : new NexusDeviceStatus(
+                    legacy.Paired,
+                    legacy.Endpoint,
+                    legacy.NodeId,
+                    legacy.DeviceId,
+                    legacy.DeviceTokenStored,
+                    legacy.Error);
+
+        var connected = false;
+        if (servers.Count > 0)
+        {
+            connected = servers.Any(server => server.Connected);
+        }
+        else if (device.Paired)
+        {
+            // 旧版运行时没有 nexus_list：沿用核心自身上报的连接状态。
+            var manifest = await ReadRuntimeManifestAsync(cancellationToken) ?? new RuntimeManifest();
+            var serviceStatus = await ReadCoreStatusAsync(ResolveCoreBinaryPath(manifest), cancellationToken);
+            connected = serviceStatus?.NexusConnected == true;
+        }
+
+        return new RemoteNexusState(device, connected, servers, active?.Id ?? "");
     }
 
     private async Task<ControlPanelSettings> ReadControlPanelSettingsAsync(
@@ -768,25 +842,247 @@ public sealed class RuntimeService : IDisposable
         await RunNativeAgentDockAsync("config", arguments, cancellationToken);
     }
 
-    public async Task PairNexusAsync(string endpoint, string pairingCode, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// 配对一条 Nexus。请求体为 <c>{ endpoint, code, alias }</c>：
+    /// 同一 endpoint 再次配对会覆盖已有条目并自动成为默认。
+    /// </summary>
+    public async Task<NexusMutationResult> PairNexusAsync(
+        string endpoint,
+        string pairingCode,
+        string alias = "",
+        CancellationToken cancellationToken = default)
     {
         endpoint = endpoint.Trim();
         pairingCode = pairingCode.Trim();
+        alias = alias.Trim();
         if (endpoint.Length == 0 || pairingCode.Length == 0)
         {
             throw new InvalidOperationException(UiText.Get("NexusPairingRequired"));
         }
 
-        var manifest = await ReadRuntimeManifestAsync(cancellationToken) ?? new RuntimeManifest();
-        var binaryPath = await ResolveCoreBinaryAsync(cancellationToken);
-        var startInfo = CreateRedirectedProcessStartInfo(binaryPath);
-        foreach (var argument in new[] { "nexus", "pair", "--endpoint", endpoint, "--code", pairingCode,
-            "--agentdock-home", ResolveAgentDockHome(manifest) })
+        var body = new Dictionary<string, string>
         {
-            startInfo.ArgumentList.Add(argument);
+            ["endpoint"] = endpoint,
+            ["code"] = pairingCode
+        };
+        if (alias.Length > 0)
+        {
+            body["alias"] = alias;
         }
-        _ = await RunProcessAsync(startInfo, cancellationToken);
+
+        var result = await PostNexusMutationAsync(
+            "/internal/runtime/remote/nexus/pair",
+            body,
+            cancellationToken);
+        if (result is null)
+        {
+            // 运行时未在线时先拉起 Core 再重试一次，配对因此不依赖 Core 已经启动。
+            try
+            {
+                await RunCoreActionAsync("start", cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                // 启动失败时由随后的重试给出真实错误。
+            }
+
+            result = await PostNexusMutationAsync(
+                "/internal/runtime/remote/nexus/pair",
+                body,
+                cancellationToken);
+            if (result is null)
+            {
+                throw new InvalidOperationException(UiText.Get("NexusRuntimeUnavailable"));
+            }
+        }
+
+        // 配对凭据落盘后需要重启 Core 才能建立连接（运行时接口同样返回 restart_hint）。
         await RunCoreActionAsync("restart", cancellationToken);
+        return result;
+    }
+
+    /// <summary>解绑一条已链接的 Nexus。</summary>
+    public async Task<NexusMutationResult> UnpairNexusAsync(
+        string id,
+        CancellationToken cancellationToken = default)
+    {
+        id = id.Trim();
+        if (id.Length == 0)
+        {
+            throw new InvalidOperationException(UiText.Get("NexusServerIdRequired"));
+        }
+
+        var result = await PostNexusMutationAsync(
+            "/internal/runtime/remote/nexus/unpair",
+            new Dictionary<string, string> { ["id"] = id },
+            cancellationToken);
+        if (result is null)
+        {
+            throw new InvalidOperationException(UiText.Get("NexusRuntimeUnavailable"));
+        }
+
+        return result;
+    }
+
+    /// <summary>把一条已链接的 Nexus 设为默认。</summary>
+    public async Task<NexusMutationResult> UseNexusAsync(
+        string id,
+        CancellationToken cancellationToken = default)
+    {
+        id = id.Trim();
+        if (id.Length == 0)
+        {
+            throw new InvalidOperationException(UiText.Get("NexusServerIdRequired"));
+        }
+
+        var result = await PostNexusMutationAsync(
+            "/internal/runtime/remote/nexus/use",
+            new Dictionary<string, string> { ["id"] = id },
+            cancellationToken);
+        if (result is null)
+        {
+            throw new InvalidOperationException(UiText.Get("NexusRuntimeUnavailable"));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// 调用 Nexus 写接口。运行时不可达（连接被拒或超时）返回 null，
+    /// 业务失败则抛出带运行时原始消息的异常。
+    /// </summary>
+    private async Task<NexusMutationResult?> PostNexusMutationAsync(
+        string path,
+        IReadOnlyDictionary<string, string> body,
+        CancellationToken cancellationToken)
+    {
+        var uri = await CreateRuntimeApiUriAsync(path, cancellationToken);
+        if (uri is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, uri);
+            var bearer = ReadBearerToken();
+            if (!string.IsNullOrWhiteSpace(bearer))
+            {
+                request.Headers.Authorization =
+                    new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearer);
+            }
+            // 运行时写接口强制 application/json 请求体。
+            request.Content = new StringContent(
+                JsonSerializer.Serialize(body, JsonOptions),
+                Encoding.UTF8,
+                "application/json");
+
+            using var response = await _httpClient.SendAsync(request, cancellationToken);
+            var content = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new InvalidOperationException(DescribeRuntimeApiFailure(content));
+            }
+
+            return ParseNexusMutationResult(content);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // 超时按「运行时不可达」处理，调用方可以先拉起 Core 再重试。
+            return null;
+        }
+        catch (HttpRequestException)
+        {
+            return null;
+        }
+        catch (JsonException)
+        {
+            // 响应体不是合法 JSON：按业务失败处理，给出可读文案而不是解析异常。
+            throw new InvalidOperationException(UiText.Get("NexusOperationFailed"));
+        }
+    }
+
+    private static NexusMutationResult ParseNexusMutationResult(string content)
+    {
+        using var document = JsonDocument.Parse(string.IsNullOrWhiteSpace(content) ? "{}" : content);
+        var root = document.RootElement;
+
+        if (root.TryGetProperty("ok", out var okElement) && okElement.ValueKind == JsonValueKind.False)
+        {
+            throw new InvalidOperationException(DescribeRuntimeApiFailure(content));
+        }
+
+        var servers = new List<NexusServerStatus>();
+        if (root.TryGetProperty("nexus_list", out var listElement) && listElement.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var element in listElement.EnumerateArray())
+            {
+                var server = element.Deserialize<NexusServerStatus>(JsonOptions);
+                if (server is not null)
+                {
+                    servers.Add(server);
+                }
+            }
+        }
+
+        var activeId = root.TryGetProperty("active", out var activeElement) &&
+            activeElement.ValueKind == JsonValueKind.String
+            ? activeElement.GetString() ?? ""
+            : servers.FirstOrDefault(server => server.Active)?.Id ?? "";
+
+        return new NexusMutationResult(
+            true,
+            activeId,
+            servers,
+            ReadString(root, "id"),
+            ReadString(root, "alias"),
+            ReadString(root, "endpoint"),
+            ReadString(root, "node_id"));
+    }
+
+    private static string DescribeRuntimeApiFailure(string content)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(string.IsNullOrWhiteSpace(content) ? "{}" : content);
+            var root = document.RootElement;
+            if (root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String)
+            {
+                var message = error.GetString();
+                if (!string.IsNullOrWhiteSpace(message))
+                {
+                    return message;
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // 非 JSON 错误体：回落到通用文案。
+        }
+
+        return UiText.Get("NexusOperationFailed");
+    }
+
+    private static string ReadString(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() ?? ""
+            : "";
+
+    /// <summary>
+    /// 构造运行时接口地址。运行时 API 与本机 MCP 同端口，
+    /// 沿用既有的回环校验，避免把请求发到非本机地址。
+    /// </summary>
+    private async Task<Uri?> CreateRuntimeApiUriAsync(string path, CancellationToken cancellationToken)
+    {
+        var manifest = await ReadRuntimeManifestAsync(cancellationToken) ?? new RuntimeManifest();
+        var settings = await ReadControlPanelSettingsAsync(manifest, cancellationToken);
+        return TryCreateLoopbackRuntimeUri($"http://127.0.0.1:{settings.Port}/mcp", path, out var uri)
+            ? uri
+            : null;
     }
 
     public Task SetStartupAsync(string component, bool enabled, CancellationToken cancellationToken = default)
@@ -1613,10 +1909,6 @@ public sealed class RuntimeService : IDisposable
         }
     }
 
-    private static string ResolveAgentDockHome(RuntimeManifest manifest) =>
-        AgentDockStatePaths.ResolveHome(manifest, Environment.GetEnvironmentVariable("AGENTDOCK_HOME"),
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
-
     private static NexusDeviceStatus ReadNexusDeviceStatus(RuntimeManifest manifest)
     {
         var path = AgentDockStatePaths.NexusIdentityPath(manifest,
@@ -1628,19 +1920,145 @@ public sealed class RuntimeService : IDisposable
         }
         try
         {
-            var identity = JsonSerializer.Deserialize<NexusDeviceIdentity>(File.ReadAllText(path), JsonOptions);
-            if (identity is null || string.IsNullOrWhiteSpace(identity.Endpoint) ||
-                string.IsNullOrWhiteSpace(identity.NodeId) || string.IsNullOrWhiteSpace(identity.DeviceId) ||
-                string.IsNullOrWhiteSpace(identity.DeviceToken))
+            var text = File.ReadAllText(path);
+            using var document = JsonDocument.Parse(text);
+            var root = document.RootElement;
+
+            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("endpoint", out _))
             {
-                return new NexusDeviceStatus(false, "", "", "", false, UiText.Get("DeviceIdentityInvalid"));
+                // 旧版单条凭据：{ endpoint, node_id, device_id, device_token }
+                var identity = JsonSerializer.Deserialize<NexusDeviceIdentity>(text, JsonOptions);
+                if (identity is null || string.IsNullOrWhiteSpace(identity.Endpoint) ||
+                    string.IsNullOrWhiteSpace(identity.NodeId) || string.IsNullOrWhiteSpace(identity.DeviceId) ||
+                    string.IsNullOrWhiteSpace(identity.DeviceToken))
+                {
+                    return new NexusDeviceStatus(false, "", "", "", false, UiText.Get("DeviceIdentityInvalid"));
+                }
+                return new NexusDeviceStatus(true, identity.Endpoint, identity.NodeId, identity.DeviceId, true);
             }
-            return new NexusDeviceStatus(true, identity.Endpoint, identity.NodeId, identity.DeviceId, true);
+
+            // 多条凭据：挑出默认那条，形状未知的文件按「未配对」处理而不是报错。
+            if (TryReadNexusIdentity(root, out var fields))
+            {
+                return new NexusDeviceStatus(
+                    true,
+                    fields.Endpoint,
+                    fields.NodeId,
+                    fields.DeviceId,
+                    fields.DeviceTokenStored);
+            }
+
+            return new NexusDeviceStatus(false, "", "", "", false);
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
             return new NexusDeviceStatus(false, "", "", "", false, UiText.Format("DeviceIdentityReadFailed", ex.Message));
         }
+    }
+
+    private sealed class NexusIdentityFields
+    {
+        public string Endpoint { get; set; } = "";
+
+        public string NodeId { get; set; } = "";
+
+        public string DeviceId { get; set; } = "";
+
+        public bool DeviceTokenStored { get; set; }
+    }
+
+    /// <summary>
+    /// 从凭据文件里取出默认那条 Nexus。兼容两种可能的形状：
+    /// 对象里直接放一条，或对象/数组里放多条（含 active 标记）。
+    /// </summary>
+    private static bool TryReadNexusIdentity(JsonElement root, out NexusIdentityFields fields)
+    {
+        fields = new NexusIdentityFields();
+        if (root.ValueKind == JsonValueKind.Object)
+        {
+            if (ReadIdentityFields(root, fields))
+            {
+                return true;
+            }
+
+            foreach (var name in new[] { "device", "identity", "default", "active", "nexus", "current" })
+            {
+                if (root.TryGetProperty(name, out var nested) &&
+                    nested.ValueKind == JsonValueKind.Object &&
+                    ReadIdentityFields(nested, fields))
+                {
+                    return true;
+                }
+            }
+
+            foreach (var name in new[] { "servers", "nexus_list", "list", "devices", "entries" })
+            {
+                if (root.TryGetProperty(name, out var list) &&
+                    list.ValueKind == JsonValueKind.Array &&
+                    TrySelectNexusEntry(list, out var selected) &&
+                    ReadIdentityFields(selected, fields))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        return root.ValueKind == JsonValueKind.Array &&
+            TrySelectNexusEntry(root, out var entry) &&
+            ReadIdentityFields(entry, fields);
+    }
+
+    private static bool TrySelectNexusEntry(JsonElement list, out JsonElement selected)
+    {
+        selected = default;
+        var fallback = default(JsonElement);
+        var hasFallback = false;
+        foreach (var element in list.EnumerateArray())
+        {
+            if (element.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            if (element.TryGetProperty("active", out var active) && active.ValueKind == JsonValueKind.True)
+            {
+                selected = element;
+                return true;
+            }
+
+            if (!hasFallback && element.TryGetProperty("endpoint", out _))
+            {
+                fallback = element;
+                hasFallback = true;
+            }
+        }
+
+        if (hasFallback)
+        {
+            selected = fallback;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool ReadIdentityFields(JsonElement element, NexusIdentityFields fields)
+    {
+        var endpoint = ReadString(element, "endpoint");
+        if (string.IsNullOrWhiteSpace(endpoint))
+        {
+            return false;
+        }
+
+        fields.Endpoint = endpoint;
+        fields.NodeId = ReadString(element, "node_id");
+        fields.DeviceId = ReadString(element, "device_id");
+        fields.DeviceTokenStored =
+            (element.TryGetProperty("device_token_stored", out var stored) && stored.ValueKind == JsonValueKind.True) ||
+            !string.IsNullOrWhiteSpace(ReadString(element, "device_token"));
+        return true;
     }
 
     private static async Task<ProcessResult> RunProcessResultAsync(

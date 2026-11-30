@@ -154,6 +154,9 @@ plutil -lint "$TUNNEL_AGENT_PLIST" >/dev/null
 plutil -lint "$MENU_AGENT_PLIST" >/dev/null
 test "$(plutil -extract Label raw -o - "$CORE_AGENT_PLIST")" = "com.uvwt.agentdock.core"
 test "$(plutil -extract BundleProgram raw -o - "$CORE_AGENT_PLIST")" = "Contents/Helpers/agentdock"
+# Core 是 Gradle / Maven / Node / Rust 等构建任务的父进程，必须与终端同级调度。
+# ProcessType=Background 会让整个子进程树落到 PRIO_DARWIN_BG（只用 E-core + I/O 限流）。
+test "$(plutil -extract ProcessType raw -o - "$CORE_AGENT_PLIST")" = "Interactive"
 test "$(plutil -extract Label raw -o - "$TUNNEL_AGENT_PLIST")" = "com.uvwt.agentdock.tunnel"
 test "$(plutil -extract BundleProgram raw -o - "$TUNNEL_AGENT_PLIST")" = "Contents/Helpers/agentdock"
 test "$(plutil -extract RunAtLoad raw -o - "$TUNNEL_AGENT_PLIST")" = "true"

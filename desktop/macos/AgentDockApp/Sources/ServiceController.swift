@@ -9,10 +9,48 @@ struct HealthPayload: Decodable {
 
 struct DesktopServiceStatusPayload: Decodable {
     let nexusConnected: Bool
+    /// 每条 nexus 的连接状态。老版本 Core 不带这个字段，按空列表处理。
+    let nexusConnections: [NexusConnectionStatus]
 
     private enum CodingKeys: String, CodingKey {
         case nexusConnected = "nexus_connected"
+        case nexusConnections = "nexus_connections"
     }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        nexusConnected = try container.decodeIfPresent(Bool.self, forKey: .nexusConnected) ?? false
+        nexusConnections = try container.decodeIfPresent([NexusConnectionStatus].self, forKey: .nexusConnections) ?? []
+    }
+}
+
+/// nexus 单条连接状态，对应 agentdock service status 里的 nexus_connections 列表项。
+struct NexusConnectionStatus: Decodable, Identifiable, Equatable {
+    let id: String
+    let endpoint: String
+    let connected: Bool
+    let serverEdition: String
+    let serverVersion: String
+    let protocolVersion: String
+    let contractVersion: String
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case endpoint
+        case connected
+        case serverEdition = "server_edition"
+        case serverVersion = "server_version"
+        case protocolVersion = "protocol_version"
+        case contractVersion = "contract_version"
+    }
+}
+
+/// nexus 服务状态快照：整体是否已连接，加上每条 nexus 的连接状态。
+struct NexusServiceStatus {
+    let connected: Bool
+    let connections: [NexusConnectionStatus]
+
+    static let unknown = NexusServiceStatus(connected: false, connections: [])
 }
 
 // Runtime API 路径集中在一处：dashboard 计数只允许走 overview，
@@ -659,6 +697,12 @@ struct RuntimeTracesPayload: Decodable {
     let count: Int
     let records: [RuntimeTraceRecord]
     let tools: [String]
+    let hasMore: Bool?
+
+    private enum CodingKeys: String, CodingKey {
+        case mode, status, count, records, tools
+        case hasMore = "has_more"
+    }
 
     var effectiveMode: String { status?.mode ?? mode ?? "off" }
 }
@@ -922,6 +966,9 @@ struct ServiceStatus {
     let requiresApproval: Bool
     let migrationRequired: Bool
     let nexusConnection: NexusConnectionState
+    /// 每条 nexus 的连接状态；Core 未上报时为空列表。
+    /// 带默认值，AppDelegate 的健康状态去抖分支沿用旧结构即可编译。
+    var nexusConnections: [NexusConnectionStatus] = []
 
     static let missing = ServiceStatus(
         installed: false,
@@ -932,7 +979,8 @@ struct ServiceStatus {
         autostartEnabled: false,
         requiresApproval: false,
         migrationRequired: false,
-        nexusConnection: .unconfigured
+        nexusConnection: .unconfigured,
+        nexusConnections: []
     )
 }
 
@@ -1026,6 +1074,8 @@ struct RuntimeToolStats: Decodable, Identifiable {
     /// inputTokens/outputTokens 是该工具在窗口内的入参与结果 token 数。
     let inputTokens: Int
     let outputTokens: Int
+    let inputBytes: UInt64?
+    let outputBytes: UInt64?
 
     var id: String { tool }
 
@@ -1039,6 +1089,8 @@ struct RuntimeToolStats: Decodable, Identifiable {
         case insertions, deletions
         case inputTokens = "input_tokens"
         case outputTokens = "output_tokens"
+        case inputBytes = "input_bytes"
+        case outputBytes = "output_bytes"
     }
 }
 
@@ -1103,6 +1155,9 @@ struct RuntimeAnalyticsPayload: Decodable {
     /// totalInputTokens/totalOutputTokens 是进程启动以来的 token 累计值。
     let totalInputTokens: UInt64
     let totalOutputTokens: UInt64
+    let totalInputBytes: UInt64?
+    let totalOutputBytes: UInt64?
+    let dailyTokenRetentionDays: Int?
     /// windowInputTokens/windowOutputTokens 是当前 token 累计段的值。
     let windowInputTokens: UInt64
     let windowOutputTokens: UInt64
@@ -1127,6 +1182,9 @@ struct RuntimeAnalyticsPayload: Decodable {
         case totalDeletions = "total_deletions"
         case totalInputTokens = "total_input_tokens"
         case totalOutputTokens = "total_output_tokens"
+        case totalInputBytes = "total_input_bytes"
+        case totalOutputBytes = "total_output_bytes"
+        case dailyTokenRetentionDays = "daily_token_retention_days"
         case windowInputTokens = "window_input_tokens"
         case windowOutputTokens = "window_output_tokens"
         case tokenWindowSeconds = "token_window_seconds"
@@ -1241,8 +1299,11 @@ final class ServiceController: @unchecked Sendable {
             loaded = (try? await runInBackground { self.isLoaded(label: Self.coreLabel) }) ?? false
         }
         var nexusConnected = false
+        var nexusConnections: [NexusConnectionStatus] = []
         if loaded && health?.ok == true && nexusDevice.paired {
-            nexusConnected = await fetchNexusConnected()
+            let nexusStatus = await fetchNexusServiceStatus()
+            nexusConnected = nexusStatus.connected
+            nexusConnections = nexusStatus.connections
         }
 
         return ServiceStatus(
@@ -1254,7 +1315,8 @@ final class ServiceController: @unchecked Sendable {
             autostartEnabled: registered,
             requiresApproval: requiresApproval,
             migrationRequired: migrationRequired,
-            nexusConnection: .resolve(device: nexusDevice, connected: nexusConnected)
+            nexusConnection: .resolve(device: nexusDevice, connected: nexusConnected),
+            nexusConnections: nexusConnections
         )
     }
 
@@ -1397,6 +1459,7 @@ final class ServiceController: @unchecked Sendable {
         status: String = "",
         view: String = "full",
         limit: Int = 0,
+        beforeID: UInt64? = nil,
         configuration: ServiceConfiguration?
     ) async -> RuntimeTracesPayload? {
         guard let configuration else { return nil }
@@ -1408,6 +1471,7 @@ final class ServiceController: @unchecked Sendable {
         // view=summary 让列表只回摘要；正文由 runtimeTraceDetail 按需拉取。
         if !view.isEmpty { items.append(URLQueryItem(name: "view", value: view)) }
         if limit > 0 { items.append(URLQueryItem(name: "limit", value: String(limit))) }
+        if let beforeID { items.append(URLQueryItem(name: "before_id", value: String(beforeID))) }
         return await fetchRuntimePayload(
             RuntimeTracesPayload.self,
             configuration: configuration,
@@ -1563,21 +1627,67 @@ final class ServiceController: @unchecked Sendable {
         }
     }
 
-    func pairNexus(endpoint: String, pairingCode: String) async throws {
+    /// 配对一条 nexus 连接。alias 是本地昵称，可空；为空时 Core 用设备名兜底。
+    func pairNexus(endpoint: String, pairingCode: String, alias: String? = nil) async throws {
         let endpoint = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
         let pairingCode = pairingCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        let alias = (alias ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !endpoint.isEmpty, !pairingCode.isEmpty else {
             throw ValidationError(L10n.text("NexusDock address and one-time pairing code cannot be empty."))
+        }
+        try await withLifecycleTransaction { lifecycle in
+            var arguments = ["nexus", "pair", "--endpoint", endpoint, "--code", pairingCode]
+            if !alias.isEmpty {
+                arguments += ["--alias", alias]
+            }
+            let result = try await self.runInBackground {
+                try runProcess(
+                    executable: self.paths.binary.path,
+                    arguments: arguments
+                )
+            }
+            guard result.status == 0 else {
+                throw ValidationError(self.commandError(result.output, action: L10n.text("NexusDock pairing")))
+            }
+            _ = try await lifecycle.restart()
+        }
+    }
+
+    /// 解绑一条 nexus 连接。凭据落盘后必须重启 Core，连接才会真正断开。
+    func unpairNexus(id: String) async throws {
+        let id = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else {
+            throw ValidationError(L10n.text("NexusDock connection ID cannot be empty."))
         }
         try await withLifecycleTransaction { lifecycle in
             let result = try await self.runInBackground {
                 try runProcess(
                     executable: self.paths.binary.path,
-                    arguments: ["nexus", "pair", "--endpoint", endpoint, "--code", pairingCode]
+                    arguments: ["nexus", "unpair", "--id", id]
                 )
             }
             guard result.status == 0 else {
-                throw ValidationError(self.commandError(result.output, action: L10n.text("NexusDock pairing")))
+                throw ValidationError(self.commandError(result.output, action: L10n.text("NexusDock unpairing")))
+            }
+            _ = try await lifecycle.restart()
+        }
+    }
+
+    /// 把某条 nexus 连接设为默认。默认项决定 Core 以哪条身份对外提供服务。
+    func useNexus(id: String) async throws {
+        let id = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else {
+            throw ValidationError(L10n.text("NexusDock connection ID cannot be empty."))
+        }
+        try await withLifecycleTransaction { lifecycle in
+            let result = try await self.runInBackground {
+                try runProcess(
+                    executable: self.paths.binary.path,
+                    arguments: ["nexus", "use", "--id", id]
+                )
+            }
+            guard result.status == 0 else {
+                throw ValidationError(self.commandError(result.output, action: L10n.text("NexusDock default selection")))
             }
             _ = try await lifecycle.restart()
         }
@@ -2450,7 +2560,9 @@ final class ServiceController: @unchecked Sendable {
         return false
     }
 
-    private func fetchNexusConnected() async -> Bool {
+    /// 读取 nexus 服务状态：整体是否已连接，以及每条 nexus 的连接明细。
+    /// nexus_connected 保持“任一 nexus 已连接即为 true”的语义，逐条状态也是一份证据。
+    private func fetchNexusServiceStatus() async -> NexusServiceStatus {
         do {
             let result = try await runInBackground {
                 try runProcess(
@@ -2461,11 +2573,12 @@ final class ServiceController: @unchecked Sendable {
             guard result.status == 0,
                   let data = result.output.data(using: .utf8),
                   let payload = try? JSONDecoder().decode(DesktopServiceStatusPayload.self, from: data) else {
-                return false
+                return .unknown
             }
-            return payload.nexusConnected
+            let connected = payload.nexusConnected || payload.nexusConnections.contains(where: \.connected)
+            return NexusServiceStatus(connected: connected, connections: payload.nexusConnections)
         } catch {
-            return false
+            return .unknown
         }
     }
 

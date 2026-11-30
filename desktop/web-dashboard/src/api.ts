@@ -62,10 +62,12 @@ export type RecentCall = {
   success: boolean;
   input_tokens?: number;
   output_tokens?: number;
+  input_bytes?: number;
+  output_bytes?: number;
   error_code?: string;
 };
 
-export type CallRange = '5m' | '1h' | '24h';
+export type CallRange = '5m' | '1h' | '24h' | '7d' | '30d' | 'all';
 export type CallFilterKey = 'tool' | 'source' | 'status' | 'user_agent' | 'task_id' | 'error_code' | 'error_category' | 'stage';
 export type CallFilters = Partial<Record<CallFilterKey, string>>;
 
@@ -77,6 +79,9 @@ export type CallMetrics = {
   p95_duration_ms: number;
   p99_duration_ms: number;
   max_duration_ms: number;
+  input_bytes?: number;
+  output_bytes?: number;
+  duration_percentiles_approximate?: boolean;
   input_tokens: number;
   output_tokens: number;
   insertions: number;
@@ -100,7 +105,8 @@ export type AnalyticsCall = RecentCall & {
 export type CallAnalytics = {
   ok: true;
   source: 'agentdock-api';
-  window: { from: string; to: string; covered_from: string; limited_by?: 'restart' | 'capacity' | 'retention' };
+  window: { from: string; to: string; covered_from: string; limited_by?: string; bucket_seconds?: number };
+  stage_byte_attribution?: string;
   pagination?: { page: number; page_size: number };
   totals: CallMetrics;
   buckets: CallBucket[];
@@ -140,6 +146,8 @@ export type Analytics = {
   active_calls: number;
   total_input_tokens: number;
   total_output_tokens: number;
+  total_input_bytes?: number;
+  total_output_bytes?: number;
   /** 窗口调用与工具聚合使用的滚动窗口长度（分钟），由后端下发。 */
   window_minutes?: number;
   /** 窗口明细环保留的历史长度（分钟）。 */
@@ -147,7 +155,7 @@ export type Analytics = {
   /** 窗口明细环的条数上限；超限时窗口统计可能偏低。 */
   window_capacity?: number;
   window_limited?: boolean;
-  /** 自然日 token 桶的保留天数。 */
+  /** 自然日 token 桶的保留天数，0 表示无固定期限。 */
   daily_token_retention_days?: number;
   /** 累计值是否从本地状态文件恢复（包含此前进程的累计）。 */
   totals_restored?: boolean;
@@ -296,6 +304,7 @@ export type TraceStatus = {
   max_records: number;
   count: number;
   buffered: number;
+  write_failed?: boolean;
 };
 
 /** 私有图片 sidecar：data 是标准 base64，前端拼 data URL 直接渲染。 */
@@ -367,6 +376,7 @@ export type Traces = {
 
 export type TraceQueryOptions = {
   limit?: number;
+  query?: string;
   tool?: string;
   status?: 'success' | 'error';
   outcome?: 'success' | 'error';
@@ -524,9 +534,12 @@ export type AppConfig = {
 export type ConfigUpdateResult = { ok: boolean; source: string; updated: number; hint: string };
 export type ConfigRestartResult = { ok: boolean; source: string; message: string };
 
-async function post<T>(path: string, body: unknown, timeoutMs = 40_000): Promise<T> {
+async function post<T>(path: string, body: unknown, timeoutMs = 40_000, signal?: AbortSignal): Promise<T> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const abort = () => ctrl.abort();
+  if (signal?.aborted) abort();
+  signal?.addEventListener('abort', abort, { once: true });
   let res: Response;
   try {
     res = await fetch(`/dashboard/api${path}`, {
@@ -538,6 +551,7 @@ async function post<T>(path: string, body: unknown, timeoutMs = 40_000): Promise
     });
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
   }
   let data: any;
   try { data = await res.json(); } catch { throw new Error(`HTTP ${res.status} · 响应不是 JSON`); }
@@ -663,12 +677,39 @@ export type RemoteTunnelStatus = {
   recovery_count?: number;
 };
 
+/**
+ * 一条已配对的 Nexus 连接。可同时配对多个，其中一条是默认 nexus。
+ * 字段名与后端契约一致（snake_case），不要在前端改名。
+ */
+export type NexusLink = {
+  /** 'nx_' + 12 位小写 hex。 */
+  id: string;
+  /** 本地昵称，可空；为空时页面回退显示 endpoint。 */
+  alias: string;
+  endpoint: string;
+  node_id: string;
+  device_id: string;
+  device_token_stored: boolean;
+  server_edition: string;
+  server_version: string;
+  protocol_version: string;
+  contract_version: string;
+  is_workers: boolean;
+  /** 是否为默认 nexus：承担 recall 记忆 / evolution / task / 资源库等后端型功能。 */
+  active: boolean;
+  /** 该 nexus 的桥接是否已握手成功。 */
+  connected: boolean;
+};
+
 export type RemoteAccess = {
   ok: boolean;
   source: string;
   auth_token_configured: boolean;
   configurable: boolean;
+  /** 默认（active）那条 nexus 的单对象，向后兼容保留，不要删。 */
   nexus: RemoteNexusStatus;
+  /** 全部已配对的 nexus；旧 Core 不下发此字段，按空数组兜底。 */
+  nexus_list?: NexusLink[];
   nexus_endpoint_env: string;
   nexus_device_identity: string;
   agentdock_home: string;
@@ -684,6 +725,200 @@ export type RemoteMutationResult = {
   paired?: boolean;
   endpoint?: string;
   node_id?: string;
+};
+
+/** Nexus 写接口（pair / unpair / use）的返回：最新列表 + 当前默认 nexus 的 id。 */
+export type RemoteNexusMutationResult = RemoteMutationResult & {
+  /** 写操作之后的完整 nexus 列表。 */
+  nexus_list?: NexusLink[];
+  /** 当前默认 nexus 的 id。 */
+  active?: string;
+  /** pair 额外回显的新条目。 */
+  id?: string;
+  alias?: string;
+};
+
+/**
+ * 归一化 nexus 列表。新 Core 下发 nexus_list；旧 Core 只有顶层单条 nexus，
+ * 这时用顶层对象补一条（id 为空，页面标为「状态未知」），避免旧后端出现空列表。
+ */
+export function nexusLinks(remote: RemoteAccess | null | undefined): NexusLink[] {
+  if (!remote) return [];
+  const list = remote.nexus_list;
+  if (Array.isArray(list)) return list;
+  const legacy = remote.nexus;
+  if (!legacy?.paired) return [];
+  return [{
+    id: '',
+    alias: '',
+    endpoint: legacy.endpoint ?? '',
+    node_id: legacy.node_id ?? '',
+    device_id: legacy.device_id ?? '',
+    device_token_stored: !!legacy.device_token_stored,
+    server_edition: legacy.server_edition ?? '',
+    server_version: legacy.server_version ?? '',
+    protocol_version: legacy.protocol_version ?? '',
+    contract_version: legacy.contract_version ?? '',
+    is_workers: !!legacy.is_workers,
+    active: true,
+    connected: false,
+  }];
+}
+
+/* ---------- 隐私脱敏 ---------- */
+
+/**
+ * 响应字段是 snake_case：Go 侧把 manualllm 的视图结构体直接塞进 Result，
+ * 结构体标签就是 snake_case，控制台代理只做路径改写、不转换键名。
+ * 请求体则是 camelCase，由 PrivacyUpdateRequest 解码。两者不要混用。
+ */
+export type PrivacyKind = {
+  name: string;
+  /** 中文标签由服务端下发，页面不自己写死。 */
+  label: string;
+  group: string;
+  enabled: boolean;
+};
+
+export type PrivacyKeyView = {
+  id: string;
+  created_at: string;
+  retired_at?: string;
+  expires_at?: string;
+  current: boolean;
+};
+
+export type PrivacyKeyring = {
+  current_id: string;
+  created_at: string;
+  expires_at: string;
+  days_left: number;
+  expired: boolean;
+  retained: number;
+  max_keys: number;
+  lifetime: string;
+  keys?: PrivacyKeyView[];
+};
+
+export type PrivacyModelStatus = {
+  dir: string;
+  installed: boolean;
+  threshold: number;
+  revision: string;
+  missing?: string[];
+  error?: string;
+};
+
+export type PrivacySettingsView = {
+  enabled: boolean;
+  kinds: PrivacyKind[];
+  kind_map: Record<string, boolean>;
+  ignore_terms: string[];
+  threshold: number;
+  server_opt_out: Record<string, boolean>;
+  model_dir: string;
+};
+
+/** GET /privacy 的完整状态；available=false 表示手动推理未启用，脱敏随之不可用。 */
+export type PrivacyState = {
+  ok: boolean;
+  source: string;
+  available: boolean;
+  hint?: string;
+  enabled?: boolean;
+  keyring?: PrivacyKeyring;
+  keyring_error?: string;
+  settings?: PrivacySettingsView;
+  model?: PrivacyModelStatus;
+  records?: number;
+  download?: PrivacyDownloadState;
+};
+
+/** 模型下载的进度。total 为三份文件大小之和。 */
+export type PrivacyDownloadState = {
+  running: boolean;
+  done: number;
+  total: number;
+  dir?: string;
+  error?: string;
+};
+
+export type PrivacyDownloadResult = {
+  ok: boolean;
+  source: string;
+  action: string;
+  download: PrivacyDownloadState;
+  model?: PrivacyModelStatus;
+};
+
+export type PrivacyPreviewSpan = {
+  kind: string;
+  placeholder: string;
+  head: string;
+  start: number;
+  end: number;
+};
+
+export type PrivacyMaskResult = {
+  ok: boolean;
+  source: string;
+  action: 'mask';
+  text: string;
+  spans: PrivacyPreviewSpan[] | null;
+};
+
+export type PrivacyUnmaskResult = {
+  ok: boolean;
+  source: string;
+  action: 'unmask';
+  text: string;
+  restored: number;
+};
+
+/** 一条脱敏记录：只有种类计数与占位符前缀，永远没有原文。 */
+export type PrivacyRecord = {
+  at: string;
+  agent: string;
+  session?: string;
+  server?: string;
+  tool?: string;
+  kinds: Record<string, number>;
+  placeholders?: string[];
+  total: number;
+};
+
+export type PrivacyRecordsResult = {
+  ok: boolean;
+  source: string;
+  records: PrivacyRecord[];
+  count: number;
+};
+
+export type PrivacyRotateResult = {
+  ok: boolean;
+  source: string;
+  action: 'rotate';
+  enabled?: boolean;
+  keyring?: PrivacyKeyring;
+};
+
+export type PrivacyUpdateResult = {
+  ok: boolean;
+  source: string;
+  action: 'update';
+  enabled: boolean;
+  settings: PrivacySettingsView;
+  model: PrivacyModelStatus;
+};
+
+/** 局部更新：只带要改的字段，未出现的字段保持不变。 */
+export type PrivacyUpdatePayload = {
+  enabled?: boolean;
+  kinds?: Record<string, boolean>;
+  ignoreTerms?: string[];
+  threshold?: number;
+  serverOptOut?: Record<string, boolean>;
+  modelDir?: string;
 };
 
 export const api = {
@@ -709,6 +944,7 @@ export const api = {
   traces: (options: TraceQueryOptions = {}, signal?: AbortSignal) => {
     const params = new URLSearchParams({ limit: String(options.limit ?? 80), view: options.view ?? 'summary' });
     if (options.beforeId !== undefined) params.set('before_id', String(options.beforeId));
+    if (options.query) params.set('q', options.query);
     if (options.tool) params.set('tool', options.tool);
     if (options.status) params.set('status', options.status);
     if (options.outcome) params.set('outcome', options.outcome);
@@ -733,10 +969,28 @@ export const api = {
     post<ManualLLMCancelResult>('/manual-llm/cancel', { request_id, reason }),
   manualLLMToggle: (enabled: boolean, persist = true) =>
     post<ManualLLMToggleResult>('/manual-llm/toggle', { enabled, persist }),
+  // 隐私脱敏：GET 总览、POST 局部更新、预览、轮换与记录台账。
+  // 遮罩预览要跑本地模型，超时放宽到 90 秒。
+  privacy: (signal?: AbortSignal) => get<PrivacyState>('/privacy', signal),
+  privacyUpdate: (payload: PrivacyUpdatePayload) => post<PrivacyUpdateResult>('/privacy', payload),
+  // persist 只对 mask 有意义：真 => 手动加密，映射写进本机加密存储可还原。
+  privacyPreview: (action: 'mask' | 'unmask', text: string, signal?: AbortSignal, persist = false) =>
+    post<PrivacyMaskResult | PrivacyUnmaskResult>('/privacy/preview', { action, text, persist }, 90_000, signal),
+  privacyRotate: () => post<PrivacyRotateResult>('/privacy/rotate', {}),
+  // 模型下载：POST 开始、DELETE 取消；GET 只是看进度，轮询用。
+  privacyDownload: () => post<PrivacyDownloadResult>('/privacy/download', {}),
+  privacyDownloadCancel: () => del<PrivacyDownloadResult>('/privacy/download'),
+  privacyRecords: (limit = 200, signal?: AbortSignal) =>
+    get<PrivacyRecordsResult>(`/privacy/records?limit=${limit}`, signal),
+  privacyClearRecords: () => post<{ ok: boolean; source: string; action: string; cleared: boolean }>('/privacy/records/clear', {}),
   remoteAccess: () => get<RemoteAccess>('/remote'),
   remoteTokenUpdate: (token: string) => post<RemoteMutationResult>('/remote/token', { token }),
-  nexusPair: (endpoint: string, code: string, name?: string) =>
-    post<RemoteMutationResult>('/remote/nexus/pair', { endpoint, code, name }),
+  // Nexus 可配对多个：pair 新增或覆盖同地址条目并自动成为默认，
+  // unpair 解绑指定条目，use 把指定条目设为默认。
+  nexusPair: (endpoint: string, code: string, name?: string, alias?: string) =>
+    post<RemoteNexusMutationResult>('/remote/nexus/pair', { endpoint, code, name, alias }),
+  nexusUnpair: (id: string) => post<RemoteNexusMutationResult>('/remote/nexus/unpair', { id }),
+  nexusUse: (id: string) => post<RemoteNexusMutationResult>('/remote/nexus/use', { id }),
   // quick/named 首次配置可能下载 cloudflared 组件，预算放宽到 150 秒。
   tunnelConfigure: (mode: string, serverURL?: string, tunnelToken?: string) =>
     post<RemoteMutationResult>('/remote/tunnel', { mode, server_url: serverURL, tunnel_token: tunnelToken }, 150_000),

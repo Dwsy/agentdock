@@ -26,6 +26,7 @@ import {
 import { api, type ArtifactItem, type Artifacts as ArtifactsData } from '../api';
 import { Badge, EmptyState, Panel, SectionTitle, bytes, relTime } from '../ui';
 import { usePersistedState } from '../lib/usePersistedState';
+import { moveListSelection } from '../lib/listKeyboard';
 import ArtifactPreview from '../components/ArtifactPreview';
 import {
   classifyPreviewKind,
@@ -462,7 +463,10 @@ export default function PublishedPage({
               })}
             </div>
 
-            <div className="scrollbar-thin max-h-[680px] space-y-1 overflow-y-auto pr-0.5">
+            <div role="group" aria-label="发布记录" onKeyDown={(event) => {
+              const key = moveListSelection(event);
+              if (key !== undefined) setSelectedId(key);
+            }} className="scrollbar-thin max-h-[680px] space-y-1 overflow-y-auto pr-0.5">
               {filtered.map((item) => {
                 const active = selected?.artifact_id === item.artifact_id;
                 const rem = remainingTimeLabel(item.expires_at);
@@ -470,8 +474,14 @@ export default function PublishedPage({
                   <button
                     key={item.artifact_id}
                     type="button"
-                    onClick={() => setSelectedId(item.artifact_id)}
-                    className={`flex w-full items-start gap-2.5 rounded-lg p-2.5 text-left transition-colors ${
+                    data-selection-key={item.artifact_id}
+                    onClick={(event) => {
+                      event.currentTarget.focus({ preventScroll: true });
+                      setSelectedId(item.artifact_id);
+                    }}
+                    aria-current={active ? true : undefined}
+                    aria-keyshortcuts="ArrowUp ArrowDown"
+                    className={`flex w-full items-start gap-2.5 rounded-lg p-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
                       active ? 'glass-chosen' : 'hover:bg-card/60'
                     }`}
                   >

@@ -74,13 +74,12 @@ function serverTimeTitle(label: string, iso?: string): string {
 
 type WindowCoverage = { state: 'complete' | 'partial' | 'unknown'; text: string };
 
-/**
- * 窗口统计只来自当前 Core 的内存记录。用 started_at、generated_at 与
- * window_minutes 判断本进程是否已经覆盖完整窗口；任一字段缺失都按未知处理。
- */
 function windowCoverage(analytics: Analytics): WindowCoverage {
   if (analytics.window_limited) {
-    return { state: 'partial', text: '较早明细已因容量上限淘汰，实际覆盖起点未提供' };
+    return { state: 'partial', text: '部分调用明细可能缺失，实际覆盖起点未提供' };
+  }
+  if (analytics.window_history_minutes === 0) {
+    return { state: 'unknown', text: '实际覆盖起点见调用分析' };
   }
   const started = analytics.started_at ? new Date(analytics.started_at) : null;
   const generated = analytics.generated_at ? new Date(analytics.generated_at) : null;
@@ -252,7 +251,7 @@ export function ToolBars({
       ))}
       <div className="pt-0.5 text-[10px] text-muted-foreground/80">
         窗口内共 {all.length} 个工具{all.length > 8 ? ' · 显示调用数前 8' : ''}
-        {windowLimited ? ' · 明细已达上限，计数可能偏低' : ''}
+        {windowLimited ? ' · 部分明细可能缺失' : ''}
       </div>
     </div>
   );
@@ -298,6 +297,7 @@ export default function Overview({ status, overview, analytics, alerts, tasks, o
           ? `错误率 ${((analytics.total_errors / analytics.total_calls) * 100).toFixed(2)}%`
           : '错误率 —';
 
+  const outputBytes = analyticsAvailable && isNumber(analytics.total_output_bytes) ? analytics.total_output_bytes : undefined;
   const outputTokens = analyticsAvailable ? countText(analytics.total_output_tokens, compact) : DASH;
   const tokenSub = analyticsAvailable ? `输入 ${countText(analytics.total_input_tokens, compact)}` : '调用统计暂不可用';
 
@@ -346,13 +346,12 @@ export default function Overview({ status, overview, analytics, alerts, tasks, o
       ? 'ok'
       : 'missing';
   const windowMinutes = isNumber(analytics.window_minutes) ? analytics.window_minutes : undefined;
-  const windowHistoryMinutes = isNumber(analytics.window_history_minutes) ? analytics.window_history_minutes : undefined;
   const coverage = windowCoverage(analytics);
   const toolHint = toolState === 'unavailable'
     ? '数据暂不可用'
     : toolState === 'missing'
       ? '工具统计字段未提供'
-      : `${isNumber(windowMinutes) ? `最近 ${windowMinutes} 分钟` : '窗口长度未知'} · 仅当前 Core 内存记录${analytics.window_limited ? ' · 已达明细上限' : ''}`;
+      : `${isNumber(windowMinutes) ? `最近 ${windowMinutes} 分钟` : '窗口长度未知'}${analytics.window_limited ? ' · 明细覆盖有限' : ''}`;
 
   const process = analyticsAvailable ? analytics.process : undefined;
   const processHint = !analyticsAvailable
@@ -367,7 +366,7 @@ export default function Overview({ status, overview, analytics, alerts, tasks, o
     ['Goroutines', processValue(process?.goroutines, fmt.format), '本次快照时刻的 goroutine 数'],
     ['堆内存分配', processValue(process?.heap_alloc_bytes, bytes), '本次快照时刻的 Go 堆分配字节数'],
     ['GC 次数', processValue(process?.gc_cycles, fmt.format), 'Core 进程启动以来的 GC 周期数'],
-    [windowLabel, analyticsAvailable ? countText(analytics.window_calls) : DASH, `最近窗口内完成且仍在明细中的调用数；仅当前 Core 内存记录；${coverage.text}`],
+    [windowLabel, analyticsAvailable ? countText(analytics.window_calls) : DASH, `最近窗口内完成且仍在明细中的调用数；${coverage.text}`],
     ['活跃调用', analyticsAvailable ? countText(analytics.active_calls) : DASH, '快照时刻正在执行、尚未结束的工具调用'],
   ];
 
@@ -446,11 +445,11 @@ export default function Overview({ status, overview, analytics, alerts, tasks, o
         />
         <MetricTile
           icon={Zap}
-          label="累计输出 Token"
-          value={outputTokens}
-          sub={tokenSub}
+          label={outputBytes !== undefined ? '累计工具结果大小' : '累计输出 Token'}
+          value={outputBytes !== undefined ? bytes(outputBytes) : outputTokens}
+          sub={outputBytes !== undefined ? `入参 ${isNumber(analytics.total_input_bytes) ? bytes(analytics.total_input_bytes) : DASH} · JSON` : tokenSub}
           tone="violet"
-          basis="来源 /analytics：入参与结果序列化文本的估算 token 数，按调用完成时刻累加。"
+          basis="来源 /analytics：序列化后的 MCP 工具入参与结果 JSON 的字节数，以及按同一 JSON 估算的 Token。"
         />
         <MetricTile
           icon={AlertTriangle}
@@ -656,15 +655,11 @@ export default function Overview({ status, overview, analytics, alerts, tasks, o
                     : '累计起点接口未提供。'}
               </p>
               <p>
-                窗口调用与工具排行只使用当前 Core 的内存记录（不跨重启）；{coverage.text}。
-                窗口长度为最近 {isNumber(windowMinutes) ? `${windowMinutes} 分钟` : '（窗口长度接口未提供）'}的滚动窗口；
-                明细环保留最近 {isNumber(windowHistoryMinutes) ? `${windowHistoryMinutes} 分钟` : '（历史长度接口未提供）'}内的最多
-                {isNumber(analytics.window_capacity) ? ` ${fmt.format(analytics.window_capacity)} 条` : '（条数上限接口未提供）'}记录，超限时淘汰最旧记录
-                {analytics.window_limited ? '。当前窗口内已因上限丢弃过明细，窗口统计可能偏低' : ''}。
+                窗口调用与工具排行使用最近 {isNumber(windowMinutes) ? `${windowMinutes} 分钟` : '一段时间'}的调用明细。{coverage.text}。
               </p>
               <p>
                 Token 是入参与结果序列化文本的估算值，按调用完成时刻计入；每日桶按 Core 本机时区自然日划分，
-                保留 {isNumber(retentionDays) ? `${retentionDays} 天（超期桶在下一次 token 写入时淘汰）` : '天数接口未提供'}。
+                {retentionDays === 0 ? '无固定保留期限' : isNumber(retentionDays) ? `保留 ${retentionDays} 天` : '保留天数接口未提供'}。
                 started_at 是进程启动时间，统计计算时间看 generated_at。
               </p>
             </BasisBlock>

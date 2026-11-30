@@ -245,7 +245,12 @@ export default function ManualLLMPage({ data, onRefresh, onOpenConfig }: Props) 
           title="已观测模型"
           hint={`共 ${observedModels.length} 个模型名`}
           action={
-            <span className="font-mono text-[11px] text-muted-foreground">GET /v1/models</span>
+            <button
+              onClick={onOpenConfig}
+              className="u-press glass-control rounded-md px-2 py-1 text-[11px]"
+            >
+              配置模型别名
+            </button>
           }
         />
         {observedModels.length === 0 ? (
@@ -274,7 +279,7 @@ export default function ManualLLMPage({ data, onRefresh, onOpenConfig }: Props) 
           </div>
         )}
         <p className="mt-2.5 text-[11px] text-muted-foreground">
-          列表完全由真实 <span className="font-mono">/v1/responses</span> 流量推导，桥接不伪造供应商目录；最多保留 64 个模型名，超出后淘汰最久未出现的。
+          此处最多显示 64 个请求中观测到的模型名。<span className="font-mono">GET /v1/models</span> 也会返回预先配置的别名。
         </p>
       </Panel>
 

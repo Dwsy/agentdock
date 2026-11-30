@@ -252,6 +252,10 @@ find "$CORE_SKILL_BUNDLE" -type f -exec chmod 0644 {} +
 [[ -f "$CORE_SKILL_BUNDLE/manifest.json" && ! -L "$CORE_SKILL_BUNDLE/manifest.json" ]] || \
   die "App Bundle 缺少核心 Skill manifest"
 
+# Core 是本地构建/测试任务的父进程（Gradle、Maven、Node、Rust 等），必须拿到与终端
+# 同级的调度优先级。ProcessType=Background 会让 launchd 给 job 及其所有子进程打上
+# PRIO_DARWIN_BG（PRI=4）：只用 E-core、磁盘 I/O 走 IOPOL_THROTTLE，实测同一份纯 CPU
+# 负载比终端慢 5.7 倍。Adaptive 在 CPU 争抢下更差（慢 30 倍），同样不能用。
 cat > "$LAUNCH_AGENTS_DIR/com.uvwt.agentdock.core.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -272,13 +276,15 @@ cat > "$LAUNCH_AGENTS_DIR/com.uvwt.agentdock.core.plist" <<'PLIST'
   <key>KeepAlive</key>
   <true/>
   <key>ProcessType</key>
-  <string>Background</string>
+  <string>Interactive</string>
   <key>ThrottleInterval</key>
   <integer>5</integer>
 </dict>
 </plist>
 PLIST
 
+# 隧道只做本地网络中继，继续保持 Background：它不跑构建任务，没有理由让它和前台
+# 交互抢调度份额。
 cat > "$LAUNCH_AGENTS_DIR/com.uvwt.agentdock.tunnel.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

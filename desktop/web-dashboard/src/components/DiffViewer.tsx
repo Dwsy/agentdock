@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
-import { Columns2, Rows3, Copy, Check } from 'lucide-react';
+import { useMemo } from 'react';
+import { Columns2, Rows3 } from 'lucide-react';
 import { usePersistedState } from '../lib/usePersistedState';
 import { fileDiffPreview, type DiffLine } from '../lib/diffPreview';
 import { CodeTokens, fileLanguage, useCodeTokens } from './CodeSource';
+import CopyButton from './CopyButton';
 import type { ThemedToken } from '@pierre/highlights';
 
 type Pair = { left: DiffLine | null; right: DiffLine | null };
@@ -69,7 +70,6 @@ type DiffViewerProps = {
 
 export default function DiffViewer({ diff, filePath, moveTo, insertions, deletions, truncated }: DiffViewerProps) {
   const [mode, setMode] = usePersistedState<'split' | 'unified'>('diff-mode', 'split');
-  const [copied, setCopied] = useState(false);
   const { text, lines, matched } = useMemo(
     () => fileDiffPreview(diff, { path: filePath, moveTo }),
     [diff, filePath, moveTo],
@@ -104,16 +104,6 @@ export default function DiffViewer({ diff, filePath, moveTo, insertions, deletio
   const visibleDels = lines.filter((l) => l.type === 'del').length;
   const hasTotals = insertions !== undefined || deletions !== undefined;
 
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // 剪贴板写入被拒绝或不可用时保持未复制状态，不能谎报成功。
-    }
-  };
-
   return (
     <div>
       <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -132,9 +122,7 @@ export default function DiffViewer({ diff, filePath, moveTo, insertions, deletio
           <button onClick={() => setMode('unified')} className={`glass-control flex items-center gap-1 rounded-md px-2 py-1 text-[11px] ${mode === 'unified' ? 'text-foreground' : 'text-muted-foreground'}`} title="统一视图">
             <Rows3 size={12} /> 统一
           </button>
-          <button onClick={copy} className="glass-control flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-muted-foreground" title="复制 diff">
-            {copied ? <Check size={12} /> : <Copy size={12} />}
-          </button>
+          <CopyButton text={text} label={truncated ? '复制 diff 片段' : '复制 diff'} />
         </div>
       </div>
 

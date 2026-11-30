@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
   KeyRound, Link2, Cloud, RefreshCw, Save, RotateCw, CheckCircle2,
-  AlertTriangle, Shuffle, Copy,
+  AlertTriangle, Shuffle, Copy, Server, Star, Trash2,
 } from 'lucide-react';
-import { api, type RemoteAccess } from '../api';
+import { api, nexusLinks, type NexusLink, type RemoteAccess } from '../api';
 import { Panel, SectionTitle } from '../ui';
 
 /** 32 字节随机 hex，与桌面安装器生成的 token 形态一致。 */
@@ -18,6 +18,106 @@ function StatusChip({ ok, text }: { ok: boolean; text: string }) {
     <span className={`rounded px-2 py-0.5 text-[11px] ${ok ? 'bg-emerald-500/15 text-emerald-500' : 'bg-red-500/10 text-red-500'}`}>
       {text}
     </span>
+  );
+}
+
+type LinkTone = 'ok' | 'warn' | 'off' | 'unknown';
+
+const linkToneCls: Record<LinkTone, string> = {
+  ok: 'bg-emerald-500/15 text-emerald-500',
+  warn: 'bg-amber-500/15 text-amber-500',
+  off: 'bg-red-500/10 text-red-500',
+  unknown: 'bg-muted/40 text-muted-foreground',
+};
+
+function LinkChip({ tone, text, title }: { tone: LinkTone; text: string; title?: string }) {
+  return (
+    <span title={title} className={`shrink-0 rounded px-2 py-0.5 text-[11px] ${linkToneCls[tone]}`}>
+      {text}
+    </span>
+  );
+}
+
+/**
+ * 连接状态由三个量推出：已连接 = 桥接握手成功；离线 = 设备凭据不在本机，
+ * 必然连不上；未连接 = 凭据在位但桥接还没握手。契约只给 connected 一个布尔量，
+ * 「离线」与「未连接」的区分就落在 device_token_stored 上。
+ * 旧 Core 归一化出的条目没有 connected 语义，标为「状态未知」。
+ */
+function linkState(entry: NexusLink): { tone: LinkTone; text: string; title?: string } {
+  if (!entry.id) return { tone: 'unknown', text: '状态未知', title: '当前 Core 未下发多 Nexus 连接状态' };
+  if (entry.connected) return { tone: 'ok', text: '已连接' };
+  if (!entry.device_token_stored) return { tone: 'off', text: '离线', title: '设备凭据未存储，无法建立连接' };
+  return { tone: 'warn', text: '未连接', title: '桥接尚未握手成功' };
+}
+
+/** 列表里一行已配对的 nexus。 */
+function NexusRow({
+  entry,
+  busy,
+  onUse,
+  onUnpair,
+  copyText,
+}: {
+  entry: NexusLink;
+  /** `${id}:use` / `${id}:unpair`，用于按钮上的等待态。 */
+  busy: string | null;
+  onUse: (entry: NexusLink) => void;
+  onUnpair: (entry: NexusLink) => void;
+  copyText: (text: string) => void;
+}) {
+  const state = linkState(entry);
+  // 昵称为空时用 endpoint 当标题，避免出现无名条目。
+  const label = entry.alias?.trim() || entry.endpoint || entry.id;
+  const using = busy === `${entry.id}:use`;
+  const unpairing = busy === `${entry.id}:unpair`;
+  const version = [
+    entry.server_edition ? `edition ${entry.server_edition}` : '',
+    entry.server_version ? `version ${entry.server_version}` : '',
+  ].filter(Boolean).join(' · ');
+
+  return (
+    <div className="rounded-lg border border-border/50 bg-card/40 px-3 py-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium">{label}</span>
+        {entry.active && (
+          <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary">默认</span>
+        )}
+        <LinkChip tone={state.tone} text={state.text} title={state.title} />
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          <button
+            onClick={() => onUse(entry)}
+            disabled={entry.active || !entry.id || using}
+            className="glass-control flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-40"
+          >
+            <Star size={11} /> {using ? '设置中…' : '设为默认'}
+          </button>
+          <button
+            onClick={() => onUnpair(entry)}
+            disabled={!entry.id || unpairing}
+            className="glass-control flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-red-500 disabled:opacity-40"
+          >
+            <Trash2 size={11} /> {unpairing ? '解绑中…' : '解绑'}
+          </button>
+        </div>
+      </div>
+      <div className="mt-2 space-y-1 text-[11px] text-muted-foreground">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="shrink-0">endpoint</span>
+          <span className="min-w-0 truncate font-mono">{entry.endpoint || '—'}</span>
+          {entry.endpoint && (
+            <button onClick={() => copyText(entry.endpoint)} className="glass-control shrink-0 rounded p-1" title="复制地址">
+              <Copy size={11} />
+            </button>
+          )}
+        </div>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="shrink-0">node_id</span>
+          <span className="min-w-0 truncate font-mono">{entry.node_id || '—'}</span>
+        </div>
+        {version && <div className="truncate">{version}</div>}
+      </div>
+    </div>
   );
 }
 
@@ -43,10 +143,13 @@ export default function RemoteAccessPage() {
   const [pairing, setPairing] = useState(false);
   const [applyingTunnel, setApplyingTunnel] = useState(false);
   const [restarting, setRestarting] = useState(false);
+  /** 正在执行的 nexus 行操作，格式 `${id}:${action}`。 */
+  const [busyLink, setBusyLink] = useState<string | null>(null);
 
   const [tokenDraft, setTokenDraft] = useState('');
   const [pairEndpoint, setPairEndpoint] = useState('');
   const [pairCode, setPairCode] = useState('');
+  const [pairAlias, setPairAlias] = useState('');
   const [deviceName, setDeviceName] = useState('');
   const [tunnelMode, setTunnelMode] = useState('none');
   const [serverUrl, setServerUrl] = useState('');
@@ -54,7 +157,7 @@ export default function RemoteAccessPage() {
 
   const load = () => {
     setLoading(true);
-    api.remoteAccess()
+    return api.remoteAccess()
       .then((s) => {
         setState(s);
         setTunnelMode(s.tunnel?.mode ?? 'none');
@@ -85,7 +188,12 @@ export default function RemoteAccessPage() {
     setPairing(true);
     setMsg(null);
     try {
-      const r = await api.nexusPair(pairEndpoint.trim(), pairCode.trim(), deviceName.trim() || undefined);
+      const r = await api.nexusPair(
+        pairEndpoint.trim(),
+        pairCode.trim(),
+        deviceName.trim() || undefined,
+        pairAlias.trim() || undefined,
+      );
       setMsg({ type: 'ok', text: `已配对到 ${r.endpoint || pairEndpoint}。${r.restart_hint || ''}` });
       setPairCode('');
       load();
@@ -93,6 +201,38 @@ export default function RemoteAccessPage() {
       setMsg({ type: 'err', text: `配对失败：${e?.message || e}` });
     } finally {
       setPairing(false);
+    }
+  };
+
+  const doUse = async (entry: NexusLink) => {
+    const label = entry.alias?.trim() || entry.endpoint;
+    setBusyLink(`${entry.id}:use`);
+    setMsg(null);
+    try {
+      await api.nexusUse(entry.id);
+      setMsg({ type: 'ok', text: `已把 ${label} 设为默认 Nexus。` });
+      await load();
+    } catch (e: any) {
+      setMsg({ type: 'err', text: `设为默认失败：${e?.message || e}` });
+    } finally {
+      setBusyLink(null);
+    }
+  };
+
+  const doUnpair = async (entry: NexusLink) => {
+    const label = entry.alias?.trim() || entry.endpoint;
+    const tail = entry.active ? '解绑后默认 Nexus 会改选其它条目。' : '';
+    if (!window.confirm(`解绑 ${label}？该 Nexus 的凭据将从本机移除。${tail}`)) return;
+    setBusyLink(`${entry.id}:unpair`);
+    setMsg(null);
+    try {
+      await api.nexusUnpair(entry.id);
+      setMsg({ type: 'ok', text: `已解绑 ${label}。` });
+      await load();
+    } catch (e: any) {
+      setMsg({ type: 'err', text: `解绑失败：${e?.message || e}` });
+    } finally {
+      setBusyLink(null);
     }
   };
 
@@ -140,6 +280,7 @@ export default function RemoteAccessPage() {
   }
 
   const nexus = state.nexus;
+  const links = nexusLinks(state);
   const tunnel = state.tunnel;
   const copyText = async (text: string) => { try { await navigator.clipboard.writeText(text); } catch { /* 剪贴板被拒绝时静默 */ } };
 
@@ -212,35 +353,16 @@ export default function RemoteAccessPage() {
         </Panel>
 
         <Panel className="p-5">
-          <SectionTitle icon={Link2} title="Nexus 配对" hint={nexus.paired ? '已配对' : '未配对'} />
+          <SectionTitle icon={Link2} title="Nexus 配对" hint={links.length > 0 ? `已配对 ${links.length} 个` : '未配对'} />
           <div className="space-y-2">
-            {nexus.error && (
-              <div className="flex items-center gap-2 rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-500">
-                <AlertTriangle size={13} /> {nexus.error}
-              </div>
-            )}
-            {nexus.paired ? (
-              <>
-                <FieldRow label="服务器" hint={nexus.server_edition ? `edition ${nexus.server_edition}${nexus.server_version ? ' · ' + nexus.server_version : ''}` : undefined}>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <span className="font-mono text-[11px] text-muted-foreground">{nexus.endpoint}</span>
-                    <button onClick={() => copyText(nexus.endpoint || '')} className="glass-control rounded p-1" title="复制地址"><Copy size={11} /></button>
-                  </div>
-                </FieldRow>
-                <FieldRow label="node_id" hint={`凭据文件：${state.nexus_device_identity}`}>
-                  <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{nexus.node_id}</span>
-                </FieldRow>
-              </>
-            ) : (
-              <p className="text-[11px] text-muted-foreground">
-                Nexus 是设备接入远端控制台（NexusDock）的通道，支持官方或自建服务；在服务端生成一次性配对码后填入下方。
-              </p>
-            )}
             <FieldRow label="Nexus 地址" hint="自建服务填自己的 Base URL，例如 https://nexus.example.com">
               <input value={pairEndpoint} onChange={(e) => setPairEndpoint(e.target.value)} placeholder="https://…" className={inputCls} />
             </FieldRow>
             <FieldRow label="一次性配对码" hint="服务端生成，用后即焚">
               <input value={pairCode} onChange={(e) => setPairCode(e.target.value)} placeholder="配对码" className={`${inputCls} w-40`} />
+            </FieldRow>
+            <FieldRow label="昵称（可选）" hint="本地标识这条 Nexus，列表里显示">
+              <input value={pairAlias} onChange={(e) => setPairAlias(e.target.value)} placeholder="昵称" className={`${inputCls} w-40`} />
             </FieldRow>
             <FieldRow label="设备名称（可选）" hint="默认使用主机名">
               <input value={deviceName} onChange={(e) => setDeviceName(e.target.value)} placeholder="名称" className={`${inputCls} w-40`} />
@@ -252,7 +374,48 @@ export default function RemoteAccessPage() {
             >
               <Link2 size={13} /> {pairing ? '配对中…' : '配对'}
             </button>
-            <p className="text-[11px] text-muted-foreground">配对凭据保存在本机，重启 Core 后建立连接。</p>
+            <p className="text-[11px] text-muted-foreground">
+              配对凭据保存在本机，重启 Core 后建立连接；同一地址再次配对会覆盖原条目并成为默认。
+            </p>
+          </div>
+        </Panel>
+
+        <Panel className="p-5 lg:col-span-2">
+          <SectionTitle icon={Server} title="已配对 Nexus" hint={links.length > 0 ? `${links.length} 个` : '暂无'} />
+          <div className="space-y-2">
+            {nexus.error && (
+              <div className="flex items-center gap-2 rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-500">
+                <AlertTriangle size={13} /> {nexus.error}
+              </div>
+            )}
+            {links.length === 0 ? (
+              <p className="text-[11px] text-muted-foreground">
+                Nexus 是设备接入远端控制台（NexusDock）的通道，支持官方或自建服务；在服务端生成一次性配对码后填入下方。
+              </p>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  {links.map((entry) => (
+                    <NexusRow
+                      key={entry.id || entry.endpoint}
+                      entry={entry}
+                      busy={busyLink}
+                      onUse={doUse}
+                      onUnpair={doUnpair}
+                      copyText={copyText}
+                    />
+                  ))}
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  默认 Nexus 承担 recall 记忆、evolution、task 与资源库等后端型功能；凭据文件：{state.nexus_device_identity}
+                </p>
+                {links.some((entry) => !entry.id) && (
+                  <p className="text-[11px] text-muted-foreground">
+                    当前 Core 未下发多 Nexus 状态，只能显示默认的那一条。
+                  </p>
+                )}
+              </>
+            )}
           </div>
         </Panel>
 

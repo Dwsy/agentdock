@@ -48,8 +48,8 @@ struct EditableServiceSettings {
 
     func validated() throws -> EditableServiceSettings {
         try ServicePortValidation.validate(port)
-        guard (1...30).contains(traceRetentionDays) else {
-            throw ValidationError(L10n.text("Trace retention must be between 1 and 30 days."))
+        guard (0...30).contains(traceRetentionDays) else {
+            throw ValidationError(L10n.text("Trace retention must be between 0 and 30 days. Use 0 for indefinite retention."))
         }
         // 与 Go 侧 AGENTDOCK_NETWORK_CAPTURE_MAX 的边界保持一致，避免写进 env 的值
         // 在 Core 启动时才报错。
@@ -192,7 +192,7 @@ final class ServiceConfigurationController {
         let environmentURL = service.paths.environment
         _ = try readPrivateRegularFile(environmentURL)
         let environment = try ManagedEnvironment.load(from: environmentURL)
-        let replacements = [
+        var replacements = [
             "AGENTDOCK_PORT": String(settings.port),
             "AGENTDOCK_LOG_LEVEL": settings.logLevel,
             "AGENTDOCK_MCP_APPS_MODE": settings.mcpAppsMode.rawValue,
@@ -202,11 +202,19 @@ final class ServiceConfigurationController {
             "AGENTDOCK_ACP_ENABLED": settings.acpEnabled ? "true" : "false",
             "AGENTDOCK_ACP_PROFILES_JSON": try ACPDesktopConfiguration.encodeProfiles(settings.acpProfiles),
             "AGENTDOCK_ACP_DEFAULT_PROFILE": settings.acpDefaultProfile,
-            "AGENTDOCK_TRACE_MODE": settings.traceMode.rawValue,
-            "AGENTDOCK_TRACE_RETENTION_DAYS": String(settings.traceRetentionDays),
             "AGENTDOCK_NETWORK_CAPTURE_ENABLED": settings.networkCaptureEnabled ? "true" : "false",
             "AGENTDOCK_NETWORK_CAPTURE_MAX": String(settings.networkCaptureMax),
         ]
+        let traceModeKey = "AGENTDOCK_TRACE_MODE"
+        let traceRetentionKey = "AGENTDOCK_TRACE_RETENTION_DAYS"
+        // Leave absent defaults to Core. Explicit values, including older 3-day
+        // assignments with no provenance marker, remain editable overrides.
+        if settings.traceMode != .disk || environment.values[traceModeKey] != nil {
+            replacements[traceModeKey] = settings.traceMode.rawValue
+        }
+        if settings.traceRetentionDays != 0 || environment.values[traceRetentionKey] != nil {
+            replacements[traceRetentionKey] = String(settings.traceRetentionDays)
+        }
         let updatedData = try environment.dataByUpdating(replacements, removing: ServiceConfiguration.removableLegacyKeys)
         try await service.runInBackground {
             try self.writePrivateAtomically(updatedData, to: environmentURL)

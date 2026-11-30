@@ -327,7 +327,7 @@ private final class ControlPanelModel: ObservableObject {
         await service.runtimeTask(id: id, configuration: status.configuration)
     }
 
-    func loadTraces(query: String, tool: String, source: String, status filter: String) async -> RuntimeTracesPayload? {
+    func loadTraces(query: String, tool: String, source: String, status filter: String, beforeID: UInt64) async -> RuntimeTracesPayload? {
         // 后端单次查询上限 500；UI 分批渲染，不必为了首屏少拉而丢历史。
         let summary = await service.runtimeTraces(
             query: query,
@@ -336,6 +336,7 @@ private final class ControlPanelModel: ObservableObject {
             status: filter,
             view: "summary",
             limit: 500,
+            beforeID: beforeID,
             configuration: status.configuration
         )
         if summary != nil { return summary }
@@ -347,6 +348,7 @@ private final class ControlPanelModel: ObservableObject {
             status: filter,
             view: "full",
             limit: 500,
+            beforeID: beforeID,
             configuration: status.configuration
         )
     }
@@ -543,9 +545,23 @@ private final class ControlPanelModel: ObservableObject {
     }
 
     @discardableResult
-    func pairNexus(endpoint: String, code: String) async -> Bool {
+    func pairNexus(endpoint: String, code: String, alias: String) async -> Bool {
         await perform(recheckPublicEndpointOnSuccess: true) {
-            try await self.service.pairNexus(endpoint: endpoint, pairingCode: code)
+            try await self.service.pairNexus(endpoint: endpoint, pairingCode: code, alias: alias)
+        }
+    }
+
+    @discardableResult
+    func unpairNexus(id: String) async -> Bool {
+        await perform {
+            try await self.service.unpairNexus(id: id)
+        }
+    }
+
+    @discardableResult
+    func useNexus(id: String) async -> Bool {
+        await perform {
+            try await self.service.useNexus(id: id)
         }
     }
 
@@ -1113,6 +1129,11 @@ private struct HomeView: View {
         let device = model.nexusDevice
         if device.error != nil { return L10n.text("Unavailable") }
         guard device.paired else { return L10n.text("Not configured") }
+        // 可链接多个 nexus 之后，首页展示连接条数与当前默认项。
+        if device.identities.count > 1 {
+            let name = device.activeIdentity?.displayName ?? device.endpoint
+            return L10n.format("%d NexusDock connections · %@", device.identities.count, name)
+        }
         let endpoint = device.endpoint.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         if endpoint.caseInsensitiveCompare("https://mcp.nexusdock.co") == .orderedSame {
             return "\(L10n.text("Official service")) · nexusdock.co"
@@ -1215,13 +1236,17 @@ private struct ConnectionsView: View {
 
     @ObservedObject var model: ControlPanelModel
     @State private var pairingCode = ""
-    @State private var rePairing = false
+    @State private var pairingAlias = ""
+    @State private var pairingFormVisible = false
     @State private var remoteService: RemoteServiceChoice = .official
     @State private var customEndpoint = ""
     @State private var editingRemoteService = false
     @State private var connectionInitialized = false
+    @State private var pendingUnpairID: String?
 
     private var nexusDevice: NexusDeviceStatus { model.nexusDevice }
+    /// 已配对的 nexus 条目；未配对时为空。
+    private var nexusIdentities: [NexusDeviceIdentity] { nexusDevice.identities }
 
     var body: some View {
         ScrollView {
@@ -1266,47 +1291,10 @@ private struct ConnectionsView: View {
                     }
 
                     RowDivider()
-                    VStack(alignment: .leading, spacing: 10) {
-                        if nexusDevice.paired && !rePairing {
-                            if remoteService == .official {
-                                Link(
-                                    L10n.text("Manage connected devices ↗"),
-                                    destination: Self.officialDevicesURL
-                                )
-                                .font(.system(size: 12))
-                            }
-                            Button(L10n.text("Re-pair")) {
-                                pairingCode = ""
-                                rePairing = true
-                            }
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                        } else {
-                            Text(L10n.text("Enter the pairing code to connect this device."))
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                            SecureField(L10n.text("Pairing code"), text: $pairingCode)
-                                .textFieldStyle(.roundedBorder)
-                            if remoteService == .official {
-                                Link(
-                                    L10n.text("No pairing code? Get one from NexusDock ↗"),
-                                    destination: Self.officialDevicesURL
-                                )
-                                .font(.system(size: 12))
-                            }
-                            Button(L10n.text("Connect")) {
-                                Task {
-                                    if await model.pairNexus(endpoint: selectedEndpoint, code: pairingCode) {
-                                        pairingCode = ""
-                                        rePairing = false
-                                        loadConnection()
-                                    }
-                                }
-                            }
-                            .disabled(model.isBusy || selectedEndpoint.isEmpty || pairingCode.isEmpty)
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                        }
-                    }
-                    .padding(13)
+                    nexusList
+
+                    RowDivider()
+                    pairingSection
                 }
 
                 SettingsSection(L10n.text("Advanced connection settings")) {
@@ -1348,6 +1336,130 @@ private struct ConnectionsView: View {
             guard !connectionInitialized else { return }
             loadConnection()
         }
+        .confirmationDialog(
+            L10n.text("Unpair this NexusDock connection?"),
+            isPresented: Binding(
+                get: { pendingUnpairID != nil },
+                set: { if !$0 { pendingUnpairID = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(L10n.text("Unpair"), role: .destructive) {
+                guard let id = pendingUnpairID else { return }
+                pendingUnpairID = nil
+                Task { await model.unpairNexus(id: id) }
+            }
+            Button(L10n.text("Cancel"), role: .cancel) {
+                pendingUnpairID = nil
+            }
+        } message: {
+            Text(L10n.text("The device credentials will be removed from this Mac. Remote access through this connection stops right away."))
+        }
+    }
+
+    /// 已配对的 nexus 列表：每条展示昵称、地址、节点与版本信息、默认标记与连接状态。
+    @ViewBuilder
+    private var nexusList: some View {
+        if nexusIdentities.isEmpty {
+            Text(L10n.text("No NexusDock connection yet. Pair this device to enable remote access."))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .padding(13)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(nexusIdentities.enumerated()), id: \.element.id) { index, identity in
+                    if index > 0 { RowDivider() }
+                    NexusConnectionRow(
+                        identity: identity,
+                        connection: connectionStatus(for: identity),
+                        isDefault: identity.isActive,
+                        onMakeDefault: {
+                            Task { await model.useNexus(id: identity.id) }
+                        },
+                        onUnpair: {
+                            pendingUnpairID = identity.id
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    /// 配对表单：昵称可选，留空时 Core 用设备名兜底。
+    /// 没有任何连接时表单常驻；已配对时只有用户主动展开才显示。
+    @ViewBuilder
+    private var pairingSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if pairingFormVisible || nexusIdentities.isEmpty {
+                Text(L10n.text("Enter the pairing code to connect this device."))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                SecureField(L10n.text("Pairing code"), text: $pairingCode)
+                    .textFieldStyle(.roundedBorder)
+                TextField(L10n.text("Nickname (optional)"), text: $pairingAlias)
+                    .textFieldStyle(.roundedBorder)
+                if remoteService == .official {
+                    Link(
+                        L10n.text("No pairing code? Get one from NexusDock ↗"),
+                        destination: Self.officialDevicesURL
+                    )
+                    .font(.system(size: 12))
+                }
+                HStack(spacing: 10) {
+                    if !nexusIdentities.isEmpty {
+                        Button(L10n.text("Cancel")) {
+                            hidePairingForm()
+                        }
+                        .controlSize(.small)
+                    }
+                    Spacer(minLength: 0)
+                    Button(L10n.text("Connect")) {
+                        Task {
+                            if await model.pairNexus(endpoint: selectedEndpoint, code: pairingCode, alias: pairingAlias) {
+                                hidePairingForm()
+                                loadConnection()
+                            }
+                        }
+                    }
+                    .disabled(model.isBusy || selectedEndpoint.isEmpty || pairingCode.isEmpty)
+                }
+            } else {
+                HStack(spacing: 12) {
+                    if hasOfficialNexus {
+                        Link(
+                            L10n.text("Manage connected devices ↗"),
+                            destination: Self.officialDevicesURL
+                        )
+                        .font(.system(size: 12))
+                    }
+                    Spacer(minLength: 0)
+                    Button(L10n.text("Pair another connection")) {
+                        pairingCode = ""
+                        pairingAlias = ""
+                        pairingFormVisible = true
+                    }
+                    .controlSize(.small)
+                }
+            }
+        }
+        .padding(13)
+    }
+
+    /// 连接状态按 id 匹配；id 对不上时退回按地址匹配，兼容凭据文件升级前后的 id 差异。
+    private func connectionStatus(for identity: NexusDeviceIdentity) -> NexusConnectionStatus? {
+        let connections = model.status.nexusConnections
+        return connections.first(where: { $0.id == identity.id })
+            ?? connections.first(where: { !$0.endpoint.isEmpty && $0.endpoint == identity.endpoint })
+    }
+
+    private var hasOfficialNexus: Bool {
+        nexusIdentities.contains(where: { isOfficialEndpoint($0.endpoint) })
+    }
+
+    private func hidePairingForm() {
+        pairingCode = ""
+        pairingAlias = ""
+        pairingFormVisible = false
     }
 
     private func loadConnection() {
@@ -1400,6 +1512,94 @@ private struct ConnectionsView: View {
         endpoint.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             .caseInsensitiveCompare(Self.officialEndpoint) == .orderedSame
 
+    }
+}
+
+/// 一条已配对的 nexus：昵称（或地址）、节点与版本信息、默认标记与连接状态，
+/// 右侧两个操作：设为默认、解绑。
+private struct NexusConnectionRow: View {
+    let identity: NexusDeviceIdentity
+    /// Core 上报的连接状态；为 nil 表示后端没有这条明细，状态显示为未知。
+    let connection: NexusConnectionStatus?
+    let isDefault: Bool
+    let onMakeDefault: () -> Void
+    let onUnpair: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(identity.displayName)
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if isDefault {
+                    Text(L10n.text("Default"))
+                        .font(.system(size: 10, weight: .semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(Color.accentColor.opacity(0.16)))
+                        .foregroundStyle(Color.accentColor)
+                }
+                Spacer(minLength: 12)
+                StatusPill(text: statusText, active: statusActive)
+            }
+            Text(identity.endpoint)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Text(detailText)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            HStack(spacing: 10) {
+                Button(L10n.text("Set as default")) {
+                    onMakeDefault()
+                }
+                .controlSize(.small)
+                .disabled(isDefault)
+                Button(L10n.text("Unpair")) {
+                    onUnpair()
+                }
+                .controlSize(.small)
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(13)
+    }
+
+    private var statusText: String {
+        guard let connection else { return L10n.text("Unknown") }
+        return connection.connected ? L10n.text("Connected") : L10n.text("Disconnected")
+    }
+
+    private var statusActive: Bool {
+        connection?.connected ?? false
+    }
+
+    /// 节点与版本信息。版本取连接状态优先：连上之后拿到的是对端真实版本。
+    private var detailText: String {
+        var parts: [String] = [L10n.format("node_id %@", identity.nodeID)]
+        let summary = versionSummary
+        if !summary.isEmpty {
+            parts.append(summary)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// 版本信息用技术键值对展示（edition/protocol/version），不做自然语言翻译。
+    private var versionSummary: String {
+        let edition = connection?.serverEdition ?? identity.serverEdition
+        let serverVersion = connection?.serverVersion ?? identity.serverVersion
+        let protocolVersion = connection?.protocolVersion ?? identity.protocolVersion
+        let contractVersion = connection?.contractVersion ?? identity.contractVersion
+        var parts: [String] = []
+        if !edition.isEmpty { parts.append("edition=\(edition)") }
+        if !serverVersion.isEmpty { parts.append("version=\(serverVersion)") }
+        if !protocolVersion.isEmpty { parts.append("protocol=v\(protocolVersion)") }
+        if !contractVersion.isEmpty { parts.append("contract=v\(contractVersion)") }
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -1557,8 +1757,8 @@ private struct CapabilitiesView: View {
                         acpEnabled: acpEnabled,
                         acpProfiles: profiles,
                         acpDefaultProfile: defaultProfile,
-                        traceMode: configuration?.traceMode ?? .off,
-                        traceRetentionDays: configuration?.traceRetentionDays ?? 3,
+                        traceMode: configuration?.traceMode ?? .disk,
+                        traceRetentionDays: configuration?.traceRetentionDays ?? 0,
                         networkCaptureEnabled: configuration?.networkCaptureEnabled ?? false,
                         networkCaptureMax: configuration?.networkCaptureMax ?? 200
                     )
@@ -1853,8 +2053,8 @@ private struct ActivityView: View {
 /// 追踪是运行期可观测性开关，与浏览器/ACP 这类能力开关分开：单独一页，只提交追踪字段。
 private struct SettingsTracesView: View {
     @ObservedObject var model: ControlPanelModel
-    @State private var traceMode: TraceMode = .off
-    @State private var traceRetentionDays = 3
+    @State private var traceMode: TraceMode = .disk
+    @State private var traceRetentionDays = 0
     @State private var initialized = false
 
     private var configuration: ServiceConfiguration? { model.status.configuration }
@@ -1876,11 +2076,11 @@ private struct SettingsTracesView: View {
                     .labelsHidden()
                     .frame(width: 160, alignment: .trailing)
                 }
-                if traceMode != .off {
+                if traceMode == .disk {
                     RowDivider()
-                    SettingsRow(L10n.text("Keep traces"), detail: L10n.text("Older trace files are deleted after this window.")) {
-                        Stepper(value: $traceRetentionDays, in: 1...30) {
-                            Text(L10n.format("%d days", traceRetentionDays))
+                    SettingsRow(L10n.text("Keep traces"), detail: L10n.text("Use 0 to keep disk traces indefinitely, or choose 1 to 30 days.")) {
+                        Stepper(value: $traceRetentionDays, in: 0...30) {
+                            Text(traceRetentionDays == 0 ? L10n.text("Indefinitely") : L10n.format("%d days", traceRetentionDays))
                                 .monospacedDigit()
                         }
                         .frame(width: 120, alignment: .trailing)
@@ -2022,8 +2222,8 @@ private struct SettingsNetworkView: View {
             acpEnabled: current?.acpEnabled ?? false,
             acpProfiles: current?.acpProfiles ?? [],
             acpDefaultProfile: current?.acpDefaultProfile ?? "",
-            traceMode: current?.traceMode ?? .off,
-            traceRetentionDays: current?.traceRetentionDays ?? 3,
+            traceMode: current?.traceMode ?? .disk,
+            traceRetentionDays: current?.traceRetentionDays ?? 0,
             networkCaptureEnabled: captureEnabled,
             networkCaptureMax: captureMax
         )
@@ -3575,6 +3775,9 @@ private struct TracesView: View {
     @State private var toolFilter = ""
     @State private var statusFilter = "all"
     @State private var payload: RuntimeTracesPayload?
+    @State private var pageBounds: [UInt64] = [0]
+    @State private var loadID = UUID()
+    @State private var pageLoadFailed = false
     @State private var selectedTraceID: UInt64?
     @State private var detailRecord: RuntimeTraceRecord?
     @State private var detailLoading = false
@@ -3637,19 +3840,22 @@ private struct TracesView: View {
                 CatalogUnavailable(reason: L10n.text("Trace capture is off. Set AGENTDOCK_TRACE_MODE to memory or disk and restart AgentDock Core."))
             } else {
                 HStack(spacing: 0) {
-                    List(selection: $selectedTraceID) {
-                        ForEach(Array(visibleRecords.enumerated()), id: \.element.id) { index, record in
-                            TraceRowView(record: record)
-                                .tag(record.id)
-                                // 滚动到末行自动渲染下一批，大列表首帧只建 50 行。
-                                .onAppear {
-                                    if index == visibleRecords.count - 1 {
-                                        visibleCount += ListChunk.size
+                    VStack(spacing: 0) {
+                        List(selection: $selectedTraceID) {
+                            ForEach(Array(visibleRecords.enumerated()), id: \.element.id) { index, record in
+                                TraceRowView(record: record)
+                                    .tag(record.id)
+                                    // 滚动到末行自动渲染下一批，大列表首帧只建 50 行。
+                                    .onAppear {
+                                        if index == visibleRecords.count - 1 {
+                                            visibleCount += ListChunk.size
+                                        }
                                     }
-                                }
+                            }
                         }
+                        .listStyle(.inset)
+                        tracePagination
                     }
-                    .listStyle(.inset)
                     .frame(minWidth: 320, idealWidth: 380, maxWidth: 460)
 
                     Divider()
@@ -3670,14 +3876,51 @@ private struct TracesView: View {
         .onChange(of: query) { _ in scheduleReload() }
         .onChange(of: toolFilter) { _ in scheduleReload() }
         .onChange(of: statusFilter) { _ in scheduleReload() }
-        .autoRefresh(enabled: autoRefresh) { await reload() }
+        .autoRefresh(enabled: autoRefresh && pageBounds.count == 1) {
+            if !loading { await reload() }
+        }
+    }
+
+    @ViewBuilder private var tracePagination: some View {
+        if pageBounds.count > 1 || payload?.hasMore == true || pageLoadFailed {
+            Divider()
+            VStack(alignment: .leading, spacing: 5) {
+                if pageLoadFailed {
+                    Text(L10n.text("Could not load the trace page."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                HStack {
+                    Button(L10n.text("Newer traces")) {
+                        let bounds = Array(pageBounds.dropLast())
+                        Task { await reload(bounds: bounds) }
+                    }
+                    .disabled(loading || pageBounds.count == 1)
+                    Spacer()
+                    Button(L10n.text("Older traces")) {
+                        guard let lastID = records.last?.id else { return }
+                        let bounds = pageBounds + [lastID]
+                        Task { await reload(bounds: bounds) }
+                    }
+                    .disabled(loading || payload?.hasMore != true)
+                }
+                .controlSize(.small)
+            }
+            .padding(8)
+        }
     }
 
     private var statusDetail: String {
         guard let payload else { return "" }
         let mode = payload.effectiveMode
-        let retention = payload.status?.retentionDays.map { L10n.format("%d days", $0) } ?? "—"
-        return L10n.format("%d records · %@ · retention %@", payload.count, mode, retention)
+        let retentionDays = payload.status?.retentionDays ?? 0
+        let retention = mode == "disk" && payload.status != nil
+            ? (retentionDays == 0 ? L10n.text("Indefinitely") : L10n.format("%d days", retentionDays))
+            : "—"
+        let detail = L10n.format("%d records · %@ · retention %@", payload.count, mode, retention)
+        return mode != "off" && payload.status?.maxRecords == 0
+            ? detail + " · " + L10n.text("No record limit")
+            : detail
     }
 
     @ViewBuilder private var traceDetailPane: some View {
@@ -3705,23 +3948,39 @@ private struct TracesView: View {
         reloadTask = Task {
             try? await Task.sleep(nanoseconds: 250_000_000)
             if Task.isCancelled { return }
-            await reload()
+            await reload(bounds: [0])
         }
     }
 
-    private func reload() async {
+    private func reload(bounds: [UInt64]? = nil) async {
+        let bounds = bounds ?? pageBounds
+        guard let beforeID = bounds.last else { return }
+        let requestID = UUID()
+        let (requestQuery, requestTool, requestStatus) = (query, toolFilter, statusFilter)
+        loadID = requestID
         loading = true
-        payload = await model.loadTraces(
-            query: query,
-            tool: toolFilter,
+        let loaded = await model.loadTraces(
+            query: requestQuery,
+            tool: requestTool,
             source: "",
-            status: statusFilter
+            status: requestStatus,
+            beforeID: beforeID
         )
+        guard loadID == requestID else { return }
+        loading = false
+        guard !Task.isCancelled, query == requestQuery, toolFilter == requestTool, statusFilter == requestStatus else { return }
+        guard let loaded, beforeID == 0 || loaded.records.allSatisfy({ $0.id < beforeID }) else {
+            pageLoadFailed = true
+            return
+        }
+        pageLoadFailed = false
+        if bounds != pageBounds { visibleCount = ListChunk.initial }
+        pageBounds = bounds
+        payload = loaded
         if let selectedTraceID, !records.contains(where: { $0.id == selectedTraceID }) {
             self.selectedTraceID = nil
             self.detailRecord = nil
         }
-        loading = false
         await loadDetail()
     }
 
@@ -4334,6 +4593,11 @@ private struct AnalyticsView: View {
 
                 if let analytics {
                     metrics(analytics)
+                    if analytics.totalInputBytes != nil || analytics.totalOutputBytes != nil {
+                        Text(L10n.text("Data volume is the size in bytes of serialized MCP tool arguments and results (JSON). Token counts are estimates from the same JSON."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     chart
                     dailyTokens
                     table
@@ -4414,6 +4678,22 @@ private struct AnalyticsView: View {
                 icon: "minus",
                 tint: payload.totalDeletions > 0 ? .orange : .secondary
             )
+            if let inputBytes = payload.totalInputBytes {
+                AnalyticsMetric(
+                    title: L10n.text("Tool arguments (JSON)"),
+                    value: RuntimeActivityFormat.bytes(inputBytes),
+                    icon: "arrow.down.circle",
+                    caption: L10n.text("Total")
+                )
+            }
+            if let outputBytes = payload.totalOutputBytes {
+                AnalyticsMetric(
+                    title: L10n.text("Tool results (JSON)"),
+                    value: RuntimeActivityFormat.bytes(outputBytes),
+                    icon: "arrow.up.circle",
+                    caption: L10n.text("Total")
+                )
+            }
             // token 指标展示当前累计段：段按钟表半点对齐，段内持续累加。
             AnalyticsMetric(
                 title: L10n.text("Input tokens"),
@@ -4488,6 +4768,11 @@ private struct AnalyticsView: View {
     /// 按日 token 累计，跨重启保留；倒序展示最近的日期。
     private var dailyTokens: some View {
         CatalogCard(title: L10n.text("Tokens by day")) {
+            if analytics?.dailyTokenRetentionDays == 0 {
+                Text(L10n.text("Daily history has no fixed expiry."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             if analytics?.dailyTokens.isEmpty ?? true {
                 Text(L10n.text("No token usage recorded yet."))
                     .font(.system(size: 12))
@@ -4642,8 +4927,8 @@ private struct AnalyticsTableHeader: View {
             Text(L10n.text("Error rate")).frame(width: AnalyticsColumn.errorRate, alignment: .trailing)
             Text(L10n.text("Added lines")).frame(width: AnalyticsColumn.insertions, alignment: .trailing)
             Text(L10n.text("Deleted lines")).frame(width: AnalyticsColumn.deletions, alignment: .trailing)
-            Text(L10n.text("Input tokens")).frame(width: AnalyticsColumn.inputTokens, alignment: .trailing)
-            Text(L10n.text("Output tokens")).frame(width: AnalyticsColumn.outputTokens, alignment: .trailing)
+            Text(L10n.text("Tool input")).frame(width: AnalyticsColumn.inputTokens, alignment: .trailing)
+            Text(L10n.text("Tool output")).frame(width: AnalyticsColumn.outputTokens, alignment: .trailing)
             Text("P50").frame(width: AnalyticsColumn.p50, alignment: .trailing)
             Text("P95").frame(width: AnalyticsColumn.p95, alignment: .trailing)
             Text("P99").frame(width: AnalyticsColumn.p99, alignment: .trailing)
@@ -4677,12 +4962,18 @@ private struct AnalyticsTableRow: View {
             Text("\(stat.deletions)")
                 .foregroundStyle(stat.deletions > 0 ? Color.orange : Color.secondary)
                 .frame(width: AnalyticsColumn.deletions, alignment: .trailing)
-            Text(analyticsTokenCount(UInt64(stat.inputTokens)))
-                .foregroundStyle(stat.inputTokens > 0 ? Color.primary : Color.secondary)
-                .frame(width: AnalyticsColumn.inputTokens, alignment: .trailing)
-            Text(analyticsTokenCount(UInt64(stat.outputTokens)))
-                .foregroundStyle(stat.outputTokens > 0 ? Color.primary : Color.secondary)
-                .frame(width: AnalyticsColumn.outputTokens, alignment: .trailing)
+            VStack(alignment: .trailing, spacing: 2) {
+                if let inputBytes = stat.inputBytes { Text(RuntimeActivityFormat.bytes(inputBytes)) }
+                Text(L10n.format("%@ est. tokens", analyticsTokenCount(UInt64(stat.inputTokens))))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(width: AnalyticsColumn.inputTokens, alignment: .trailing)
+            VStack(alignment: .trailing, spacing: 2) {
+                if let outputBytes = stat.outputBytes { Text(RuntimeActivityFormat.bytes(outputBytes)) }
+                Text(L10n.format("%@ est. tokens", analyticsTokenCount(UInt64(stat.outputTokens))))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(width: AnalyticsColumn.outputTokens, alignment: .trailing)
             Text(analyticsDuration(stat.p50DurationMS)).frame(width: AnalyticsColumn.p50, alignment: .trailing)
             Text(analyticsDuration(stat.p95DurationMS)).frame(width: AnalyticsColumn.p95, alignment: .trailing)
             Text(analyticsDuration(stat.p99DurationMS)).frame(width: AnalyticsColumn.p99, alignment: .trailing)

@@ -291,9 +291,116 @@ public sealed record NexusDeviceStatus(
     bool DeviceTokenStored,
     string Error = "");
 
+/// <summary>
+/// 一条已链接的 Nexus 服务器。字段与 <c>/internal/runtime/remote</c> 的
+/// <c>nexus_list</c> 元素一一对应：id 是稳定标识，active 标记默认那条，
+/// connected 标记当前是否在线。
+/// </summary>
+public sealed class NexusServerStatus
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = "";
+
+    [JsonPropertyName("alias")]
+    public string Alias { get; set; } = "";
+
+    [JsonPropertyName("endpoint")]
+    public string Endpoint { get; set; } = "";
+
+    [JsonPropertyName("node_id")]
+    public string NodeId { get; set; } = "";
+
+    [JsonPropertyName("device_id")]
+    public string DeviceId { get; set; } = "";
+
+    [JsonPropertyName("device_token_stored")]
+    public bool DeviceTokenStored { get; set; }
+
+    [JsonPropertyName("server_edition")]
+    public string ServerEdition { get; set; } = "";
+
+    [JsonPropertyName("server_version")]
+    public string ServerVersion { get; set; } = "";
+
+    [JsonPropertyName("protocol_version")]
+    public string ProtocolVersion { get; set; } = "";
+
+    [JsonPropertyName("contract_version")]
+    public string ContractVersion { get; set; } = "";
+
+    [JsonPropertyName("is_workers")]
+    public bool IsWorkers { get; set; }
+
+    [JsonPropertyName("active")]
+    public bool Active { get; set; }
+
+    [JsonPropertyName("connected")]
+    public bool Connected { get; set; }
+}
+
+/// <summary>
+/// Nexus 连接快照。Nexus 仍是默认（active）那一条，向后兼容既有单条展示；
+/// NexusServers 是全部已链接的 Nexus 服务器，ActiveNexusId 是默认那条的 id。
+/// </summary>
 public sealed record NexusConnectionSnapshot(
     NexusDeviceStatus Nexus,
-    bool NexusConnected);
+    bool NexusConnected)
+{
+    public IReadOnlyList<NexusServerStatus> NexusServers { get; init; } = [];
+
+    public string ActiveNexusId { get; init; } = "";
+}
+
+/// <summary>
+/// 配对、解绑、设为默认的返回值：带回最新的列表与默认项 id，
+/// 让界面不必再拉一次状态就能刷新。
+/// </summary>
+public sealed record NexusMutationResult(
+    bool Ok,
+    string ActiveNexusId,
+    IReadOnlyList<NexusServerStatus> NexusServers,
+    string Id = "",
+    string Alias = "",
+    string Endpoint = "",
+    string NodeId = "");
+
+/// <summary>运行时远程访问接口的单条 Nexus 视图（默认那条）。</summary>
+internal sealed class NexusRemoteStatus
+{
+    [JsonPropertyName("paired")]
+    public bool Paired { get; set; }
+
+    [JsonPropertyName("error")]
+    public string Error { get; set; } = "";
+
+    [JsonPropertyName("endpoint")]
+    public string Endpoint { get; set; } = "";
+
+    [JsonPropertyName("node_id")]
+    public string NodeId { get; set; } = "";
+
+    [JsonPropertyName("device_id")]
+    public string DeviceId { get; set; } = "";
+
+    [JsonPropertyName("device_token_stored")]
+    public bool DeviceTokenStored { get; set; }
+}
+
+/// <summary><c>/internal/runtime/remote</c> 的响应：单条视图加多 Nexus 列表。</summary>
+internal sealed class NexusRemotePayload
+{
+    [JsonPropertyName("nexus")]
+    public NexusRemoteStatus? Nexus { get; set; }
+
+    [JsonPropertyName("nexus_list")]
+    public List<NexusServerStatus>? NexusList { get; set; }
+}
+
+/// <summary>官方 Nexus 地址：连接页与首页共用同一个常量。</summary>
+internal static class NexusEndpoints
+{
+    internal const string Official = "https://mcp.nexusdock.co";
+}
 
 public sealed class RuntimeRecentCall
 {

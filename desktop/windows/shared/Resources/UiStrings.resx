@@ -974,4 +974,18 @@ Update now?</value>
   <data name="TunnelOriginUnhealthy" xml:space="preserve"><value>Local service unavailable</value></data>
   <data name="TunnelPublicUnreachable" xml:space="preserve"><value>Tunnel connected; public address unavailable</value></data>
   <data name="TunnelConnectionDetail" xml:space="preserve"><value>{0} · Active connections: {1} · Automatic recoveries: {2}</value></data>
+  <data name="NexusAliasLabel" xml:space="preserve"><value>Nickname (optional)</value></data>
+  <data name="NexusDefaultBadge" xml:space="preserve"><value>Default</value></data>
+  <data name="NexusSetDefault" xml:space="preserve"><value>Set as default</value></data>
+  <data name="NexusUnpair" xml:space="preserve"><value>Unlink</value></data>
+  <data name="NexusUnpairConfirmTitle" xml:space="preserve"><value>Unlink this Nexus server?</value></data>
+  <data name="NexusUnpairConfirmMessage" xml:space="preserve"><value>This device will no longer connect to {0}.</value></data>
+  <data name="NexusUnpairCompleted" xml:space="preserve"><value>Unlinked.</value></data>
+  <data name="NexusDefaultApplied" xml:space="preserve"><value>Set as default.</value></data>
+  <data name="NexusServerVersion" xml:space="preserve"><value>version {0}</value></data>
+  <data name="NexusServerCount" xml:space="preserve"><value>{0} Nexus servers</value></data>
+  <data name="NexusOffline" xml:space="preserve"><value>Offline</value></data>
+  <data name="NexusRuntimeUnavailable" xml:space="preserve"><value>The local AgentDock runtime is unreachable.</value></data>
+  <data name="NexusOperationFailed" xml:space="preserve"><value>The Nexus operation failed.</value></data>
+  <data name="NexusServerIdRequired" xml:space="preserve"><value>Select a Nexus server first.</value></data>
 </root>

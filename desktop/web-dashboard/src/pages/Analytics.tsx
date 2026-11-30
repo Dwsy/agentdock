@@ -3,7 +3,7 @@ import { Activity, AlertCircle, ArrowUpRight, Clock3, Code2, Gauge, Inbox, Layer
 import { api, DashboardRequestError, type CallAnalytics, type CallFilterKey, type CallFilters, type CallRange } from '../api';
 import { recordDateTime } from '../lib/recordTime';
 import { EmptyState, Panel, StatCard, fmt, ms } from '../ui';
-import { CallBreakdown, RecentCalls, countLabel, errorRate, sourceLabel, type GroupDimension, type GroupSort } from './AnalyticsDetails';
+import { CallBreakdown, RecentCalls, countLabel, dataVolume, errorRate, sourceLabel, type GroupDimension, type GroupSort } from './AnalyticsDetails';
 import AnalyticsTrend from './AnalyticsTrend';
 
 type Props = { refreshKey: number; onOpenTraces: () => void };
@@ -11,7 +11,7 @@ type CallRequest = { query: string; scope: string; refreshKey: number; retry: nu
 type RequestState = { request: CallRequest; data?: CallAnalytics; error?: string };
 type CallPage = { page: number; to: string };
 
-const ranges = [['5m', '5 分钟'], ['1h', '1 小时'], ['24h', '24 小时']] as const;
+const ranges = [['5m', '5 分钟'], ['1h', '1 小时'], ['24h', '24 小时'], ['7d', '7 天'], ['30d', '30 天'], ['all', '全部历史']] as const;
 const statusLabels: Record<string, string> = { success: '成功', error: '失败' };
 const filterLabels: Record<CallFilterKey, string> = {
   tool: '工具', source: '来源', status: '结果', user_agent: 'User-Agent', task_id: '任务',
@@ -34,7 +34,9 @@ function FacetSelect({ label, value, options, onChange, format = (option) => opt
   );
 }
 
-const coverageReasons = {
+const coverageReasons: Record<string, string> = {
+  history_start: '所选时段早于调用历史起点',
+  storage: '部分调用历史可能缺失',
   restart: 'Core 启动前没有明细',
   capacity: '较早明细已因容量上限淘汰',
   retention: '较早明细已超过保留期',
@@ -49,13 +51,13 @@ function Coverage({ window }: { window: CallAnalytics['window'] }) {
       <Clock3 size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
       <div className="space-y-0.5">
         <p><span className="font-medium text-foreground">统计时段</span> {recordDateTime(window.from)} 至 {recordDateTime(window.to)}</p>
-        {coveredFrom > from && (
+        {(coveredFrom > from || window.limited_by) && (
           <p className="text-foreground">
-            {coveredFrom >= to ? '此时段的明细已不可用' : `实际覆盖 ${recordDateTime(window.covered_from)} 至 ${recordDateTime(window.to)}`}
-            {window.limited_by && ` · ${coverageReasons[window.limited_by]}`}
+            {coveredFrom > from && (coveredFrom >= to ? '此时段的明细已不可用 · ' : `实际覆盖 ${recordDateTime(window.covered_from)} 至 ${recordDateTime(window.to)} · `)}
+            {window.limited_by ? coverageReasons[window.limited_by] ?? '调用历史覆盖有限' : '所选时段未完全覆盖'}
           </p>
         )}
-        <p>按调用完成时间统计 · 浏览器本地时间 · 当前 Core 内存</p>
+        <p>按调用完成时间统计 · 浏览器本地时间</p>
       </div>
     </div>
   );
@@ -138,7 +140,7 @@ export default function Analytics({ refreshKey, onOpenTraces }: Props) {
     <div className="min-w-0 space-y-3">
       <Panel className="space-y-3 p-3.5 sm:p-4">
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-3 xl:grid-cols-[auto_minmax(0,1fr)_auto]">
-          <div role="group" aria-label="统计窗口" className="glass-control flex w-fit gap-0.5 rounded-lg p-0.5">
+          <div role="group" aria-label="统计窗口" className="glass-control flex w-fit max-w-full flex-wrap gap-0.5 rounded-lg p-0.5">
             {ranges.map(([option, label]) => (
               <button key={option} type="button" aria-pressed={range === option} onClick={() => { setPaging(undefined); setRange(option); }}
                 className={`min-h-8 whitespace-nowrap rounded-md px-2 text-xs font-semibold ${range === option ? 'glass-chosen text-foreground' : 'text-muted-foreground hover:bg-accent'}`}>
@@ -209,11 +211,12 @@ export default function Analytics({ refreshKey, onOpenTraces }: Props) {
           <div className="grid min-w-0 grid-cols-2 gap-2.5 min-[380px]:grid-cols-3 xl:grid-cols-6">
             <StatCard dense icon={Activity} label="调用次数" value={countLabel(data.totals.count)} />
             <StatCard dense icon={AlertCircle} label="失败率" value={errorRate(data.totals.error_count, data.totals.count)} sub={`${fmt.format(data.totals.error_count)} 次失败`} tone={data.totals.error_count ? 'red' : 'default'} />
-            <StatCard dense icon={Gauge} label="P95 耗时" value={ms(data.totals.p95_duration_ms)} sub={`P50 ${ms(data.totals.p50_duration_ms)} · P99 ${ms(data.totals.p99_duration_ms)}`} />
-            <StatCard dense icon={Layers3} label="输入 Token" value={countLabel(data.totals.input_tokens)} />
-            <StatCard dense icon={Layers3} label="输出 Token" value={countLabel(data.totals.output_tokens)} />
+            <StatCard dense icon={Gauge} label={data.totals.duration_percentiles_approximate ? "P95 耗时（近似）" : "P95 耗时"} value={ms(data.totals.p95_duration_ms)} sub={`P50 ${ms(data.totals.p50_duration_ms)} · P99 ${ms(data.totals.p99_duration_ms)}`} />
+            <StatCard dense icon={Layers3} label="工具入参大小" value={dataVolume(data.totals.input_bytes)} sub={`JSON · 估算 ${countLabel(data.totals.input_tokens)} Token`} />
+            <StatCard dense icon={Layers3} label="工具结果大小" value={dataVolume(data.totals.output_bytes)} sub={`JSON · 估算 ${countLabel(data.totals.output_tokens)} Token`} />
             <StatCard dense icon={Code2} label="代码变更行数" value={countLabel(data.totals.insertions + data.totals.deletions)} sub={`+${fmt.format(data.totals.insertions)} / −${fmt.format(data.totals.deletions)}`} />
           </div>
+          <p className="text-xs text-muted-foreground">数据量按序列化后的 MCP 工具入参和结果 JSON 的字节数统计。Token 为同一 JSON 的估算值。</p>
           <AnalyticsTrend buckets={data.buckets} window={data.window} metricIndex={metricIndex} onMetric={setMetricIndex} />
           <CallBreakdown data={data} filters={filters} applyFilters={applyFilters}
             dimension={dimension} onDimension={setDimension} sort={sort} onSort={setSort} />

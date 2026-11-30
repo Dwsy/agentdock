@@ -4,6 +4,7 @@ import {
   Monitor, Bug, FileClock, Wifi, RefreshCw, Info, Terminal,
 } from 'lucide-react';
 import { api, type AppConfig } from '../api';
+import CodeHighlightSettings from '../components/CodeHighlightSettings';
 import { Panel, SectionTitle } from '../ui';
 
 type FieldKind = 'bool' | 'int' | 'enum' | 'text';
@@ -20,8 +21,8 @@ type Field = {
 
 const OBSERVABILITY_FIELDS: Field[] = [
   { key: 'AGENTDOCK_USAGE_COUNT_MODE', label: 'Token 估算方式', kind: 'enum', options: [{ value: 'tiktoken', label: 'tiktoken (cl100k_base 默认)' }, { value: 'chars', label: 'chars (按字符数 / 4)' }], hint: '用于工具调用统计与手动推理的 Token 估算' },
-  { key: 'AGENTDOCK_TRACE_MODE', label: '调用追踪', kind: 'enum', options: [{ value: 'disk', label: '磁盘' }, { value: 'memory', label: '内存' }, { value: 'off', label: '关闭' }], hint: '磁盘模式额外保存追踪文件。内存模式只保留本次进程的记录。两种模式的列表都受索引条数上限约束' },
-  { key: 'AGENTDOCK_TRACE_RETENTION_DAYS', label: '磁盘追踪保留天数', kind: 'int', min: 1, max: 30, hint: '只影响磁盘追踪文件，范围 1–30 天' },
+  { key: 'AGENTDOCK_TRACE_MODE', label: '调用追踪', kind: 'enum', options: [{ value: 'disk', label: '磁盘' }, { value: 'memory', label: '内存' }, { value: 'off', label: '关闭' }], hint: '磁盘模式额外保存追踪文件。内存模式只保留本次进程的记录。默认使用磁盘，两种模式默认不限记录条数' },
+  { key: 'AGENTDOCK_TRACE_RETENTION_DAYS', label: '磁盘追踪保留天数', kind: 'int', min: 0, max: 30, hint: '默认 0，磁盘追踪记录永久保留；也可设置 1–30 天' },
   { key: 'AGENTDOCK_NETWORK_CAPTURE_ENABLED', label: '网络抓包', kind: 'bool', hint: '抓包记录在内存中按条数保留，Core 重启后清空' },
   { key: 'AGENTDOCK_NETWORK_CAPTURE_MAX', label: '抓包记录上限', kind: 'int', min: 1, max: 2000, hint: '范围 1–2,000 条，达到上限后淘汰最早的记录' },
 ];
@@ -38,6 +39,8 @@ const FIELDS: { group: string; icon: any; fields: Field[] }[] = [
     group: '命令执行', icon: Terminal, fields: [
       { key: 'AGENTDOCK_SHELL', label: 'Shell 解释器', kind: 'text', hint: 'exec_command 使用的 shell，默认 /bin/bash（不继承进程 $SHELL）；如 /bin/zsh' },
       { key: 'AGENTDOCK_RTK_ENABLED', label: 'RTK 输出压缩', kind: 'bool', hint: '开启后 git/rg/go test/ls/cat 等白名单命令自动经 rtk 压缩输出（仅 bash/sh，需已安装 rtk）' },
+      { key: 'AGENTDOCK_RTK_READ_ENABLED', label: 'RTK 读取压缩', kind: 'bool', hint: '开启后 read_file 返回的内容经 rtk 过滤（默认关闭，需已安装 rtk）。过滤后的内容不是逐字节原文，不要当作精确补丁源' },
+      { key: 'AGENTDOCK_RTK_READ_LEVEL', label: 'RTK 读取过滤档位', kind: 'enum', options: [{ value: 'minimal', label: 'minimal（去注释，保留函数体）' }, { value: 'aggressive', label: 'aggressive（只留签名骨架）' }, { value: 'none', label: 'none（不过滤）' }], hint: 'rtk read 的过滤强度，默认 minimal。aggressive 会折叠函数体，改代码前请谨慎使用' },
     ],
   },
   {
@@ -53,6 +56,7 @@ const FIELDS: { group: string; icon: any; fields: Field[] }[] = [
   },
   {
     group: '手动推理调优', icon: Monitor, fields: [
+      { key: 'AGENTDOCK_MANUAL_LLM_MODELS', label: '手动推理模型别名', kind: 'text', hint: '逗号分隔，例如 gemini4neon。重启 Core 后，启用桥接时 /v1/models 会列出这些别名；留空则只列出从请求中观测到的模型。' },
       { key: 'AGENTDOCK_MANUAL_LLM_PREVIEW_BYTES', label: '摘要预览上限 (B)', kind: 'int', min: 256, max: 32768, hint: 'wait 单条消息内联预览字节阈值（默认 1800），超出需按需切片' },
       { key: 'AGENTDOCK_MANUAL_LLM_SLICE_BYTES', label: '默认切片大小 (B)', kind: 'int', min: 512, max: 131072, hint: 'history/prompt 默认单次 UTF-8 分片字节数（默认 4096）' },
       { key: 'AGENTDOCK_MANUAL_LLM_MAX_SLICE_BYTES', label: '最大切片上限 (B)', kind: 'int', min: 512, max: 131072, hint: 'history/prompt 单次 max_bytes 允许上限（默认 16384）' },
@@ -104,6 +108,15 @@ function FieldRow({ field, value, onChange }: { field: Field; value: string; onC
 }
 
 export default function ConfigPage() {
+  return (
+    <div className="space-y-5">
+      <CodeHighlightSettings />
+      <RuntimeConfig />
+    </div>
+  );
+}
+
+function RuntimeConfig() {
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);

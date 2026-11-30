@@ -2,25 +2,27 @@ import { useState } from 'react';
 import { ChartNoAxesCombined } from 'lucide-react';
 import type { CallAnalytics, CallBucket } from '../api';
 import { Panel, SectionTitle, ms } from '../ui';
-import { countLabel, errorRate, windowTime } from './AnalyticsDetails';
+import { countLabel, dataVolume, errorRate, windowTime } from './AnalyticsDetails';
 
 type Metric = {
   label: string;
   color: string;
   value: (bucket: CallBucket) => number | null;
-  format: (value: number) => string;
-  secondary?: (bucket: CallBucket) => number;
+  format: (value: number | null) => string;
+  secondary?: (bucket: CallBucket) => number | null;
   scale: (peak: number) => number;
 };
 
 const wholeScale = (peak: number) => Math.max(2, 2 * Math.ceil(peak / 2));
 const metrics: Metric[] = [
-  { label: '调用量', color: 'fill-sky-600 dark:fill-sky-400', value: (row) => row.count, format: countLabel, scale: wholeScale },
-  { label: '失败率', color: 'fill-destructive', value: (row) => row.count ? row.error_count / row.count : null, format: (value) => errorRate(value, 1), scale: () => 1 },
-  { label: 'P95 耗时', color: 'fill-violet-600 dark:fill-violet-400', value: (row) => row.count ? row.p95_duration_ms : null, format: ms, scale: (peak) => peak || 1 },
-  { label: 'Token', color: 'fill-sky-600 dark:fill-sky-400', value: (row) => row.input_tokens, secondary: (row) => row.output_tokens, format: countLabel, scale: wholeScale },
+  { label: '调用量', color: 'fill-sky-600 dark:fill-sky-400', value: (row) => row.count, format: (value) => value === null ? '—' : countLabel(value), scale: wholeScale },
+  { label: '失败率', color: 'fill-destructive', value: (row) => row.count ? row.error_count / row.count : null, format: (value) => errorRate(value ?? 0, 1), scale: () => 1 },
+  { label: 'P95 耗时', color: 'fill-violet-600 dark:fill-violet-400', value: (row) => row.count ? row.p95_duration_ms : null, format: (value) => value === null ? '—' : ms(value), scale: (peak) => peak || 1 },
+  { label: '工具数据量', color: 'fill-sky-600 dark:fill-sky-400', value: (row) => row.input_bytes ?? null, secondary: (row) => row.output_bytes ?? null, format: dataVolume, scale: wholeScale },
+  { label: '估算 Token', color: 'fill-sky-600 dark:fill-sky-400', value: (row) => row.input_tokens, secondary: (row) => row.output_tokens, format: (value) => value === null ? '—' : countLabel(value), scale: wholeScale },
 ];
 
+const axisDate = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric' });
 const axisTime = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const plotWidth = 900;
 const plotHeight = 140;
@@ -40,13 +42,15 @@ export default function AnalyticsTrend({ buckets, window, metricIndex, onMetric 
   const intervals = buckets.flatMap((bucket) => {
     const start = Math.max(coveredFrom, Date.parse(bucket.start));
     const end = Math.min(to, Date.parse(bucket.end));
-    return start < end ? [{ bucket, start, end, value: metric.value(bucket), secondary: metric.secondary?.(bucket) ?? 0 }] : [];
+    return start < end ? [{ bucket, start, end, value: metric.value(bucket), secondary: metric.secondary?.(bucket) ?? null }] : [];
   });
   const newestWithCalls = intervals.map(({ bucket }) => bucket.count > 0).lastIndexOf(true);
   const focusedIndex = bucketsBack === null ? Math.max(0, newestWithCalls) : Math.max(0, intervals.length - 1 - bucketsBack);
   const focused = intervals[focusedIndex];
-  const max = metric.scale(Math.max(0, ...intervals.map(({ value, secondary }) => (value ?? 0) + secondary)));
-  const formatTime = (time: number) => windowTime(new Date(time).toISOString());
+  const max = metric.scale(Math.max(0, ...intervals.map(({ value, secondary }) => (value ?? 0) + (secondary ?? 0))));
+  const daily = (window.bucket_seconds ?? 0) >= 86400 && to - from >= 86400_000;
+  const axisFormat = to - from >= 86400000 ? axisDate : axisTime;
+  const formatTime = (time: number) => daily ? axisDate.format(time) : windowTime(new Date(time).toISOString());
 
   return (
     <Panel className="min-w-0 p-3.5 sm:p-5">
@@ -85,10 +89,10 @@ export default function AnalyticsTrend({ buckets, window, metricIndex, onMetric 
                   const width = x(end) - left;
                   const inset = Math.min(3, width * 0.12);
                   const primaryHeight = plotHeight * (value ?? 0) / max;
-                  const secondaryHeight = plotHeight * secondary / max;
+                  const secondaryHeight = plotHeight * (secondary ?? 0) / max;
                   return (
                     <g key={bucket.start}>
-                      <title>{`${formatTime(start)} – ${formatTime(end)} · ${metric.secondary ? `输入 ${countLabel(value ?? 0)} / 输出 ${countLabel(secondary)}` : value === null ? '无调用' : metric.format(value)}`}</title>
+                      <title>{`${formatTime(start)} – ${formatTime(end)} · ${metric.secondary ? `输入 ${metric.format(value)} / 输出 ${metric.format(secondary)}` : value === null ? '无调用' : metric.format(value)}`}</title>
                       {bucket === focused.bucket && <rect x={left} width={width} height={plotHeight} className="fill-sky-500/15" />}
                       {primaryHeight > 0 && <rect x={left + inset} y={plotHeight - primaryHeight} width={width - 2 * inset} height={primaryHeight} className={metric.color} />}
                       {secondaryHeight > 0 && <rect x={left + inset} y={plotHeight - primaryHeight - secondaryHeight} width={width - 2 * inset} height={secondaryHeight} className="fill-violet-600 dark:fill-violet-400" />}
@@ -101,7 +105,7 @@ export default function AnalyticsTrend({ buckets, window, metricIndex, onMetric 
               )}
             </div>
             <div className="tabular col-start-2 flex justify-between gap-2 text-[11px] text-muted-foreground" aria-hidden="true">
-              {[from, (from + to) / 2, to].map((time) => <time key={time} dateTime={new Date(time).toISOString()}>{axisTime.format(time)}</time>)}
+              {[from, (from + to) / 2, to].map((time) => <time key={time} dateTime={new Date(time).toISOString()}>{axisFormat.format(time)}</time>)}
             </div>
           </div>
           <div className="mt-3 flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border/60 pt-3">
@@ -117,15 +121,15 @@ export default function AnalyticsTrend({ buckets, window, metricIndex, onMetric 
             <p className="tabular flex flex-wrap gap-3 text-xs font-medium">
               {metric.secondary ? (
                 <>
-                  <span className="inline-flex items-center gap-1.5"><i className="size-2 rounded-sm bg-sky-600 dark:bg-sky-400" />输入 {countLabel(focused.value ?? 0)}</span>
-                  <span className="inline-flex items-center gap-1.5"><i className="size-2 rounded-sm bg-violet-600 dark:bg-violet-400" />输出 {countLabel(focused.secondary)}</span>
+                  <span className="inline-flex items-center gap-1.5"><i className="size-2 rounded-sm bg-sky-600 dark:bg-sky-400" />输入 {metric.format(focused.value)}</span>
+                  <span className="inline-flex items-center gap-1.5"><i className="size-2 rounded-sm bg-violet-600 dark:bg-violet-400" />输出 {metric.format(focused.secondary)}</span>
                 </>
               ) : <span>{metric.label} {focused.value === null ? '—' : metric.format(focused.value)}{metricIndex === 0 ? ' 次' : ''}</span>}
             </p>
           </div>
           {(coveredFrom > from || metric.secondary) && (
             <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-              {coveredFrom > from && '阴影区域暂无数据。'}{metric.secondary && 'Token 按工具入参和返回结果估算。'}
+              {coveredFrom > from && '阴影区域暂无数据。'}{metric.secondary && (metric.format === dataVolume ? '字节数按序列化后的工具入参和结果 JSON 统计。' : 'Token 按工具入参和结果 JSON 估算。')}
             </p>
           )}
         </>

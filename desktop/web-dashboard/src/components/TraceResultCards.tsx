@@ -3,6 +3,8 @@ import { FileText, Image as ImageIcon, AlertTriangle } from 'lucide-react';
 import { api, type TraceRecord } from '../api';
 import { bytes } from '../ui';
 import { CodeTokens, fileLanguage, useCodeTokens } from './CodeSource';
+import ImageLightbox from './ImageLightbox';
+import CopyButton, { FileNameCopy } from './CopyButton';
 
 /** read_file 结果（internal/tool/file/runtime_files.go）。 */
 export type ReadFileResult = {
@@ -56,7 +58,7 @@ export function ReadFileCard({ data }: { data: ReadFileResult }) {
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-1.5">
         <FileText size={13} className="text-muted-foreground" />
-        <span className="min-w-0 break-all font-mono text-xs" title={data.path}>{data.path || '未知路径'}</span>
+        {data.path ? <FileNameCopy path={data.path} displayPath={data.path} className="text-xs" /> : <span className="text-xs">未知路径</span>}
         {shown.length > 0 && <MetaBadge>{`L${start}–L${start + shown.length - 1}`}</MetaBadge>}
         {data.total_lines != null && <MetaBadge>{`共 ${data.total_lines} 行`}</MetaBadge>}
         {data.size_bytes != null && <MetaBadge>{bytes(data.size_bytes)}</MetaBadge>}
@@ -65,6 +67,10 @@ export function ReadFileCard({ data }: { data: ReadFileResult }) {
             已截断{data.next_start_line ? ` · 从 L${data.next_start_line} 继续` : ''}
           </span>
         )}
+        <div className="ml-auto flex flex-wrap gap-1">
+          {data.path && <CopyButton text={data.path} label="复制路径" showLabel />}
+          {content && <CopyButton text={content} label={data.truncated ? '复制片段' : '复制内容'} showLabel />}
+        </div>
       </div>
       {shown.length > 0 ? (
         <div className="code-surface scrollbar-thin max-h-[520px] overflow-auto rounded-lg border border-border/60 py-1.5">
@@ -118,7 +124,7 @@ export function ViewImageCard({ traceId, data, preview }: { traceId: number; dat
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-1.5">
         <ImageIcon size={13} className="text-muted-foreground" />
-        <span className="text-xs font-medium">{data.image?.filename || '图片'}</span>
+        {data.image?.filename ? <FileNameCopy path={data.image.filename} className="text-xs" /> : <span className="text-xs font-medium">图片</span>}
         {mime && <MetaBadge>{mime}</MetaBadge>}
         {data.image?.width && data.image?.height ? <MetaBadge>{`${data.image.width} × ${data.image.height}`}</MetaBadge> : null}
         {data.image?.size_bytes ? <MetaBadge>{bytes(data.image.size_bytes)}</MetaBadge> : null}
@@ -126,9 +132,14 @@ export function ViewImageCard({ traceId, data, preview }: { traceId: number; dat
       </div>
 
       {src ? (
-        <button onClick={() => window.open(src, '_blank', 'noopener')} className="block w-full cursor-zoom-in" title="点击查看原图">
-          <img src={src} alt={data.image?.filename || 'view_image 结果'} className="max-h-[520px] max-w-full rounded-lg border border-border/60 bg-muted/20 object-contain" />
-        </button>
+        <ImageLightbox
+          title={data.image?.filename || 'view_image 结果'}
+          renderTrigger={(open) => (
+            <button type="button" onClick={() => open(src)} className="block w-full cursor-zoom-in" title="点击查看原图">
+              <img src={src} alt={data.image?.filename || 'view_image 结果'} className="max-h-[520px] max-w-full rounded-lg border border-border/60 bg-muted/20 object-contain" />
+            </button>
+          )}
+        />
       ) : (
         <div className="rounded-lg border border-border/60 bg-muted/20 p-3 text-[11px] text-muted-foreground">
           {unavailable

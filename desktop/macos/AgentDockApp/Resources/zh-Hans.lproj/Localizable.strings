@@ -617,6 +617,9 @@
 "All tools" = "全部工具";
 "Success" = "成功";
 "Select a task" = "选择一个任务";
+"Newer traces" = "较新的调用";
+"Older traces" = "更早的调用";
+"Could not load the trace page." = "无法加载这一页调用记录。";
 "Select a trace" = "选择一条调用记录";
 "The capability catalog is not available. Start AgentDock Core and try again." = "能力目录不可用。请启动 AgentDock Core 后重试。";
 "This Skill is no longer in the current index." = "该技能已不在当前索引中。";
@@ -717,10 +720,8 @@
 "Call tracing" = "调用追踪";
 "Record tool arguments and results for debugging." = "记录工具入参与出参，用于排障。";
 "Keep traces" = "保留时长";
-"Older trace files are deleted after this window." = "超过该窗口的追踪文件会被删除。";
 "Memory only" = "仅内存";
 "Memory + disk" = "内存 + 磁盘";
-"Trace retention must be between 1 and 30 days." = "追踪保留天数必须在 1 到 30 天之间。";
 
 "Created" = "已创建";
 "Edited" = "已编辑";
@@ -855,3 +856,30 @@
 "Image data (%@) is not recorded in call traces." = "图片数据（%@）不记入调用追踪。";
 "Loading image preview…" = "正在加载图片预览…";
 "Image preview unavailable" = "图片预览不可用";
+"Trace retention must be between 0 and 30 days. Use 0 for indefinite retention." = "追踪保留天数必须为 0 至 30 天。0 表示永久保留。";
+"Use 0 to keep disk traces indefinitely, or choose 1 to 30 days." = "设为 0 可永久保留磁盘追踪，也可选择 1 至 30 天。";
+"Indefinitely" = "永久保留";
+"No record limit" = "记录条数不限";
+"Data volume is the size in bytes of serialized MCP tool arguments and results (JSON). Token counts are estimates from the same JSON." = "数据量按序列化后的 MCP 工具入参与结果 JSON 的字节数统计。Token 为同一 JSON 的估算值。";
+"Tool arguments (JSON)" = "工具入参（JSON）";
+"Tool results (JSON)" = "工具结果（JSON）";
+"Daily history has no fixed expiry." = "每日统计无固定保留期限。";
+"Tool input" = "工具输入";
+"Tool output" = "工具输出";
+"Total" = "累计";
+"%@ est. tokens" = "约 %@ Token";
+
+"Default" = "默认";
+"Unknown" = "未知";
+"Unpair" = "解绑";
+"Set as default" = "设为默认";
+"Nickname (optional)" = "昵称（可选）";
+"Pair another connection" = "再连接一个 NexusDock";
+"Unpair this NexusDock connection?" = "解绑这条 NexusDock 连接？";
+"The device credentials will be removed from this Mac. Remote access through this connection stops right away." = "本机的设备凭据将被删除，通过这条连接的远程访问会立即中断。";
+"No NexusDock connection yet. Pair this device to enable remote access." = "还没有 NexusDock 连接。配对本机即可启用远程访问。";
+"node_id %@" = "node_id %@";
+"%d NexusDock connections · %@" = "%d 条 NexusDock 连接 · %@";
+"NexusDock connection ID cannot be empty." = "NexusDock 连接 ID 不能为空。";
+"NexusDock unpairing" = "NexusDock 解绑";
+"NexusDock default selection" = "NexusDock 默认项切换";

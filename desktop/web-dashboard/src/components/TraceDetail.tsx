@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { FileJson, FileText, Code2, RefreshCw, AlertCircle, FilePenLine, Info, ChevronDown, Copy, Check } from 'lucide-react';
+import { FileJson, FileText, Code2, RefreshCw, AlertCircle, FilePenLine, Info, ChevronDown } from 'lucide-react';
 import { api, type TraceRecord } from '../api';
 import { ms, shortPath } from '../ui';
 import { usePersistedState } from '../lib/usePersistedState';
@@ -9,6 +9,7 @@ import { CodeSource } from './CodeSource';
 import CommandBlock from './CommandBlock';
 import MarkdownView from './MarkdownView';
 import DiffViewer from './DiffViewer';
+import CopyButton, { FileNameCopy } from './CopyButton';
 import { ReadFileCard, ViewImageCard, type ReadFileResult, type ViewImageResult } from './TraceResultCards';
 
 const sourceClass = 'code-surface scrollbar-thin overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed';
@@ -39,7 +40,6 @@ function TraceDetailBody({ record }: { record: TraceRecord }) {
   const [showRawResult, setShowRawResult] = useState(false);
   const argumentsId = useId();
   const [openArguments, setOpenArguments] = useState<boolean>();
-  const [copiedArguments, setCopiedArguments] = useState<string>();
   const { id, tool } = record;
   const wantFull = tool === 'read_file' || hasTruncatedPreview(record);
 
@@ -92,7 +92,6 @@ function TraceDetailBody({ record }: { record: TraceRecord }) {
   const hasCommandOutput = cmd?.command || cmd?.stdout || cmd?.stderr || cmd?.summary;
   const hasPrimaryContent = Boolean(fileChanges?.length || hasCommandOutput || resultText);
   const argumentsOpen = openArguments ?? (!loading && !hasPrimaryContent);
-  const copyLabel = copiedArguments === argumentsText ? '已复制' : '复制原始参数';
 
   return (
     <div className="animate-fade-in space-y-2.5">
@@ -116,14 +115,7 @@ function TraceDetailBody({ record }: { record: TraceRecord }) {
           {argumentsOpen && (argumentsText ? (
             <>
               <CodeSource text={argumentsText} language="json" className={`${sourceClass} mt-2 max-h-64 rounded-lg bg-muted/30 py-2.5 ps-2.5 pe-10`} />
-              <button type="button" onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(argumentsText);
-                  setCopiedArguments(argumentsText);
-                } catch { setCopiedArguments(undefined); }
-              }} className="glass-control absolute top-2 right-2 rounded-md px-1.5 py-1 text-muted-foreground hover:text-foreground" title={copyLabel} aria-label={copyLabel}>
-                {copiedArguments === argumentsText ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-              </button>
+              <CopyButton text={argumentsText} label="复制原始参数" className="glass-control absolute right-2 top-2 inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-muted-foreground hover:text-foreground" />
             </>
           ) : <p className="mt-2 text-[11px] text-muted-foreground">{loading ? '正在读取原始参数…' : request === 'failed' ? '未能读取原始参数。' : '此调用未返回原始参数。'}</p>)}
         </div>
@@ -137,17 +129,22 @@ function TraceDetailBody({ record }: { record: TraceRecord }) {
             const diff = traceChangeDiff(fc, fileDiff);
             return (
               <div key={i} className="rounded-xl border border-border/60 bg-card/40">
-                <button onClick={() => setOpenFile(openFile === i ? -1 : i)} aria-expanded={openFile === i}
-                  className="flex w-full items-center gap-2 p-3 text-left text-xs hover:bg-card/60">
-                  <span className={`rounded px-1.5 py-0.5 text-[10px] ${fc.action === 'create' ? 'bg-sky-500/10 text-sky-500' : 'bg-violet-500/10 text-violet-500'}`}>{fc.action}</span>
-                  <span className="min-w-0 flex-1 truncate font-mono" title={fc.path}>{shortPath(fc.path)}</span>
+                <div className="flex flex-wrap items-center gap-2 p-3 text-xs">
+                  <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${fc.action === 'create' ? 'bg-sky-500/10 text-sky-500' : 'bg-violet-500/10 text-violet-500'}`}>{fc.action}</span>
+                  <div className="min-w-16 flex-1"><FileNameCopy path={fc.path} displayPath={shortPath(fc.path)} /></div>
                   {(fc.insertions != null || fc.deletions != null) && (
                     <span className="flex shrink-0 gap-1.5 tabular text-[11px]" title="记录的增删行数">
                       <span className="text-emerald-500">+{fc.insertions ?? 0}</span>
                       <span className="text-red-500">−{fc.deletions ?? 0}</span>
                     </span>
                   )}
-                </button>
+                  <CopyButton text={fc.path} label="复制路径" title={`复制路径 · ${fc.path}`} />
+                  <button type="button" onClick={() => setOpenFile(openFile === i ? -1 : i)} aria-expanded={openFile === i}
+                    aria-label={openFile === i ? '收起 diff' : '展开 diff'} title={openFile === i ? '收起 diff' : '展开 diff'}
+                    className="glass-control shrink-0 rounded-md p-1.5 text-muted-foreground hover:text-foreground">
+                    <ChevronDown size={13} aria-hidden="true" className={openFile === i ? 'rotate-180' : ''} />
+                  </button>
+                </div>
                 {openFile === i && (
                   <div className="border-t border-border/60 p-3">
                     {loading ? (
@@ -192,9 +189,9 @@ function TraceDetailBody({ record }: { record: TraceRecord }) {
                 )}
               </div>
               {mdFromResult && view === 'auto' ? (
-                <div className="scrollbar-thin max-h-[520px] overflow-auto rounded-lg border border-border/60 bg-muted/20 p-3"><MarkdownView content={mdFromResult} /></div>
+                <div className="trace-result scrollbar-thin max-h-[520px] overflow-auto rounded-lg border border-border/60 bg-muted/20 p-3"><MarkdownView content={mdFromResult} /></div>
               ) : (
-                <CodeSource text={formatResult(resultText)} language="json" className={`${sourceClass} max-h-[520px] rounded-lg bg-muted/30 p-2.5`} />
+                <CodeSource text={formatResult(resultText)} language="json" className={`${sourceClass} trace-result max-h-[520px] rounded-lg bg-muted/30 p-2.5`} />
               )}
             </div>
           )}

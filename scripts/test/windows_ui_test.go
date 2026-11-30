@@ -84,9 +84,17 @@ func TestWindowsNativeControlPanelCarriesSettingsParity(t *testing.T) {
 		"https://mcp.nexusdock.co/workspace/devices",
 		`UiText.Get("GetPairingCodeFromNexusDock")`,
 		`UiText.Get("ManageConnectedDevices")`,
-		`NexusDevicesLink.Visibility = SelectedRemoteService() == "official"`,
-		"IsOfficialEndpoint(_connection!.Nexus.Endpoint)",
-		"UiText.Get(\"RePair\")",
+		// 配对表单在已链接过 Nexus 时收起：可见性由「正在添加」与「是否已有条目」共同决定。
+		`NexusDevicesLink.Visibility = showForm && SelectedRemoteService() == "official"`,
+		"IsOfficialEndpoint(DefaultNexusEndpoint(servers))",
+		// 多条 Nexus 并列：默认标记、设为默认、解绑都按条目 id 操作。
+		"RenderNexusServers(servers)",
+		`UiText.Get("NexusDefaultBadge")`,
+		`UiText.Get("NexusSetDefault")`,
+		`UiText.Get("NexusUnpair")`,
+		"UseNexusAsync(server, useButton)",
+		"UnpairNexusAsync(server, unpairButton)",
+		`NexusAliasTextBox.Header = UiText.Get("NexusAliasLabel")`,
 	} {
 		if !strings.Contains(connections, want) {
 			t.Fatalf("WinUI connections parity missing %q", want)
@@ -396,6 +404,7 @@ func TestWindowsRemoteConnectionSupportsSelfHostedAndRoutesAdvancedSettings(t *t
 	windowCode := readWindowsNativeFile(t, "winui", "MainWindow.xaml.cs")
 	settingsXaml := readWindowsNativeFile(t, "winui", "SettingsPage.xaml")
 	settingsCode := readWindowsNativeFile(t, "winui", "SettingsPage.xaml.cs")
+	runtimeModels := readWindowsNativeFile(t, "shared", "Models", "RuntimeModels.cs")
 
 	for _, want := range []string{
 		"RemoteSection",
@@ -410,7 +419,8 @@ func TestWindowsRemoteConnectionSupportsSelfHostedAndRoutesAdvancedSettings(t *t
 		}
 	}
 	for _, want := range []string{
-		`OfficialEndpoint = "https://mcp.nexusdock.co"`,
+		// 官方地址收敛到共享常量：连接页与首页引用同一个值，避免两处漂移。
+		"OfficialEndpoint = NexusEndpoints.Official",
 		`SelectedRemoteService() == "self-hosted"`,
 		"PairNexusAsync",
 		"AdvancedSettingsRequested?.Invoke",
@@ -418,6 +428,9 @@ func TestWindowsRemoteConnectionSupportsSelfHostedAndRoutesAdvancedSettings(t *t
 		if !strings.Contains(connectionsCode, want) {
 			t.Fatalf("WinUI remote connection behavior missing %q", want)
 		}
+	}
+	if !strings.Contains(runtimeModels, `internal const string Official = "https://mcp.nexusdock.co"`) {
+		t.Fatal("WinUI shared runtime models must define the official Nexus endpoint constant")
 	}
 	if !strings.Contains(settingsXaml, "AdvancedConnectionNavigationItem") {
 		t.Fatal("WinUI Settings must expose the Advanced connection secondary navigation item")
@@ -496,7 +509,8 @@ func TestWindowsHomeUsesProductStatusAndAdaptiveCapabilities(t *testing.T) {
 		"settings.AcpProfiles.Where(profile => profile.Enabled)",
 		`"off" => CapabilityState.Disabled`,
 		`"full" or "compact" => CapabilityState.Enabled`,
-		`!string.IsNullOrWhiteSpace(_snapshot.Nexus.Error)`,
+		// 远程连接状态改读 nexus 连接快照：默认那条之外还要知道链接了几条。
+		`!string.IsNullOrWhiteSpace(nexus.Nexus.Error)`,
 		`UiText.Get("Unavailable")`,
 		`RuntimeAction.Content = serviceLoaded ? UiText.Get("Stop") : UiText.Get("Start")`,
 		`"/internal/runtime/overview"`,

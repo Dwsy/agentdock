@@ -26,6 +26,8 @@ import {
   parseDelimitedTable,
   type PreviewKind,
 } from '../lib/filePreview';
+import { CodeTokens, fileLanguage, useCodeTokens } from './CodeSource';
+import ImageLightbox from './ImageLightbox';
 import MarkdownView from './MarkdownView';
 
 const PREVIEW_MAX_BYTES = 256 * 1024;
@@ -40,11 +42,12 @@ function bytesToBase64(data: Uint8Array): string {
   return btoa(binary);
 }
 
-function CodeLines({ content, wrap }: { content: string; wrap: boolean }) {
+function CodeLines({ content, wrap, language }: { content: string; wrap: boolean; language?: string }) {
   const lines = useMemo(() => {
     const split = content ? content.split(/\r?\n/) : [];
     return split.length > 1 && split[split.length - 1] === '' ? split.slice(0, -1) : split;
   }, [content]);
+  const tokens = useCodeTokens(content, language);
   const gutter = String(Math.max(lines.length, 1)).length;
 
   if (lines.length === 0) {
@@ -52,7 +55,7 @@ function CodeLines({ content, wrap }: { content: string; wrap: boolean }) {
   }
 
   return (
-    <div className="scrollbar-thin max-h-[540px] overflow-auto rounded-lg border border-border/60 bg-muted/20 py-2">
+    <div className={`scrollbar-thin max-h-[540px] overflow-auto rounded-lg border border-border/60 py-2 ${language ? 'code-surface' : 'bg-muted/20'}`}>
       <div className={`${wrap ? 'w-full' : 'min-w-max'} font-mono text-[11.5px] leading-[1.6]`}>
         {lines.map((line, i) => (
           <div key={i} className="flex hover:bg-muted/25">
@@ -63,7 +66,7 @@ function CodeLines({ content, wrap }: { content: string; wrap: boolean }) {
               {i + 1}
             </span>
             <span className={`${wrap ? 'min-w-0 flex-1 whitespace-pre-wrap break-all' : 'whitespace-pre'} pr-4`}>
-              {line || ' '}
+              <CodeTokens text={line || ' '} tokens={tokens?.[i]} />
             </span>
           </div>
         ))}
@@ -221,14 +224,18 @@ export default function ArtifactPreview({ item }: { item: ArtifactItem }) {
             <ImageIcon size={13} /> 图片预览
             {item.width && item.height ? ` · ${item.width} × ${item.height}` : ''}
           </span>
-          <a
-            href={contentUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="glass-control inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] hover:text-foreground"
-          >
-            <ExternalLink size={11} /> 原图打开
-          </a>
+          <ImageLightbox
+            title={item.filename}
+            renderTrigger={(open) => (
+              <button
+                type="button"
+                onClick={() => open(contentUrl)}
+                className="glass-control inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] hover:text-foreground"
+              >
+                <ExternalLink size={11} /> 原图打开
+              </button>
+            )}
+          />
         </div>
         {imgStatus === 'error' ? (
           <DownloadFallback item={item} reason="图片解码失败或浏览器不支持该图像格式，可下载到本地查看。" />
@@ -239,16 +246,26 @@ export default function ArtifactPreview({ item }: { item: ArtifactItem }) {
                 <RefreshCw size={14} className="mr-2 animate-spin" /> 加载图片…
               </div>
             )}
-            <a href={contentUrl} target="_blank" rel="noopener noreferrer" className="block max-w-full cursor-zoom-in" title="点击在新标签查看原图">
-              <img
-                key={item.artifact_id}
-                src={contentUrl}
-                alt={item.filename}
-                onLoad={() => setImgStatus('ok')}
-                onError={() => setImgStatus('error')}
-                className="max-h-[540px] max-w-full rounded-lg object-contain"
-              />
-            </a>
+            <ImageLightbox
+              title={item.filename}
+              renderTrigger={(open) => (
+                <button
+                  type="button"
+                  onClick={() => open(contentUrl)}
+                  className="block max-w-full cursor-zoom-in"
+                  title="点击查看原图"
+                >
+                  <img
+                    key={item.artifact_id}
+                    src={contentUrl}
+                    alt={item.filename}
+                    onLoad={() => setImgStatus('ok')}
+                    onError={() => setImgStatus('error')}
+                    className="max-h-[540px] max-w-full rounded-lg object-contain"
+                  />
+                </button>
+              )}
+            />
           </div>
         )}
       </div>
@@ -380,7 +397,7 @@ export default function ArtifactPreview({ item }: { item: ArtifactItem }) {
             <img src={svgDataUrl} alt={item.filename} className="max-h-[520px] max-w-full object-contain" />
           </div>
         ) : (
-          <CodeLines content={text} wrap={wrapLines} />
+          <CodeLines content={text} wrap={wrapLines} language="xml" />
         )}
       </div>
     );
@@ -427,7 +444,7 @@ export default function ArtifactPreview({ item }: { item: ArtifactItem }) {
             <MarkdownView content={text} />
           </div>
         ) : (
-          <CodeLines content={text} wrap={wrapLines} />
+          <CodeLines content={text} wrap={wrapLines} language="markdown" />
         )}
       </div>
     );
@@ -475,7 +492,7 @@ export default function ArtifactPreview({ item }: { item: ArtifactItem }) {
               : 'JSON 解析未完整通过（可能含注释或片段），以原始文本展示。'}
           </div>
         )}
-        <CodeLines content={activeText} wrap={wrapLines} />
+        <CodeLines content={activeText} wrap={wrapLines} language={fileLanguage(item.filename) === 'jsonc' ? 'jsonc' : 'json'} />
       </div>
     );
   }
@@ -573,7 +590,7 @@ export default function ArtifactPreview({ item }: { item: ArtifactItem }) {
           仅预览前 256 KB 内容；完整文件请点击「本机下载」。
         </div>
       )}
-      <CodeLines content={text} wrap={wrapLines} />
+      <CodeLines content={text} wrap={wrapLines} language={fileLanguage(item.filename)} />
       <div className="text-right text-[11px] text-muted-foreground/70">
         如需本地打开完整原始文件，可使用{' '}
         <a href={downloadUrl} download={item.filename} className="text-sky-500 hover:underline">

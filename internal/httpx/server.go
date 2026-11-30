@@ -93,7 +93,6 @@ func Serve(ctx context.Context, server *mcp.Server, runtime runtimeapi.Runtime, 
 	slog.Info("http server listening", "addr", addr)
 	return serveHTTP(ctx, httpServer)
 }
-
 // networkCaptureStore 取出抓包环。接口契约在 runtimeapi：HTTP 中间件与 Nexus
 // 桥接都要拿到同一个实例，否则面板看到的不是自己抓到的流量。
 func networkCaptureStore(runtime runtimeapi.Runtime) *observability.CaptureStore {
@@ -101,6 +100,25 @@ func networkCaptureStore(runtime runtimeapi.Runtime) *observability.CaptureStore
 		return source.NetworkCapture()
 	}
 	return nil
+}
+
+func warnIfUnauthenticatedPublicExposure(cfg config.Config) {
+	// 当通过 AGENTDOCK_SERVER_URL（含 Quick Tunnel / 反向代理）暴露公网地址却未配置
+	// AGENTDOCK_AUTH_TOKEN 或 OAuth 时，必须打显式告警：Runtime API 与 /context 会拒绝所有请求，
+	// 但 /mcp 仍可能被未授权公网流量访问。
+	if cfg.AuthRequired() {
+		return
+	}
+	serverURL := strings.TrimSpace(cfg.OAuthServerURL)
+	if serverURL == "" {
+		return
+	}
+	slog.Warn(
+		"SECURITY WARNING: AgentDock has a public server URL configured without AGENTDOCK_AUTH_TOKEN or OAuth; unauthenticated Runtime API and /context requests are blocked, set AGENTDOCK_AUTH_TOKEN or enable OAuth immediately",
+		"server_url", serverURL,
+		"host", cfg.Host,
+		"port", cfg.Port,
+	)
 }
 
 func serveHTTP(ctx context.Context, server *http.Server) error {

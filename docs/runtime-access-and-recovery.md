@@ -45,9 +45,9 @@
 
 ## HTTP Runtime API
 
-所有 `/internal/runtime/` 管理接口统一受以下边界保护：
+所有 `/internal/runtime/` 管理接口与 `/context` 能力上下文接口统一受以下边界保护：
 
-- 未启用 Bearer/OAuth 认证时：禁止在配置公网地址（`AGENTDOCK_SERVER_URL`）时放行无凭证请求，且仅允许本机直连——对端和 `Host` 必须是回环地址，不允许代理转发特征、跨站请求（`Sec-Fetch-Site: cross-site`）或非同源 `Origin`。如果服务在配置了 `AGENTDOCK_SERVER_URL` 且未配置 `AGENTDOCK_AUTH_TOKEN` 与 OAuth 的状态下启动，服务端会输出显式安全告警并阻断所有无凭证 Runtime API 请求。
+- 未启用 Bearer/OAuth 认证时：禁止在配置公网地址（`AGENTDOCK_SERVER_URL`）时放行无凭证请求，且仅允许本机直连——对端和 `Host` 必须是回环地址，不允许代理转发特征、跨站请求（`Sec-Fetch-Site: cross-site`）或非同源 `Origin`。如果服务在配置了 `AGENTDOCK_SERVER_URL` 且未配置 `AGENTDOCK_AUTH_TOKEN` 与 OAuth 的状态下启动，服务端会输出显式安全告警并阻断所有无凭证 Runtime API 与 `/context` 请求。
 - 启用 Bearer/OAuth 认证后：未配置公网地址时对本机回环连接仍强制回环 `Host`（防御 DNS rebinding）；浏览器请求携带 `Origin` 或 `Sec-Fetch-Site` 时必须满足同源校验。
 - 携带 JSON 请求体的 `POST` 管理接口要求 `Content-Type: application/json`。范围包括插件管理、MCP 管理和 OAuth 回调、evolve、资源库、配置更新、手动推理取消和开关、远程令牌轮换、Nexus 配对、隧道配置、任务写操作和发布物延期。媒体类型不匹配时返回 `415 Unsupported Media Type`。
 

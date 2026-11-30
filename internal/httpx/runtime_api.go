@@ -60,36 +60,14 @@ func registerRuntimeAPI(mux *http.ServeMux, runtime runtimeapi.Runtime, cfg conf
 }
 
 func runtimeAPIHandler(runtime runtimeapi.Runtime, cfg config.Config, oauthStore *auth.OAuthStore) http.HandlerFunc {
-	authorizer := auth.Bearer{Token: cfg.AuthToken}
-	authRequired := cfg.AuthRequired()
+	guard := newRuntimeAccessGuard(cfg, oauthStore)
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !runtimeapi.MethodAllowed(r.Method, r.URL.Path) {
 			w.Header().Set("Allow", runtimeapi.AllowHeader(r.URL.Path))
 			writeRuntimeAPIError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
 			return
 		}
-		staticOK := cfg.AuthToken != "" && authorizer.Authorized(r)
-		oauthOK := authorizedOAuth(r, cfg, oauthStore)
-		if !authRequired {
-			// 配置了公网地址却没有任何认证：所有无凭证请求一律拒绝，即便
-			// 看起来来自本机回环（隧道终止 TLS 后正是这种形态）。
-			if strings.TrimSpace(cfg.OAuthServerURL) != "" {
-				writeRuntimeAPIError(w, http.StatusForbidden, "AUTH_REQUIRED_FOR_PUBLIC_EXPOSURE", "authentication is required when a public server URL is configured")
-				return
-			}
-			if !isDirectLoopbackRequest(r) {
-				writeRuntimeAPIError(w, http.StatusForbidden, "LOCAL_ACCESS_REQUIRED", "runtime API requires local access or authentication")
-				return
-			}
-		}
-		if authRequired && !staticOK && !oauthOK {
-			setBearerChallenge(w, cfg, r, strings.TrimSpace(r.Header.Get("Authorization")) != "")
-			writeRuntimeAPIError(w, http.StatusUnauthorized, "UNAUTHORIZED", "unauthorized")
-			return
-		}
-		// 带凭证的请求同样要校验 Host/Origin，防御 DNS rebinding 与跨站写入。
-		if authRequired && !validateRuntimeRequestOriginAndHost(r, cfg) {
-			writeRuntimeAPIError(w, http.StatusForbidden, "LOCAL_ACCESS_REQUIRED", "runtime API request failed host/origin validation")
+		if !guard.authorize(w, r, "runtime API") {
 			return
 		}
 		// 带 JSON 请求体的管理端点强制 application/json，阻断 text/plain 等

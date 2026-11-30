@@ -7,11 +7,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); dates u
 
 ## [Unreleased]
 
+### Fixed / 修复
+
+- **macOS Core 的 launchd `ProcessType` 由 `Background` 改为 `Interactive`，修复经 AgentDock 跑的本地构建比终端慢一个数量级**：`ProcessType=Background` 会让 launchd 给 job 及其整棵子进程树打上 `PRIO_DARWIN_BG`（`PRI=4`），只会被调度到 E-core 且磁盘 I/O 走 `IOPOL_THROTTLE`。在 M3 Max 上同一份纯 CPU 负载从 101ms 劣化到 575ms（5.7×），64 MiB 落盘从 21ms 劣化到 51ms；连锁后果是 Gradle 的 `KotlinCompileDaemon` 启动过慢、4 次 RMI 重试超时后退回无 daemon 单线程编译，`assembleAppDevDebug` 从 1m03s 变成 10 分钟超时。实测 `Adaptive` 在 CPU 争抢下更差（比 `Interactive` 慢 30×），缺省 Standard（`PRI=20`）也慢 4.7×，因此只有 `Interactive`（`PRI=31`，与终端同级）可用。CLI 安装器（`internal/installer/units.go`）的 Core LaunchAgent 此前缺省为 Standard，同步显式声明 `Interactive`；`com.uvwt.agentdock.tunnel` 只做本地转发、不跑构建，保持 `Background` 不动。
+
 ### Changed / 变更
+
+- **`read_file` 输出默认预算对齐 pi read 工具**：由原来只按 256 KiB 字节裁剪，改为「2000 行或 50KB（51200 字节）先到为准」，默认调用一次最多读 2000 行，超出时返回 `truncated_reason=max_lines|max_bytes` 与 `next_start_line` 供续读。两个上限同一趟扫描判定，`truncated_reason` 报告真正先命中的那个（此前宽行文件会被行数上限抢先误报）。首行单独超预算时按 UTF-8 边界截断并保留一行，避免返回空内容。显式放大 `max_bytes` 表示要完整内容，此时停用行数上限、只按字节裁剪，与 `exec_command` 的既有规则一致。入参保持 `path`/`start_line`/`end_line`/`max_bytes` 不变。
+
+- **工具调用历史默认长期保留**：磁盘追踪取消 2,000 条上限，并默认保留到主动清理。调用分析独立持久化调用明细，增加长期查询范围和入参、出参字节数统计。
 
 - **Web 仪表盘的 `go:embed` 产物不再入库**：`internal/httpx/dashboard/dist` 里的哈希文件名每次构建都变，入库只制造 diff 噪音。改为被 `.gitignore` 忽略，仓库仅保留 `dist/.gitkeep` 占位；embed 指令随之改成 `all:dashboard/dist`，因为 `go:embed` 默认跳过点开头的文件、只有占位文件时会判定「目录无可嵌入内容」而编译失败。裸 clone 后需先跑 `make dashboard`（`build-dashboard.sh` 同步完会补回 `.gitkeep`），否则 `/dashboard/` 返回 404。release 工作流本来就在编译 Core 前构建仪表盘，不受影响。
 
 ### Added / 新增
+
+- **`read_file` 增加默认关闭的 rtk 读取压缩**：新增 `AGENTDOCK_RTK_READ_ENABLED`（默认关闭）与 `AGENTDOCK_RTK_READ_LEVEL`（`none`/`minimal`/`aggressive`，默认 `minimal`）两项配置，可在 Web 控制台「配置」页调整。开启后 `read_file` 先按既有预算切片，再把窗口内容交给 `rtk read --level` 过滤：`minimal` 去注释但保留函数体，`aggressive` 只留签名骨架，Markdown/JSON/TXT 实测原样返回。结果附带 `rtk_filtered`/`rtk_level`/`rtk_saved_bytes`，`start_line`/`end_line`/`total_lines` 仍按原文计算。rtk 未安装、超时或报错时保留原文，读取不会因此失败。rtk 二进制定位与 `RTK_DB_PATH` 跟踪库路径收敛到 `internal/rtk`，与 `exec_command` 的命令重写共用同一套规则，节省量合并统计。注意：过滤后的内容不是逐字节原文，不能当作精确补丁源。
 
 - **Web 仪表盘外观改为「跟随系统 / 浅色 / 深色」三档**：主题按钮按 跟随系统 → 浅色 → 深色 循环，存的是用户意图（`agentdock-theme-mode`）而不是当次渲染结果。跟随系统时监听 `prefers-color-scheme` 实时跟随系统深浅色变化，显式选定后系统变化不再覆盖。旧布尔键 `agentdock-theme` 只有渲染结果、没有意图，读到即清除并回到跟随系统，避免用户被历史渲染状态钉死。首屏脚本同步改成按意图解析，无闪烁。新增 `src/lib/theme.ts` 与 7 个 `node:test` 用例。
 

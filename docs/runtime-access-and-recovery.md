@@ -63,13 +63,53 @@
 
 ### 调用追踪读取
 
-`/internal/runtime/traces` 默认返回完整预览，`view=summary` 只返回列表摘要：去掉 `arguments`/`result` 与命令正文，只留命令摘要、退出状态与字节数。控制面板列表必须走摘要视图，选中记录后再用 `/internal/runtime/traces/detail?id=<id>` 回读单条完整记录（记录已超出保留窗口时返回 404 `TRACE_NOT_FOUND`）。预览被截断的记录另有旁路全文副本（脱敏后单侧上限 256 KiB，存于 `<trace root>/full/`），用 `?full=1` 按需回读；副本缺失时 `full_available=false`，UI 降级为预览。
+调用追踪默认以 `disk` 模式追加写入 `AGENTDOCK_HOME/traces/`，历史条数不限，已有 JSONL 和旁路文件直接读取。`AGENTDOCK_TRACE_RETENTION_DAYS=0` 表示永久保留，显式配置 1–30 天时会按天清理。`memory` 只保留当前进程的记录，默认不限条数，可通过 `AGENTDOCK_TRACE_MAX_RECORDS` 设置内存上限。`off` 停止采集追踪正文，调用量分析仍会记录元数据。旧安装若已写入 `off`、`memory` 或正数保留天数，升级继续使用已有设置。
+
+列表单次最多返回 500 条。用 `before_id=0` 取得第一批，`has_more` 为 true 时，将本页最后一条记录的 `id` 作为下一次的 `before_id`。`GET /internal/runtime/traces/export?format=json|csv` 默认导出全部匹配的追踪记录，可用 `limit` 显式缩小范围。导出内容沿用追踪预览格式，较长正文通过单条详情的全文旁路读取。
+
+`/internal/runtime/traces` 默认返回完整预览，`view=summary` 只返回列表摘要：去掉 `arguments`/`result` 与命令正文，只留命令摘要、退出状态与字节数。控制面板列表必须走摘要视图，选中记录后再用 `/internal/runtime/traces/detail?id=<id>` 回读单条完整记录（记录已清理或找不到时返回 404 `TRACE_NOT_FOUND`）。预览被截断的记录另有旁路全文副本（脱敏后单侧上限 256 KiB，存于 `<trace root>/full/`），用 `?full=1` 按需回读；副本缺失时 `full_available=false`，UI 降级为预览。
 
 `exec_command`、`session_observe`、`session_act` 额外写入结构化的 `command` 字段（命令、cwd、运行时、超时、stdout/stderr、退出码）。所有正文在写入保留窗口前统一截断：通用 `arguments`/`result` 与命令/stdout/stderr 均为单侧 8 KiB，超过时追加 `…(truncated)` 并置位 `truncated`（结构化字段另有 `*_preview_truncated`）。脱敏正则只扫描保留窗口两倍的文本，避免 MB 级命令输出把工具返回路径拖慢到几十毫秒。
 
 `file_edit` 在预览截断前计算增删行数，批量 patch 在 `affected_files[]` 内提供逐文件计数，move 合并源和目标。追踪摘要保留这些计数，Web 调用列表按条汇总。旧记录缺少计数时，已保存的计数可能只覆盖可见分节。
 
 磁盘追踪从原始编辑调用保留统一格式的 diff。预览被截断时，`?full=1` 可返回脱敏后的 `full.file_diff`，超过 256 KiB 时带 `full.file_diff_truncated`。Web 调用详情与文件变更详情会自动请求该副本，并按选中文件展示分节。内存模式与没有可恢复全文的旧记录继续显示可用片段。
+
+### 调用量与数据量
+
+`/internal/runtime/analytics/calls` 按完成时刻查询调用，支持 `5m`、`1h`、`24h`、`7d`、`30d` 和 `all`。分析历史独立于正文追踪持久化，支持过滤、时间桶和明细分页。`input_bytes`、`output_bytes` 度量工具入参和结果序列化后的 JSON 字节数。输入与输出 Token 仍采用配置的估算方式。旧版本已经写入的累计统计继续可用，调用分析可查询范围由实际留存的明细决定。
+
+## 隐私脱敏（本机可逆假名化）
+
+轻量开关走 Web 控制台的「隐私脱敏」页（`/internal/runtime/privacy`），改动即时生效。要在 Core 启动时就带隐私服务、或用 `agentdock.env` 固定默认值，设置：
+
+```dotenv
+AGENTDOCK_MANUAL_LLM_ENABLED=true
+AGENTDOCK_MANUAL_LLM_PRIVACY_ENABLED=true
+AGENTDOCK_MANUAL_LLM_PRIVACY_MODEL_DIR=   # 可选，绝对路径覆盖模型目录
+```
+
+控制台可配置：总开关、检测类别（密钥/密码、邮箱、手机号、证件与账号、银行卡、姓名、住址等分组开关）、从不脱敏词、置信度阈值（0.5–1.0，默认 0.8）、按 MCP 服务器跳过脱敏、模型目录。另有密钥轮换、最近脱敏记录（只存类别计数与占位符头，不含原文）与清除、手动脱敏/还原试算。设置保存在 `$AGENTDOCK_HOME/manual-llm-privacy/settings.json`，每个请求重新读取。
+
+检测分两层，和 Magpie 一致：先用 Magpie 的正则规则（`internal/redact` 原样移植，MIT）认出邮箱、手机号、证件号、银行卡、密钥这类有确定形状的值；再由本机小模型补规则认不出的。规则层不依赖模型，所以模型没装好时手机号、邮箱照样会被遮——只有开关打开而两层都跑不起来时，请求才失败关闭。
+
+AgentDock 使用本机 CPU 推理，对置信度达到 0.8 的敏感文本进行替换。模型是 Magpie 固定的 QuantumNous `astrlink-guard` 上游版本 `7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4`，加载时校验 `tokenizer.json`、`model_int8.onnx`、`model_int8.onnx_data` 的 SHA-256，从校验后的副本加载，不会切换成别的模型。
+
+模型的来源按以下顺序确定，与 Magpie 的查找规则一致：
+
+1. 控制台的「模型目录」或 `AGENTDOCK_MANUAL_LLM_PRIVACY_MODEL_DIR`（绝对路径）；
+2. Magpie 的缓存 `~/.cache/magpie/astrlink-guard/7216b6a3b897`（它遵循 Magpie 自己的规则：可移植安装用 `<portable>/cache`，设了绝对的 `XDG_CACHE_HOME` 用它）——**在 Magpie 里下载过就直接复用，不再下一份**；
+3. 都没有时，控制台的「下载模型」把三份文件下到 AgentDock 自己的缓存 `~/.cache/agentdock/astrlink-guard/`，不写 Magpie 的目录。
+
+下载在 Core 里后台跑，控制台显示已下载字节与总数、可随时取消；每一份都按大小和 SHA-256 校验，先写临时文件、校验通过才改名，失败不会留下半份权重。已完整的文件不重下，所以中断后再点一次是续传。
+
+- `POST /v1/responses` 在请求进入队列前对正文、指令、工具结果、工具描述及 JSON 架构字符串值做本机检测和替换。`llm_wait` 的认领、历史与提示词读取都使用替换后的内容，适用于 `/mcp/manual` 和 Nexus 的 manual 工具桥接。工具名、调用 ID、JSON 属性名等协议字段仍按原样传递，请勿在这些字段内放入敏感值。图片会被拒绝。
+- 响应端将同一会话中完整匹配的占位符恢复为原文。文本和推理占位符可以跨多个流式事件。工具参数及 JSON 输出保留 JSON 转义。该端点只支持 SSE。外部 ACP 进程自己发起模型请求，常规 MCP 工具和其他直接调用模型的路径也在此范围之外。
+- Core 使用 `previous_response_id` 或客户端提供的 conversation、prompt-cache/thread 路由识别会话。没有任何会话线索的请求开始新会话。`/v1/responses` 使用实例级访问控制。启用认证时接受实例的 Bearer token 或 OAuth 授权，关闭认证时仅接受本机回环直连。会话路由没有绑定到客户端或凭证。任何具有该端点访问权限的调用方，只要知道有效的路由标识，就可续用对应会话。如果响应方返回该会话的占位符，该调用方会收到还原后的原文。
+- `$AGENTDOCK_HOME/manual-llm-privacy` 以 AES-256-GCM 保存原文映射和会话 HMAC 密钥，密文与会话文件的相对路径绑定。Core 在首次使用时通过跨进程锁创建独立的本地主密钥 `master.key`，文件权限为 `0600`，Windows 使用私有 ACL。主密钥在重启后复用。路由索引单独保存，只包含标识符关联。完整对话历史继续由原有的内存缓存管理。
+- 全局只有一把 HMAC 密钥，所有会话与外发 MCP 调用共用，自创建起固定 30 天，过期后在首次成功处理请求时轮换（对齐 Magpie 的单 `redact.key`）。轮换不删除旧密钥：密钥环最多保留 13 把（约 13 个月），旧占位符仍可还原，已见过的值沿用已有占位符。占位符形如 `{{AD_PRIVATE_<keyid>_<hmac>}}`，旧格式 `{{AD_PRIVATE_<hmac>}}` 继续识别与还原。原文映射仍按会话隔离，各自加密保存。
+- 出站 MCP 工具调用（`internal/mcp/client.Manager.Call`）在隐私开启且该服务器未跳过时，对 arguments 的每个字符串值做同一套脱敏，返回结果（含 `structuredContent`）里的占位符再还原；工具名、服务器名、JSON 键不脱敏。检测失败时整次调用以 `MCP_PRIVACY_FAILED` 失败，不会把原文发给远端。`/mcp/manual` 桥接与 `/v1/responses` 共用同一条链路，无需单独处理。
+- 本功能属于可逆假名化。`/v1/responses` 在隐私模式下跳过 HTTP 正文抓包。模型可能漏检，响应方也可能根据上下文推断原值。模型不可用、检测失败、本地主密钥不可用或无效、映射密文校验或读写失败时，Core 返回 `503 privacy_unavailable`（MCP 调用为 `MCP_PRIVACY_FAILED`），请求不会交给响应方。控制台记录、手动试算与设置接口都不返回原文；能同时读取本地主密钥和密文的进程仍在信任边界内。
 
 ## 动态 MCP 连接与授权
 

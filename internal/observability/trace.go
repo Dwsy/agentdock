@@ -1,17 +1,14 @@
 package observability
 
 import (
-	"bufio"
-	"cmp"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
-	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,36 +19,29 @@ import (
 
 // TraceStore 保存工具调用的入参/出参副本，供桌面端人工排障。
 // 它与 Recorder 刻意分离：Recorder 是低开销聚合指标，永远不接触 Payload；
-// TraceStore 默认关闭，开启后也只保留截断并脱敏的预览，避免把大文件、
-// 图片 base64 或凭据整份写进磁盘。
+// 追踪正文在落盘前脱敏，并按单条记录的预览和全文契约保留。
 type TraceStore struct {
 	mu      sync.RWMutex
 	mode    TraceMode
 	max     int
 	records []TraceRecord
-	// buf provides double-buffered sliding window backing storage at capacity so steady-state
-	// Record calls advance in O(1) without allocating a fresh 2000-element slice each time.
+	// buf provides reusable backing storage for memory stores with an explicit cap.
 	buf     []TraceRecord
 	nextID  uint64
 	root    string
 	retain  time.Duration
 	pending []TraceRecord
-	file    *os.File
-	writer  *bufio.Writer
-	day     string
+	archive traceArchive
 	// pendingFull 保存预览会被截断记录的全文副本（已脱敏），由 flushLocked
-	// 与预览一起刷盘到 full/<day>.jsonl。全文不进内存环：环常驻 2000 条，
-	// 带正文会把常驻内存从 MB 级拉到 GB 级。
+	// 与预览一起刷盘到 full/<day>.jsonl，只按需回读。
 	pendingFull      []TraceFullRecord
 	pendingFullBytes int
 	// 图片预览与 JSON trace 分离保存：disk 模式写入私有 images/ sidecar，
 	// memory 模式只保留有总量上限的最近图片，避免大块二进制进入记录环。
 	imagePreviews     map[uint64]traceImagePreviewData
 	imagePreviewBytes int
-	fullFile          *os.File
-	fullWriter        *bufio.Writer
-	fullDay           string
 	closed            bool
+	writeFailed       bool
 	stop              chan struct{}
 	done              chan struct{}
 	closeOne          sync.Once
@@ -81,8 +71,7 @@ const (
 	// TracePreviewBytes 是通用 Arguments/Result 单侧预览上限。
 	TracePreviewBytes = 8 << 10
 	// TraceCommandTextBytes 是 exec_command 的命令/stdout/stderr 单侧预览上限。
-	// 与通用预览同一量级，保证单条命令记录最多约 30 KiB：trace 默认保留
-	// 2000 条且全部驻留内存，再大就会让“记住一次调用”变成几十 MB 的常驻成本。
+	// 与通用预览同一量级，限制每条命令记录的预览大小。
 	TraceCommandTextBytes = 8 << 10
 	// traceRedactionScanBytes 是脱敏正则的扫描窗口。脱敏对每个字节都要跑一遍
 	// 规则，实测 1 MiB 命令输出约 65 ms；先把原始文本裁到保留窗口的两倍
@@ -91,19 +80,19 @@ const (
 	traceRedactionScanBytes = 2 * TracePreviewBytes
 	traceQueryLimit         = 500
 	traceDefaultLimit       = 100
-	// traceExportLimit 是导出的默认条数：导出要覆盖完整保留窗口，
-	// 不能沿用 UI 首屏的 traceQueryLimit 上限。
-	traceExportLimit     = 2000
-	traceTruncatedMarker = "…(truncated)"
+	traceTruncatedMarker    = "…(truncated)"
 )
 
+// TraceOptions configures call record storage.
 type TraceOptions struct {
-	Mode          TraceMode
-	Root          string
+	Mode TraceMode
+	Root string
+	// Retention applies to disk archive dates. Zero disables expiry.
 	Retention     time.Duration
 	BufferSize    int
 	FlushInterval time.Duration
-	MaxRecords    int
+	// MaxRecords caps memory mode when positive. Disk mode ignores it.
+	MaxRecords int
 }
 
 // FileChange 是 file_edit 调用产生的文件级变更摘要。
@@ -206,15 +195,13 @@ type TraceStatus struct {
 	MaxRecords    int       `json:"max_records"`
 	Count         int       `json:"count"`
 	Buffered      int       `json:"buffered"`
+	WriteFailed   bool      `json:"write_failed,omitempty"`
 }
 
 // NewTraceStore 在 mode=off 时返回 nil，调用方无需再判断开关。
 func NewTraceStore(options TraceOptions) (*TraceStore, error) {
 	if options.Mode == "" || options.Mode == TraceModeOff {
 		return nil, nil
-	}
-	if options.MaxRecords <= 0 {
-		options.MaxRecords = 2000
 	}
 	if options.BufferSize <= 0 {
 		options.BufferSize = 32
@@ -224,12 +211,12 @@ func NewTraceStore(options TraceOptions) (*TraceStore, error) {
 	}
 	store := &TraceStore{
 		mode:          options.Mode,
-		max:           options.MaxRecords,
 		bufferSize:    options.BufferSize,
 		flushEvery:    options.FlushInterval,
 		imagePreviews: make(map[uint64]traceImagePreviewData),
 	}
 	if options.Mode == TraceModeMemory {
+		store.max = max(0, options.MaxRecords)
 		return store, nil
 	}
 	if options.Mode != TraceModeDisk {
@@ -238,9 +225,6 @@ func NewTraceStore(options TraceOptions) (*TraceStore, error) {
 	if strings.TrimSpace(options.Root) == "" {
 		return nil, errors.New("trace root is required for disk mode")
 	}
-	if options.Retention <= 0 {
-		options.Retention = 72 * time.Hour
-	}
 	if err := os.MkdirAll(options.Root, 0o700); err != nil {
 		return nil, fmt.Errorf("create trace root: %w", err)
 	}
@@ -248,7 +232,8 @@ func NewTraceStore(options TraceOptions) (*TraceStore, error) {
 	store.retain = options.Retention
 	store.stop = make(chan struct{})
 	store.done = make(chan struct{})
-	if err := store.loadRecent(); err != nil {
+	store.archive.full = make(map[uint64]traceArchiveLocation)
+	if err := store.loadArchive(store.retentionCutoff()); err != nil {
 		return nil, err
 	}
 	store.cleanupExpired()
@@ -353,7 +338,7 @@ func (s *TraceStore) Status() TraceStatus {
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	status := TraceStatus{Mode: s.mode, Root: s.root, MaxRecords: s.max, Count: len(s.records), Buffered: len(s.pending)}
+	status := TraceStatus{Mode: s.mode, Root: s.root, MaxRecords: s.max, Count: s.recordCountLocked(), Buffered: len(s.pending), WriteFailed: s.writeFailed}
 	if s.retain > 0 {
 		status.RetentionDays = int(s.retain / (24 * time.Hour))
 	}
@@ -403,7 +388,32 @@ func (s *TraceStore) RecordWithFileDiff(record TraceRecord, fileDiff string) uin
 	record.ImagePreview = s.storeImagePreviewLocked(record.ID, record.StartedAt, record.ImagePreviewData, record.ImagePreviewMimeType)
 	record.ImagePreviewData = nil
 	record.ImagePreviewMimeType = ""
-	if len(s.records) < s.max {
+	if s.mode == TraceModeMemory {
+		s.recordMemoryLocked(record)
+		s.mu.Unlock()
+		return record.ID
+	}
+	if full != nil {
+		size := full.payloadBytes()
+		if !s.writeFailed && s.pendingFullBytes+size > traceFullPendingBytes {
+			s.flushLocked()
+		}
+		// ID 在锁内分配，全文旁路必须用同一条记录的 ID 才能按 detail 回读。
+		full.ID = record.ID
+		s.pendingFull = append(s.pendingFull, *full)
+		s.pendingFullBytes += size
+	}
+	s.pending = append(s.pending, record)
+	if !s.writeFailed && (len(s.pending) >= s.bufferSize || s.pendingFullBytes >= traceFullPendingBytes) {
+		s.flushLocked()
+	}
+	id := record.ID
+	s.mu.Unlock()
+	return id
+}
+
+func (s *TraceStore) recordMemoryLocked(record TraceRecord) {
+	if s.max == 0 || len(s.records) < s.max {
 		s.records = append(s.records, record)
 	} else {
 		evict := len(s.records) - s.max + 1
@@ -424,28 +434,6 @@ func (s *TraceStore) RecordWithFileDiff(record TraceRecord, fileDiff string) uin
 			s.records = s.buf[:n+1]
 		}
 	}
-	if s.mode != TraceModeDisk {
-		id := record.ID
-		s.mu.Unlock()
-		return id
-	}
-	if full != nil {
-		size := full.payloadBytes()
-		if s.pendingFullBytes+size > traceFullPendingBytes {
-			s.flushLocked()
-		}
-		// ID 在锁内分配，全文旁路必须用同一条记录的 ID 才能按 detail 回读。
-		full.ID = record.ID
-		s.pendingFull = append(s.pendingFull, *full)
-		s.pendingFullBytes += size
-	}
-	s.pending = append(s.pending, record)
-	if len(s.pending) >= s.bufferSize || s.pendingFullBytes >= traceFullPendingBytes {
-		s.flushLocked()
-	}
-	id := record.ID
-	s.mu.Unlock()
-	return id
 }
 
 // tracePreview 先裁扫描窗口再脱敏，最后裁到预览上限。顺序不能反：
@@ -527,18 +515,56 @@ func (s *TraceStore) RecordByID(id uint64) (TraceRecord, bool) {
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if idx, found := slices.BinarySearchFunc(s.records, id, func(r TraceRecord, target uint64) int {
-		return cmp.Compare(r.ID, target)
-	}); found {
-		return s.records[idx], true
+	return s.recordByIDLocked(id)
+}
+
+func (s *TraceStore) recordByIDLocked(id uint64) (TraceRecord, bool) {
+	records := s.records
+	if s.mode == TraceModeDisk {
+		records = s.pending
 	}
-	// Disk replay sorts concurrent records by StartedAt rather than ID; fall back to linear scan.
-	for i := len(s.records) - 1; i >= 0; i-- {
-		if s.records[i].ID == id {
-			return s.records[i], true
+	if i := traceRecordUpperBound(records, id); i < len(records) && records[i].ID == id {
+		return records[i], true
+	}
+	if entry := s.archive.recordByID(id); entry != nil {
+		var reader traceArchiveReader
+		defer reader.close()
+		var record TraceRecord
+		if reader.read(s.root, entry.traceArchiveLocation, &record) && record.ID == id {
+			return record, true
 		}
 	}
 	return TraceRecord{}, false
+}
+
+func (s *TraceStore) recordCountLocked() int {
+	return len(s.records) + len(s.pending) + len(s.archive.legacy)
+}
+
+func traceRecordUpperBound(records []TraceRecord, before uint64) int {
+	if before == 0 {
+		return len(records)
+	}
+	return sort.Search(len(records), func(i int) bool { return records[i].ID >= before })
+}
+
+// visitRecordsLocked walks newest first and stops when visit returns false.
+// A disk query can use indexed metadata to skip reading unrelated payloads.
+func (s *TraceStore) visitRecordsLocked(cursor bool, before uint64, accept func(*traceArchiveRecord) bool, visit func(TraceRecord) bool) {
+	records := s.records
+	if s.mode == TraceModeDisk {
+		records = s.pending
+	}
+	end := len(records)
+	if cursor {
+		end = traceRecordUpperBound(records, before)
+	}
+	for i := end - 1; i >= 0; i-- {
+		if !visit(records[i]) {
+			return
+		}
+	}
+	s.archive.visit(s.root, cursor, before, accept, visit)
 }
 
 // Query 从新到旧过滤，保证 UI 打开即看到最近一次调用。
@@ -546,26 +572,22 @@ func (s *TraceStore) Query(query TraceQuery) []TraceRecord {
 	if s == nil {
 		return nil
 	}
-	return s.filterRecords(query, traceQueryLimitOf(query.Limit), true)
+	query.Cursor = false // Query retains the legacy order. QueryPage supports cursors.
+	return s.filterRecords(query, traceQueryLimitOf(query.Limit))
 }
 
-// QueryPage 返回一页记录以及是否还有更早的匹配记录。Cursor 未置位时走
-// Query 的既有顺序，只多探一条判断 has_more；Cursor 置位时只取 ID < BeforeID
-// 的记录（BeforeID=0 表示无上界）并显式按 ID 降序，避免磁盘回放的
-// StartedAt 顺序导致首屏拿到旧 ID、后续翻页跳记录。
+// QueryPage returns a page and reports whether another matching record exists.
+// Cursor pages use descending IDs with BeforeID as an exclusive upper bound.
 func (s *TraceStore) QueryPage(query TraceQuery) ([]TraceRecord, bool) {
 	if s == nil {
 		return nil, false
 	}
 	limit := traceQueryLimitOf(query.Limit)
-	if !query.Cursor {
-		records := s.filterRecords(query, limit+1, true)
-		if len(records) > limit {
-			return records[:limit], true
-		}
-		return records, false
+	records := s.filterRecords(query, limit+1)
+	if len(records) > limit {
+		return records[:limit], true
 	}
-	return s.filterRecordsBeforeID(query, limit)
+	return records, false
 }
 
 func traceQueryLimitOf(limit int) int {
@@ -578,51 +600,52 @@ func traceQueryLimitOf(limit int) int {
 	return limit
 }
 
-// ExportRecords 按与 Query 相同的过滤语义导出记录（新到旧），但 limit
-// 默认 traceExportLimit 且不设查询上限：导出要覆盖完整保留窗口。
-// 返回值永远非 nil，方便调用方直接序列化成 JSON 数组。
+// ExportRecords returns matching previews in legacy list order. A nonpositive
+// limit returns all matches. Callers needing bounded batches can use QueryPage
+// with Cursor enabled to export in descending ID order.
 func (s *TraceStore) ExportRecords(query TraceQuery) []TraceRecord {
 	if s == nil {
 		return []TraceRecord{}
 	}
-	limit := query.Limit
-	if limit <= 0 {
-		limit = traceExportLimit
+	query.Cursor = false
+	out := s.filterRecords(query, query.Limit)
+	if out == nil {
+		return []TraceRecord{}
 	}
-	return s.filterRecords(query, limit, false)
+	return out
 }
 
-// filterRecords 承载 Query/ExportRecords 共用的过滤循环。非法状态或结果
-// 过滤在 Query 中返回 nil，在导出中返回空数组。
-func (s *TraceStore) filterRecords(query TraceQuery, limit int, invalidFilterNil bool) []TraceRecord {
+func (s *TraceStore) filterRecords(query TraceQuery, limit int) []TraceRecord {
 	needle := strings.ToLower(strings.TrimSpace(query.Query))
 	toolFilter := strings.TrimSpace(query.Tool)
 	sourceFilter := strings.TrimSpace(query.Source)
 	statusFilter := strings.ToLower(strings.TrimSpace(query.Status))
 	outcomeFilter := strings.ToLower(strings.TrimSpace(query.Outcome))
 	if !validTraceStatusFilter(statusFilter) || !validTraceOutcomeFilter(outcomeFilter) {
-		if invalidFilterNil {
-			return nil
-		}
-		return []TraceRecord{}
+		return nil
 	}
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make([]TraceRecord, 0, min(limit, len(s.records)))
-	for i := len(s.records) - 1; i >= 0; i-- {
-		record := s.records[i]
+	capacity := limit
+	if capacity <= 0 {
+		capacity = traceQueryLimit
+	}
+	out := make([]TraceRecord, 0, min(capacity, s.recordCountLocked()))
+	var accept func(*traceArchiveRecord) bool
+	if toolFilter != "" {
+		accept = func(entry *traceArchiveRecord) bool { return entry.tool == toolFilter }
+	}
+	s.visitRecordsLocked(query.Cursor, query.BeforeID, accept, func(record TraceRecord) bool {
 		if !traceRecordMatches(record, needle, toolFilter, sourceFilter, statusFilter, outcomeFilter) {
-			continue
+			return true
 		}
 		if query.Summary {
 			record = record.Summary()
 		}
 		out = append(out, record)
-		if len(out) >= limit {
-			break
-		}
-	}
+		return limit <= 0 || len(out) < limit
+	})
 	return out
 }
 
@@ -637,48 +660,6 @@ func validTraceStatusFilter(statusFilter string) bool {
 
 func validTraceOutcomeFilter(outcomeFilter string) bool {
 	return outcomeFilter == "" || outcomeFilter == "success" || outcomeFilter == "error"
-}
-
-// filterRecordsBeforeID 是游标分页路径。保留窗口默认最多 2000 条，整批收集
-// 再按 ID 排序的代价可忽略；这样能修正磁盘回放的 StartedAt 顺序，并让
-// has_more 对本页过滤后的匹配集合同样准确。
-func (s *TraceStore) filterRecordsBeforeID(query TraceQuery, limit int) ([]TraceRecord, bool) {
-	needle := strings.ToLower(strings.TrimSpace(query.Query))
-	toolFilter := strings.TrimSpace(query.Tool)
-	sourceFilter := strings.TrimSpace(query.Source)
-	statusFilter := strings.ToLower(strings.TrimSpace(query.Status))
-	outcomeFilter := strings.ToLower(strings.TrimSpace(query.Outcome))
-	if !validTraceStatusFilter(statusFilter) || !validTraceOutcomeFilter(outcomeFilter) {
-		return nil, false
-	}
-
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	matches := make([]TraceRecord, 0, min(len(s.records), limit+1))
-	for _, record := range s.records {
-		if record.ID == 0 {
-			continue
-		}
-		// 0 是游标第一页的显式“无上界”，不能用 ID >= 0 把所有记录排除。
-		if query.BeforeID != 0 && record.ID >= query.BeforeID {
-			continue
-		}
-		if !traceRecordMatches(record, needle, toolFilter, sourceFilter, statusFilter, outcomeFilter) {
-			continue
-		}
-		matches = append(matches, record)
-	}
-	sort.Slice(matches, func(i, j int) bool { return matches[i].ID > matches[j].ID })
-	hasMore := len(matches) > limit
-	if hasMore {
-		matches = matches[:limit]
-	}
-	if query.Summary {
-		for i := range matches {
-			matches[i] = matches[i].Summary()
-		}
-	}
-	return matches, hasMore
 }
 
 func traceRecordMatches(record TraceRecord, needle, toolFilter, sourceFilter, statusFilter, outcomeFilter string) bool {
@@ -734,70 +715,33 @@ func traceRecordOutcome(record TraceRecord) string {
 	return "success"
 }
 
-// Clear 清空保留窗口：memory 只清内存索引；disk 再删除全部保留 JSONL 文件
-// 并重置写句柄，让后续记录写进新文件而不是已删除的 inode。返回清除条数，
-// 并发安全沿用既有互斥锁。
+// Clear discards pending records and deletes the retained archive and sidecars.
+// It counts records that were visible before the clear, including pending writes.
 func (s *TraceStore) Clear() (int, error) {
 	if s == nil {
 		return 0, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	cleared := len(s.records)
+	cleared := s.recordCountLocked()
 	s.records = nil
-	if s.buf != nil {
-		clear(s.buf)
-		s.buf = nil
-	}
+	s.buf = nil
 	s.pending = nil
 	s.pendingFull = nil
 	s.pendingFullBytes = 0
+	s.writeFailed = false
 	s.imagePreviews = make(map[uint64]traceImagePreviewData)
 	s.imagePreviewBytes = 0
-	s.invalidateDiskBytes()
 	if s.mode != TraceModeDisk {
 		return cleared, nil
 	}
-	if s.writer != nil {
-		_ = s.writer.Flush()
-		s.writer = nil
-	}
-	if s.file != nil {
-		_ = s.file.Close()
-		s.file = nil
-	}
-	s.day = ""
-	if s.fullWriter != nil {
-		_ = s.fullWriter.Flush()
-		s.fullWriter = nil
-	}
-	if s.fullFile != nil {
-		_ = s.fullFile.Close()
-		s.fullFile = nil
-	}
-	s.fullDay = ""
-	// 全文旁路与预览同生命周期：清空保留窗口时不能留下可按 ID 回读的正文。
-	s.cleanFullFiles("")
-	if err := s.clearImagePreviewsLocked(); err != nil {
-		return cleared, err
-	}
-	entries, err := os.ReadDir(s.root)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return cleared, nil
-		}
-		return cleared, fmt.Errorf("read trace root: %w", err)
-	}
-	var clearErrs []error
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
-			continue
-		}
-		if err := os.Remove(filepath.Join(s.root, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
-			clearErrs = append(clearErrs, fmt.Errorf("remove trace file %s: %w", entry.Name(), err))
-		}
-	}
-	return cleared, errors.Join(clearErrs...)
+	s.archive = traceArchive{full: make(map[uint64]traceArchiveLocation)}
+	s.invalidateDiskBytes()
+	return cleared, errors.Join(
+		removeTraceArchiveFiles(s.root, ""),
+		removeTraceArchiveFiles(s.fullDir(), ""),
+		s.clearImagePreviewsLocked(),
+	)
 }
 
 // Summary 去掉正文只保留摘要。这里复制 Command 与 FileChanges
@@ -827,6 +771,9 @@ func (record TraceRecord) Summary() TraceRecord {
 }
 
 func traceMatches(record TraceRecord, needle string) bool {
+	if len(needle) != 0 && needle[0] >= '0' && needle[0] <= '9' && strings.Contains(strconv.FormatUint(record.ID, 10), needle) {
+		return true
+	}
 	if containsFold(record.Tool, needle) ||
 		containsFold(string(record.Source), needle) ||
 		containsFold(record.UserAgent, needle) ||
@@ -958,13 +905,13 @@ func (s *TraceStore) TaskRecords(taskID string) []TraceRecord {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]TraceRecord, 0)
-	for i := len(s.records) - 1; i >= 0; i-- {
-		record := s.records[i]
-		if record.TaskID != taskID {
-			continue
+	accept := func(entry *traceArchiveRecord) bool { return entry.taskID == taskID }
+	s.visitRecordsLocked(false, 0, accept, func(record TraceRecord) bool {
+		if record.TaskID == taskID {
+			out = append(out, record)
 		}
-		out = append(out, record)
-	}
+		return true
+	})
 	return out
 }
 
@@ -992,9 +939,9 @@ func (s *TraceStore) fileChanges(query string, limit int, summary bool) []FileCh
 	needle := strings.ToLower(strings.TrimSpace(query))
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make([]FileChangeEntry, 0, min(limit, len(s.records)))
-	for i := len(s.records) - 1; i >= 0; i-- {
-		record := s.records[i]
+	out := make([]FileChangeEntry, 0, min(limit, s.recordCountLocked()))
+	accept := func(entry *traceArchiveRecord) bool { return entry.hasFileChanges }
+	s.visitRecordsLocked(false, 0, accept, func(record TraceRecord) bool {
 		for j := len(record.FileChanges) - 1; j >= 0; j-- {
 			change := record.FileChanges[j]
 			if needle != "" {
@@ -1019,10 +966,11 @@ func (s *TraceStore) fileChanges(query string, limit int, summary bool) []FileCh
 				Diff: diff, Truncated: change.Truncated,
 			})
 			if len(out) >= limit {
-				return out
+				return false
 			}
 		}
-	}
+		return true
+	})
 	return out
 }
 
@@ -1036,6 +984,12 @@ func (s *TraceStore) ToolNames() []string {
 	seen := map[string]struct{}{}
 	for _, record := range s.records {
 		seen[record.Tool] = struct{}{}
+	}
+	for _, record := range s.pending {
+		seen[record.Tool] = struct{}{}
+	}
+	for _, entry := range s.archive.legacy {
+		seen[entry.tool] = struct{}{}
 	}
 	names := make([]string, 0, len(seen))
 	for name := range seen {
@@ -1055,18 +1009,10 @@ func (s *TraceStore) Close() error {
 			<-s.done
 		}
 		s.mu.Lock()
+		defer s.mu.Unlock()
 		s.closed = true
 		if s.mode == TraceModeDisk {
-			s.flushLocked()
-		}
-		s.mu.Unlock()
-		if s.file != nil {
-			s.closeErr = s.file.Close()
-			s.file = nil
-		}
-		if s.fullFile != nil {
-			_ = s.fullFile.Close()
-			s.fullFile = nil
+			s.closeErr = s.flushLocked()
 		}
 	})
 	return s.closeErr
@@ -1092,206 +1038,69 @@ func (s *TraceStore) flushLoop() {
 	}
 }
 
-// flushLocked 需要持有写锁；磁盘错误只终止本次写入，不能让 trace 影响服务。
-func (s *TraceStore) flushLocked() {
-	s.flushPreviewsLocked()
-	s.flushFullLocked()
-	s.invalidateDiskBytes()
-}
-
-func (s *TraceStore) flushPreviewsLocked() {
-	if len(s.pending) == 0 {
-		return
-	}
-	if err := s.ensureWriter(); err != nil {
-		s.pending = nil
-		return
-	}
-	for _, record := range s.pending {
-		encoded, err := json.Marshal(record)
-		if err != nil {
-			continue
-		}
-		if _, err := s.writer.Write(encoded); err != nil {
-			s.pending = nil
-			_ = s.writer.Flush()
-			return
-		}
-		if err := s.writer.WriteByte('\n'); err != nil {
-			s.pending = nil
-			return
-		}
-	}
-	s.pending = nil
-	_ = s.writer.Flush()
-}
-
-// flushFullLocked 把全文旁路写进 full/<day>.jsonl；失败只丢本次待写队列，
-// 预览照常保留，UI 会降级为“仅预览”。
-func (s *TraceStore) flushFullLocked() {
-	if len(s.pendingFull) == 0 {
-		return
-	}
-	if err := s.ensureFullWriter(); err != nil {
-		s.pendingFull = nil
-		s.pendingFullBytes = 0
-		return
-	}
-	for _, record := range s.pendingFull {
-		encoded, err := json.Marshal(record)
-		if err != nil {
-			continue
-		}
-		if _, err := s.fullWriter.Write(encoded); err != nil {
-			s.pendingFull = nil
-			s.pendingFullBytes = 0
-			_ = s.fullWriter.Flush()
-			return
-		}
-		if err := s.fullWriter.WriteByte('\n'); err != nil {
-			s.pendingFull = nil
-			s.pendingFullBytes = 0
-			return
-		}
-	}
-	s.pendingFull = nil
-	s.pendingFullBytes = 0
-	_ = s.fullWriter.Flush()
-}
-
-func (s *TraceStore) ensureFullWriter() error {
-	day := traceDay(time.Now())
-	if s.fullFile != nil && s.fullDay == day {
+// Callers hold the write lock so reads see entries either pending or indexed.
+// On an I/O error the timer retries uncommitted records without duplicating
+// the prefix already written and indexed.
+func (s *TraceStore) flushLocked() error {
+	if len(s.pending) == 0 && len(s.pendingFull) == 0 {
 		return nil
 	}
-	if s.fullWriter != nil {
-		_ = s.fullWriter.Flush()
+	name := traceDay(time.Now()) + ".jsonl"
+	written, previewErr := appendTraceArchive(s.root, name, s.pending, s.archive.add)
+	s.pending = tracePendingSuffix(s.pending, written)
+	fullErr := s.flushFullLocked(name)
+	s.invalidateDiskBytes()
+	err := errors.Join(previewErr, fullErr)
+	if err != nil && !s.writeFailed {
+		slog.Warn("write trace archive", "error", err)
 	}
-	if s.fullFile != nil {
-		_ = s.fullFile.Close()
-		s.fullFile = nil
+	s.writeFailed = err != nil
+	return err
+}
+
+func tracePendingSuffix[T any](pending []T, written int) []T {
+	clear(pending[:written])
+	if written == len(pending) {
+		return pending[:0]
+	}
+	return pending[written:]
+}
+
+func (s *TraceStore) flushFullLocked(name string) error {
+	if len(s.pendingFull) == 0 {
+		return nil
 	}
 	if err := os.MkdirAll(s.fullDir(), 0o700); err != nil {
 		return err
 	}
-	path := filepath.Join(s.fullDir(), day+".jsonl")
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return err
-	}
-	s.fullFile = file
-	s.fullWriter = bufio.NewWriterSize(file, 32<<10)
-	s.fullDay = day
-	return nil
+	written, err := appendTraceArchive(s.fullDir(), name, s.pendingFull, func(record TraceFullRecord, location traceArchiveLocation) {
+		s.archive.full[record.ID] = location
+		s.pendingFullBytes -= record.payloadBytes()
+	})
+	s.pendingFull = tracePendingSuffix(s.pendingFull, written)
+	return err
 }
 
-// cleanFullFiles 删除 full/ 下早于 cutoff 的保留文件；
-// cutoff 为空表示全部删除（清空保留窗口时用）。
-func (s *TraceStore) cleanFullFiles(cutoff string) {
-	entries, err := os.ReadDir(s.fullDir())
-	if err != nil {
-		return
+func (s *TraceStore) retentionCutoff() string {
+	if s.retain <= 0 {
+		return ""
 	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
-			continue
-		}
-		if cutoff == "" || strings.TrimSuffix(entry.Name(), ".jsonl") < cutoff {
-			_ = os.Remove(filepath.Join(s.fullDir(), entry.Name()))
-		}
-	}
-}
-
-func (s *TraceStore) ensureWriter() error {
-	day := traceDay(time.Now())
-	if s.file != nil && s.day == day {
-		return nil
-	}
-	if s.writer != nil {
-		_ = s.writer.Flush()
-	}
-	if s.file != nil {
-		_ = s.file.Close()
-		s.file = nil
-	}
-	path := filepath.Join(s.root, day+".jsonl")
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return err
-	}
-	s.file = file
-	s.writer = bufio.NewWriterSize(file, 32<<10)
-	s.day = day
-	return nil
-}
-
-// loadRecent 只回放保留窗口内的文件，保证重启后搜索仍覆盖磁盘上的证据。
-func (s *TraceStore) loadRecent() error {
-	entries, err := os.ReadDir(s.root)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return fmt.Errorf("read trace root: %w", err)
-	}
-	cutoff := traceDay(time.Now().Add(-s.retain))
-	var loaded []TraceRecord
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
-			continue
-		}
-		day := strings.TrimSuffix(entry.Name(), ".jsonl")
-		if day < cutoff {
-			continue
-		}
-		file, err := os.Open(filepath.Join(s.root, entry.Name()))
-		if err != nil {
-			continue
-		}
-		scanner := bufio.NewScanner(file)
-		scanner.Buffer(make([]byte, 0, 64<<10), 4<<20)
-		for scanner.Scan() {
-			var record TraceRecord
-			if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
-				continue
-			}
-			loaded = append(loaded, record)
-		}
-		_ = file.Close()
-	}
-	sort.Slice(loaded, func(i, j int) bool { return loaded[i].StartedAt.Before(loaded[j].StartedAt) })
-	if len(loaded) > s.max {
-		// Copy the kept tail so an oversized replay slice is released to GC immediately.
-		loaded = slices.Clone(loaded[len(loaded)-s.max:])
-	}
-	s.records = loaded
-	s.cleanImagePreviewsForRecords()
-	for _, record := range loaded {
-		if record.ID > s.nextID {
-			s.nextID = record.ID
-		}
-	}
-	return nil
+	return traceDay(time.Now().Add(-s.retain))
 }
 
 func (s *TraceStore) cleanupExpired() {
 	if s == nil || s.mode != TraceModeDisk || s.root == "" {
 		return
 	}
-	entries, err := os.ReadDir(s.root)
-	if err != nil {
+	cutoff := s.retentionCutoff()
+	if cutoff == "" {
 		return
 	}
-	cutoff := traceDay(time.Now().Add(-s.retain))
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
-			continue
-		}
-		if strings.TrimSuffix(entry.Name(), ".jsonl") < cutoff {
-			_ = os.Remove(filepath.Join(s.root, entry.Name()))
-		}
-	}
-	s.cleanFullFiles(cutoff)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = removeTraceArchiveFiles(s.root, cutoff)
+	_ = removeTraceArchiveFiles(s.fullDir(), cutoff)
+	s.archive.removeBefore(cutoff)
 	s.cleanImagePreviews(cutoff)
 	s.invalidateDiskBytes()
 }

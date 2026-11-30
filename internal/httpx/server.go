@@ -75,7 +75,20 @@ func Serve(ctx context.Context, server *mcp.Server, runtime runtimeapi.Runtime, 
 	registerManualLLM(mux, runtime, cfg, oauthStore)
 
 	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
-	httpServer := newHTTPServer(addr, captureHandler(loggingMiddleware(mux), networkCaptureStore(runtime)))
+	logged := loggingMiddleware(mux)
+	captured := captureHandler(logged, networkCaptureStore(runtime))
+	serverHandler := captured
+	if cfg.ManualLLMPrivacyEnabled {
+		serverHandler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			// HTTP capture wraps the entire exchange, including original input and restored output.
+			if req.URL.Path == "/v1/responses" {
+				logged.ServeHTTP(w, req)
+				return
+			}
+			captured.ServeHTTP(w, req)
+		})
+	}
+	httpServer := newHTTPServer(addr, serverHandler)
 	startupdiag.Log(slog.Default(), "core", "http_listen", listenStartedAt, slog.String("addr", addr))
 	slog.Info("http server listening", "addr", addr)
 	return serveHTTP(ctx, httpServer)

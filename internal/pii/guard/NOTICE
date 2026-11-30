@@ -1,0 +1,7 @@
+AstrLink Guard inference code and assets are from Magpie's internal/pii/guard
+subtree at commit 63f724e1880229fb5793c9919fa546f3fd7aa1dc.
+https://github.com/yetone/magpie
+
+Magpie is MIT licensed. See LICENSE in this directory. Go internal imports
+were updated for AgentDock. AstrLink Guard model weights are loaded from the
+local Magpie cache or an explicitly configured model directory.

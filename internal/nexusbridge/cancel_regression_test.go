@@ -75,7 +75,7 @@ func TestRegressionImmediateCancelIsDelivered(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	client := NewClient(Identity{Endpoint: server.URL}, node, nil, publicartifacts.Store{}, &ConnectionState{})
+	client := NewClient(Identity{Endpoint: server.URL}, node, nil, publicartifacts.Store{}, nil)
 	done := make(chan struct{})
 	go func() { client.Run(ctx); close(done) }()
 	var canceled bool
@@ -191,7 +191,7 @@ func TestRegressionStaleInvokeDoesNotDropReconnectedCancel(t *testing.T) {
 	defer server.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	client := NewClient(Identity{Endpoint: server.URL}, node, nil, publicartifacts.Store{}, &ConnectionState{})
+	client := NewClient(Identity{Endpoint: server.URL}, node, nil, publicartifacts.Store{}, nil)
 	done := make(chan struct{})
 	go func() { client.Run(ctx); close(done) }()
 	defer func() {

@@ -99,6 +99,7 @@ type knownModel struct {
 
 // Broker coordinates manual LLM turn queueing, progressive retrieval, and SSE streaming.
 type Broker struct {
+	privacy        *privacyService
 	mu             sync.Mutex
 	opts           Options
 	closed         bool
@@ -112,7 +113,8 @@ type Broker struct {
 	sessions       map[string]*sessionState
 	convSessions   map[string]*sessionState
 	sessionWaiters map[string]int
-	// models 只登记真实请求体里观测到的模型名（GET /v1/models 的数据源）。
+	createdAt      int64
+	// Only traffic observations are subject to eviction.
 	models map[string]*knownModel
 }
 
@@ -123,7 +125,7 @@ func NewBroker() *Broker {
 
 // NewBrokerWithOptions constructs an active Broker with normalized tuning parameters.
 func NewBrokerWithOptions(opts Options) *Broker {
-	return &Broker{
+	b := &Broker{
 		opts:           opts.Normalized(),
 		closedCh:       make(chan struct{}),
 		waitNotify:     make(chan struct{}),
@@ -132,21 +134,35 @@ func NewBrokerWithOptions(opts Options) *Broker {
 		sessions:       make(map[string]*sessionState),
 		convSessions:   make(map[string]*sessionState),
 		sessionWaiters: make(map[string]int),
+		createdAt:      time.Now().Unix(),
 		models:         make(map[string]*knownModel),
 	}
+	if opts.Privacy != nil {
+		privacy := *opts.Privacy
+		b.opts.Privacy = &privacy
+		b.privacy = newPrivacyService(privacy)
+	}
+	return b
 }
 
 // Options returns a copy of the broker's normalized tuning configuration.
 func (b *Broker) Options() Options {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.opts
+	opts := b.opts
+	opts.ModelAliases = slices.Clone(opts.ModelAliases)
+	if opts.Privacy != nil {
+		privacy := *opts.Privacy
+		opts.Privacy = &privacy
+	}
+	return opts
 }
 
 // UpdateOptions updates live broker tuning parameters without dropping active sessions.
 func (b *Broker) UpdateOptions(opts Options) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	opts.Privacy = b.opts.Privacy
 	b.opts = opts.Normalized()
 }
 
@@ -171,6 +187,9 @@ func (b *Broker) Close() {
 	close(b.closedCh)
 	b.notifyWaitersLocked()
 	b.mu.Unlock()
+	if b.privacy != nil {
+		b.privacy.close()
+	}
 }
 
 func (b *Broker) notifyWaitersLocked() {
@@ -226,10 +245,20 @@ func (b *Broker) ServeResponses(ctx context.Context, w http.ResponseWriter, body
 		return
 	}
 
+	if b.privacy != nil {
+		parsed.privacy, err = b.privacy.mask(ctx, &parsed)
+		if err != nil {
+			(&ResponsesError{StatusCode: http.StatusServiceUnavailable, Type: "server_error", Code: "privacy_unavailable", Message: errPrivacy.Error()}).WriteJSON(w)
+			return
+		}
+	}
 	req, err := b.enqueue(parsed)
 	if err != nil {
 		status := http.StatusServiceUnavailable
 		code := "broker_unavailable"
+		if errors.Is(err, errPrivacy) {
+			code = "privacy_unavailable"
+		}
 		if errors.Is(err, ErrQueueFull) {
 			status = http.StatusTooManyRequests
 			code = "queue_full"
@@ -247,6 +276,9 @@ func (b *Broker) ServeResponses(ctx context.Context, w http.ResponseWriter, body
 	inTokens := observability.CountTextTokensWithMode(string(body), opts.TokenCountMode)
 	sse := NewLiveSSEWriter(w, req.ResponseID, req.Model, req.CreatedAt.Unix(), req.Tools, inTokens, opts.TokenCountMode)
 	sse.Start()
+	format, _ := req.TextFormat.(map[string]any)
+	formatType, _ := format["type"].(string)
+	restoration := privacyStream{turn: parsed.privacy, jsonOutput: formatType == "json_object" || formatType == "json_schema"}
 
 	ticker := time.NewTicker(opts.KeepaliveInterval)
 	defer ticker.Stop()
@@ -255,7 +287,7 @@ func (b *Broker) ServeResponses(ctx context.Context, w http.ResponseWriter, body
 		batch, doneSignal, _ := b.drainStream(req, cursor)
 		for _, item := range batch {
 			if item.event != nil {
-				_, stopReason, errMsg := sse.Apply(*item.event)
+				stopReason, errMsg := restoration.apply(sse, *item.event, req.AllowedTools)
 				if errMsg != "" {
 					sse.Fail("manual_llm_error", errMsg)
 					return true
@@ -266,6 +298,7 @@ func (b *Broker) ServeResponses(ctx context.Context, w http.ResponseWriter, body
 				}
 			}
 			if item.terminate {
+				restoration.flush(sse)
 				if item.reason != "" {
 					sse.Complete(item.reason)
 				} else {
@@ -275,6 +308,7 @@ func (b *Broker) ServeResponses(ctx context.Context, w http.ResponseWriter, body
 			}
 		}
 		if doneSignal != nil {
+			restoration.flush(sse)
 			if doneSignal.reason != "" {
 				sse.Complete(doneSignal.reason)
 			} else {
@@ -306,6 +340,7 @@ func (b *Broker) ServeResponses(ctx context.Context, w http.ResponseWriter, body
 			if drainAndApply(&cursor) {
 				return
 			}
+			restoration.flush(sse)
 			sse.Fail("server_shutdown", "server shutting down")
 			return
 		}
@@ -313,6 +348,7 @@ func (b *Broker) ServeResponses(ctx context.Context, w http.ResponseWriter, body
 }
 
 func (b *Broker) enqueue(in ResponsesInput) (*requestRecord, error) {
+	turn := in.privacy
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
@@ -323,24 +359,39 @@ func (b *Broker) enqueue(in ResponsesInput) (*requestRecord, error) {
 		return nil, ErrQueueFull
 	}
 
-	sess := b.resolveSessionLocked(in)
+	b.reqSeq++
+	reqID := fmt.Sprintf("req_%d_%s", b.reqSeq, randomHex(3))
+	responseIDBytes := 4
+	if b.privacy != nil {
+		responseIDBytes = 16
+	}
+	respID := fmt.Sprintf("resp_%d_%s", b.reqSeq, randomHex(responseIDBytes))
+	if b.privacy != nil {
+		// 开关打开却没有 turn 说明遮罩没有真正发生，必须失败关闭；控制台把
+		// 开关关掉之后则照常排队，不再要求一份永远拿不到的映射。
+		if turn == nil {
+			if b.privacy.maskingEnabled() {
+				return nil, errPrivacy
+			}
+		} else if b.privacy.bindResponse(respID, turn.id) != nil {
+			return nil, errPrivacy
+		}
+	}
+
+	sess := b.resolveSessionLocked(in, turn)
 	sess.Turns++
 	sess.UpdatedAt = time.Now().UTC()
 
 	baseCommitted := sess.CommittedMessages
 	hasPrevResp := in.PreviousResponseID != ""
 	if hasPrevResp {
-		if prevReq, ok := b.responses[in.PreviousResponseID]; ok && prevReq.CommittedAfter != nil {
+		if prevReq, ok := b.responses[in.PreviousResponseID]; ok && (turn == nil || prevReq.SessionID == sess.SessionID) && prevReq.CommittedAfter != nil {
 			baseCommitted = prevReq.CommittedAfter
 		}
 	}
 	fullMsgs, newMsgs, newIndices := stitchConversationMessages(baseCommitted, in.Messages, hasPrevResp)
 	allowed := indexAllowedTools(in.Tools)
 	images := collectImages(fullMsgs)
-
-	b.reqSeq++
-	reqID := fmt.Sprintf("req_%d_%s", b.reqSeq, randomHex(3))
-	respID := fmt.Sprintf("resp_%d_%s", b.reqSeq, randomHex(4))
 
 	req := &requestRecord{
 		ID:                 reqID,
@@ -385,7 +436,7 @@ func (b *Broker) recordModelLocked(model string, now time.Time) {
 	if name == "" {
 		return
 	}
-	if len(name) > MaxModelNameBytes {
+	if len(name) > MaxModelNameBytes && !slices.Contains(b.opts.ModelAliases, name) {
 		name = truncateUTF8Bytes(name, MaxModelNameBytes)
 	}
 	if b.models == nil {
@@ -425,14 +476,20 @@ func truncateUTF8Bytes(s string, limit int) string {
 	return s[:cut]
 }
 
-// Models returns observed model names ordered by last_seen descending.
+// Models returns observed models by descending last_seen, followed by unused configured aliases.
 func (b *Broker) Models() []ModelUsage {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.modelsLocked().Models
+	models := b.modelsLocked().Models
+	for _, alias := range b.opts.ModelAliases {
+		if _, observed := b.models[alias]; !observed {
+			models = append(models, ModelUsage{ID: alias, Created: b.createdAt})
+		}
+	}
+	return models
 }
 
-// modelsLocked 是 Models 的持锁版本，供 Snapshot 复用，避免二次加锁死锁。
+// modelsLocked returns only observed traffic, also used by the queue snapshot.
 func (b *Broker) modelsLocked() ModelsSnapshot {
 	if len(b.models) == 0 {
 		return ModelsSnapshot{Models: []ModelUsage{}}
@@ -469,7 +526,15 @@ func (b *Broker) countPendingLocked() int {
 	return n
 }
 
-func (b *Broker) resolveSessionLocked(in ResponsesInput) *sessionState {
+func (b *Broker) resolveSessionLocked(in ResponsesInput, turn *privacyTurn) *sessionState {
+	if turn != nil {
+		if sess := b.sessions[turn.id]; sess != nil {
+			return sess
+		}
+		sess := &sessionState{SessionID: turn.id, ConversationKey: in.ConversationKey, UpdatedAt: time.Now().UTC()}
+		b.sessions[turn.id] = sess
+		return sess
+	}
 	if in.PreviousResponseID != "" {
 		if prevReq, ok := b.responses[in.PreviousResponseID]; ok {
 			if sess, ok := b.sessions[prevReq.SessionID]; ok {
@@ -946,6 +1011,9 @@ func (b *Broker) buildClaimedTurnLocked(req *requestRecord, forceFresh bool) (Cl
 	var guide string
 	if !hasConfirmed || cacheReset {
 		guide = buildTurnGuide(hasPromptData, hasHistoryData, b.opts.DefaultWaitMs)
+		if b.privacy != nil {
+			guide += " Copy privacy placeholders exactly when referring to masked values."
+		}
 	}
 
 	return ClaimedTurn{

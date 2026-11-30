@@ -17,6 +17,7 @@ import (
 	"github.com/uvwt/agentdock/internal/envstore"
 	"github.com/uvwt/agentdock/internal/fs/atomicfile"
 	"github.com/uvwt/agentdock/internal/manualllm"
+	"github.com/uvwt/agentdock/internal/rtk"
 )
 
 // 配置 API 只暴露这份白名单里的键：token、OAuth 密钥、设备身份等敏感项
@@ -27,6 +28,8 @@ var editableConfigKeys = []string{
 	"AGENTDOCK_LOG_LEVEL",
 	"AGENTDOCK_SHELL",
 	"AGENTDOCK_RTK_ENABLED",
+	"AGENTDOCK_RTK_READ_ENABLED",
+	"AGENTDOCK_RTK_READ_LEVEL",
 	"AGENTDOCK_MCP_APPS_MODE",
 	"AGENTDOCK_BROWSER_ENABLED",
 	"AGENTDOCK_BROWSER_CDP_URL",
@@ -34,6 +37,7 @@ var editableConfigKeys = []string{
 	"AGENTDOCK_ACP_ENABLED",
 	"AGENTDOCK_ACP_DEFAULT_PROFILE",
 	"AGENTDOCK_MANUAL_LLM_ENABLED",
+	"AGENTDOCK_MANUAL_LLM_MODELS",
 	"AGENTDOCK_MANUAL_LLM_PREVIEW_BYTES",
 	"AGENTDOCK_MANUAL_LLM_SLICE_BYTES",
 	"AGENTDOCK_MANUAL_LLM_MAX_SLICE_BYTES",
@@ -98,6 +102,8 @@ func (r *Runtime) RuntimeConfig() Result {
 		"AGENTDOCK_LOG_LEVEL":                      cfg.LogLevel,
 		"AGENTDOCK_SHELL":                          cfg.CommandShell,
 		"AGENTDOCK_RTK_ENABLED":                    strconv.FormatBool(cfg.RTKEnabled),
+		"AGENTDOCK_RTK_READ_ENABLED":               strconv.FormatBool(cfg.RTKReadEnabled),
+		"AGENTDOCK_RTK_READ_LEVEL":                 cfg.RTKReadLevel,
 		"AGENTDOCK_MCP_APPS_MODE":                  string(cfg.MCPAppsMode),
 		"AGENTDOCK_BROWSER_ENABLED":                strconv.FormatBool(cfg.BrowserEnabled),
 		"AGENTDOCK_BROWSER_CDP_URL":                cfg.BrowserCDPURL,
@@ -105,6 +111,7 @@ func (r *Runtime) RuntimeConfig() Result {
 		"AGENTDOCK_ACP_ENABLED":                    strconv.FormatBool(cfg.ACPEnabled),
 		"AGENTDOCK_ACP_DEFAULT_PROFILE":            cfg.ACPDefaultProfile,
 		"AGENTDOCK_MANUAL_LLM_ENABLED":             strconv.FormatBool(r.ManualLLMEnabled()),
+		"AGENTDOCK_MANUAL_LLM_MODELS":              strings.Join(cfg.ManualLLMModels, ","),
 		"AGENTDOCK_MANUAL_LLM_PREVIEW_BYTES":       strconv.Itoa(cfg.ManualLLMPreviewBytes),
 		"AGENTDOCK_MANUAL_LLM_SLICE_BYTES":         strconv.Itoa(cfg.ManualLLMSliceBytes),
 		"AGENTDOCK_MANUAL_LLM_MAX_SLICE_BYTES":     strconv.Itoa(cfg.ManualLLMMaxSliceBytes),
@@ -164,6 +171,16 @@ func validateConfigUpdate(key, value string) error {
 		if _, err := strconv.ParseBool(strings.TrimSpace(value)); err != nil {
 			return errors.New("rtk_enabled 必须是 true/false")
 		}
+	case "AGENTDOCK_RTK_READ_ENABLED":
+		if _, err := strconv.ParseBool(strings.TrimSpace(value)); err != nil {
+			return errors.New("rtk_read_enabled 必须是 true/false")
+		}
+	case "AGENTDOCK_RTK_READ_LEVEL":
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case rtk.ReadLevelNone, rtk.ReadLevelMinimal, rtk.ReadLevelAggressive:
+		default:
+			return errors.New("rtk_read_level 必须是 none/minimal/aggressive")
+		}
 	case "AGENTDOCK_MCP_APPS_MODE":
 		switch strings.ToLower(strings.TrimSpace(value)) {
 		case "full", "compact", "off":
@@ -188,8 +205,8 @@ func validateConfigUpdate(key, value string) error {
 		}
 	case "AGENTDOCK_TRACE_RETENTION_DAYS":
 		n, err := strconv.Atoi(strings.TrimSpace(value))
-		if err != nil || n < 1 || n > 3650 {
-			return errors.New("trace_retention_days 必须是 1-3650 的整数")
+		if err != nil || n < 0 || n > 30 {
+			return errors.New("trace_retention_days 必须是 0–30 的整数，0 表示永久保留")
 		}
 	case "AGENTDOCK_NETWORK_CAPTURE_MAX":
 		n, err := strconv.Atoi(strings.TrimSpace(value))
@@ -227,6 +244,10 @@ func validateConfigUpdate(key, value string) error {
 	case "AGENTDOCK_MANUAL_LLM_CACHE_MAX_IMAGE_MB":
 		if err := validateIntRange(value, 1, manualllm.ConfigMaxRetainedImageMB, "cache_max_image_mb"); err != nil {
 			return err
+		}
+	case "AGENTDOCK_MANUAL_LLM_MODELS":
+		if strings.ContainsRune(value, 0) {
+			return errors.New("模型别名不能包含 NUL 字符")
 		}
 	case "AGENTDOCK_BROWSER_CDP_URL", "AGENTDOCK_ACP_DEFAULT_PROFILE":
 		// 自由文本，允许为空。

@@ -95,3 +95,65 @@ func TestServiceStatusJSONIncludesNexusConnection(t *testing.T) {
 		t.Fatalf("nexus_connected = %#v, want true", decoded["nexus_connected"])
 	}
 }
+
+func TestServiceStatusJSONIncludesNexusConnections(t *testing.T) {
+	status := ServiceStatus{
+		NexusConnected: true,
+		NexusConnections: []NexusConnection{
+			{
+				ID:              "nx_7f3a2b9c1d4e",
+				Endpoint:        "https://mcp.nexusdock.co",
+				Connected:       true,
+				ServerEdition:   "workers",
+				ServerVersion:   "1.2.3",
+				ProtocolVersion: "2",
+				ContractVersion: "3",
+			},
+			{
+				ID:       "nx_112233445566",
+				Endpoint: "https://nexus.example.com",
+			},
+		},
+	}
+	data, err := json.Marshal(status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		NexusConnected   bool              `json:"nexus_connected"`
+		NexusConnections []NexusConnection `json:"nexus_connections"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.NexusConnections) != 2 {
+		t.Fatalf("nexus_connections length = %d, want 2", len(decoded.NexusConnections))
+	}
+	first := decoded.NexusConnections[0]
+	if first.ID != "nx_7f3a2b9c1d4e" || !first.Connected || first.ServerEdition != "workers" {
+		t.Fatalf("unexpected first nexus connection: %#v", first)
+	}
+	if decoded.NexusConnections[1].Connected {
+		t.Fatal("second nexus connection must stay disconnected")
+	}
+}
+
+func TestSnapshotNexusConnectionsUsesRegisteredProvider(t *testing.T) {
+	SetNexusConnectionProvider(nil)
+	t.Cleanup(func() { SetNexusConnectionProvider(nil) })
+
+	if connections := snapshotNexusConnections(); len(connections) != 0 {
+		t.Fatalf("default provider must report no connections, got %#v", connections)
+	}
+
+	SetNexusConnectionProvider(func() []NexusConnection {
+		return []NexusConnection{{ID: "nx_7f3a2b9c1d4e", Endpoint: "https://mcp.nexusdock.co", Connected: true}}
+	})
+	connections := snapshotNexusConnections()
+	if len(connections) != 1 || !connections[0].Connected {
+		t.Fatalf("registered provider must be used, got %#v", connections)
+	}
+	if !anyNexusConnected(connections) {
+		t.Fatal("anyNexusConnected must report the connected entry")
+	}
+}

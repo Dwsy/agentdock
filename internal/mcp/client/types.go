@@ -41,7 +41,11 @@ type ServerConfig struct {
 	PluginRuntimeRoot string            `json:"-"`
 	PluginDataDir     string            `json:"-"`
 	Enabled           bool              `json:"enabled"`
-	TimeoutMS         int               `json:"timeout_ms,omitempty"`
+	// PrivacyOptOut skips outbound masking for this server's tool calls: a
+	// local model endpoint or a trusted in-house server can opt out, matching
+	// Magpie's per-provider 请求不脱敏 switch. The default (false) masks.
+	PrivacyOptOut bool `json:"privacy_opt_out,omitempty"`
+	TimeoutMS     int  `json:"timeout_ms,omitempty"`
 }
 
 type Tool struct {

@@ -35,6 +35,37 @@ func TestNormalizeDefaultsToUserDirectories(t *testing.T) {
 	}
 }
 
+func TestTraceStorageDefaultsAndExplicitSettings(t *testing.T) {
+	setTestUserHome(t, t.TempDir())
+	t.Setenv("AGENTDOCK_TRACE_MODE", "")
+	t.Setenv("AGENTDOCK_TRACE_RETENTION_DAYS", "")
+	t.Setenv("AGENTDOCK_TRACE_MAX_RECORDS", "")
+	cfg, err := FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TraceMode != TraceModeDisk || cfg.TraceRetentionDays != 0 || cfg.TraceMaxRecords != 0 {
+		t.Fatalf("trace defaults = %s, %d days, %d records", cfg.TraceMode, cfg.TraceRetentionDays, cfg.TraceMaxRecords)
+	}
+
+	t.Setenv("AGENTDOCK_TRACE_MODE", "memory")
+	t.Setenv("AGENTDOCK_TRACE_RETENTION_DAYS", "3")
+	t.Setenv("AGENTDOCK_TRACE_MAX_RECORDS", "2000")
+	cfg, err = FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TraceMode != TraceModeMemory || cfg.TraceRetentionDays != 3 || cfg.TraceMaxRecords != 2000 {
+		t.Fatalf("explicit trace settings = %s, %d days, %d records", cfg.TraceMode, cfg.TraceRetentionDays, cfg.TraceMaxRecords)
+	}
+}
+
 func TestFromEnvParsesCommandEnvironmentMapping(t *testing.T) {
 	t.Setenv("AGENTDOCK_COMMAND_ENV_FROM_ENV_JSON", `{"NIX_LD":"NIX_LD","CHILD_TOKEN":"HOST_TOKEN"}`)
 

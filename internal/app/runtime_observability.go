@@ -69,15 +69,16 @@ func (r *Runtime) observeToolCall(parentCtx, ctx context.Context, name string, s
 	if r != nil && r.observer != nil {
 		// 代码行数变动不依赖 trace 开关：分析页要在 trace 关闭时也能统计。
 		insertions, deletions := traceCodeChangeCounts(toolName, result, success)
-		inputTokens := 0
+		var inputTokens, outputTokens int
+		var inputBytes, outputBytes uint64
 		if tracesEnabled {
 			inputTokens = observability.CountTextTokens(argsJSON)
+			inputBytes = uint64(len(argsJSON))
 		} else if args != nil {
-			inputTokens = observability.CountJSONTokens(args)
+			inputTokens, inputBytes = observability.CountJSONUsage(args)
 		}
-		outputTokens := 0
 		if result != nil {
-			outputTokens = observability.CountJSONTokens(*result)
+			outputTokens, outputBytes = observability.CountJSONUsage(*result)
 		}
 		recordID = r.observer.EndTool(observability.CallMeta{
 			Tool:          toolName,
@@ -96,6 +97,8 @@ func (r *Runtime) observeToolCall(parentCtx, ctx context.Context, name string, s
 			Deletions:     deletions,
 			InputTokens:   inputTokens,
 			OutputTokens:  outputTokens,
+			InputBytes:    inputBytes,
+			OutputBytes:   outputBytes,
 		})
 	}
 	// call 事件与 recorder 同源同步：发布非阻塞，事件里同样只有白名单元数据。
@@ -111,7 +114,7 @@ func (r *Runtime) observeToolCall(parentCtx, ctx context.Context, name string, s
 			StartedAt:  startedAt.UTC(),
 		})
 	}
-	// trace 是独立开关：默认关闭时 r.traces 为 nil，不产生任何序列化开销。
+	// Trace capture is independent of analytics byte and token measurement.
 	if tracesEnabled {
 		var resultMap map[string]any
 		if result != nil {

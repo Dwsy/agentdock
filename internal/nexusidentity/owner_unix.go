@@ -1,6 +1,6 @@
 //go:build !windows
 
-package nexusbridge
+package nexusidentity
 
 import (
 	"os"
@@ -16,20 +16,20 @@ type fileOwner struct {
 // detectInheritedOwner 在 root 执行配对时向上查找已有数据目录的非 root 属主。
 // atomicfile.Write 通过临时文件 rename 替换目标 inode；若不保留服务用户属主，
 // sudo 执行配对会把 device.json 写成 root:root 0600，导致低权限服务重启后无权读取。
-func detectInheritedOwner(agentDockHome string) (fileOwner, bool) {
+func detectInheritedOwner(targetPath string) (fileOwner, bool) {
 	if os.Geteuid() != 0 {
 		return fileOwner{}, false
 	}
-	return detectNonRootAncestorOwner(identityPath(agentDockHome), agentDockHome)
+	return detectNonRootAncestorOwner(targetPath)
 }
 
-func detectNonRootAncestorOwner(targetPath, agentDockHome string) (fileOwner, bool) {
-	cleanedHome := filepath.Clean(agentDockHome)
+func detectNonRootAncestorOwner(targetPath string) (fileOwner, bool) {
+	cleaned := filepath.Clean(targetPath)
 	candidates := []string{
-		targetPath,
-		filepath.Dir(targetPath),
-		cleanedHome,
-		filepath.Dir(cleanedHome),
+		cleaned,
+		filepath.Dir(cleaned),
+		filepath.Dir(filepath.Dir(cleaned)),
+		filepath.Dir(filepath.Dir(filepath.Dir(cleaned))),
 	}
 	for _, candidate := range candidates {
 		if candidate == "" || candidate == "." || candidate == string(filepath.Separator) {
@@ -51,11 +51,12 @@ func detectNonRootAncestorOwner(targetPath, agentDockHome string) (fileOwner, bo
 	return fileOwner{}, false
 }
 
-func applyInheritedOwner(agentDockHome, targetPath string, owner fileOwner) error {
+func applyInheritedOwner(targetPath string, owner fileOwner) error {
+	cleaned := filepath.Clean(targetPath)
 	for _, candidate := range []string{
-		filepath.Clean(agentDockHome),
-		filepath.Dir(targetPath),
-		targetPath,
+		filepath.Dir(filepath.Dir(cleaned)),
+		filepath.Dir(cleaned),
+		cleaned,
 	} {
 		info, err := os.Lstat(candidate)
 		if err != nil {

@@ -48,6 +48,12 @@ func DispatchControlRequest(ctx context.Context, request desktopcontrol.Request,
 			return nil, err
 		}
 		status.NexusConnected = runtimeStatus.NexusConnected
+		// 连接明细只存在于 Core 进程内（internal/nexusstate 注册表），因此在服务端取快照，
+		// CLI 再通过 IPC 把结果读走。
+		status.NexusConnections = snapshotNexusConnections()
+		if anyNexusConnected(status.NexusConnections) {
+			status.NexusConnected = true
+		}
 		return status, nil
 	case "tunnel.status":
 		return platformTunnelStatus(ctx, params.RuntimeRoot)

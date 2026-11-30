@@ -27,8 +27,8 @@ const (
 	// The bridge has no provider catalog, so entries only mirror real traffic and
 	// the least recently seen model name is evicted when the bound is exceeded.
 	MaxTrackedModels = 64
-	// MaxModelNameBytes caps a tracked model name so a malformed caller cannot
-	// retain an unbounded identifier in the registry.
+	// MaxModelNameBytes bounds model IDs supplied by callers. Configured aliases
+	// retain their exact IDs when observed.
 	MaxModelNameBytes = 128
 	// ConfigMaxPendingQueue caps configurable active/queued queue depth.
 	ConfigMaxPendingQueue = 512
@@ -69,8 +69,10 @@ const (
 	ConfigMaxRetainedImageMB  = 512
 )
 
-// Options controls progressive slicing, long-polling, and session/cache retention in Broker.
+// Options controls model discovery, progressive slicing, long-polling, and session/cache retention in Broker.
 type Options struct {
+	Privacy               *PrivacyOptions
+	ModelAliases          []string
 	PreviewBytes          int
 	SliceBytes            int
 	MaxSliceBytes         int
@@ -185,6 +187,17 @@ func (o Options) Normalized() Options {
 	} else {
 		o.TokenCountMode = observability.TokenCountModeTiktoken
 	}
+	aliases := o.ModelAliases
+	o.ModelAliases = nil
+	seen := make(map[string]struct{}, len(aliases))
+	for _, alias := range aliases {
+		alias = strings.TrimSpace(alias)
+		if _, exists := seen[alias]; alias == "" || exists {
+			continue
+		}
+		seen[alias] = struct{}{}
+		o.ModelAliases = append(o.ModelAliases, alias)
+	}
 	return o
 }
 
@@ -265,6 +278,7 @@ type ToolDef struct {
 
 // ResponsesInput is the normalized request parsed from POST /v1/responses.
 type ResponsesInput struct {
+	privacy            *privacyTurn
 	Model              string
 	Instructions       string
 	Messages           []Message
@@ -442,9 +456,8 @@ type QueueEntryView struct {
 	ErrorMessage    string `json:"error_message,omitempty"`
 }
 
-// ModelUsage is one model name observed on POST /v1/responses.
-// Manual mode has no provider catalog: 模型名完全由调用方在请求体 model 字段自报，
-// 这里只记录真实观测到的流量，绝不生成供应商目录。
+// ModelUsage describes an observed model or a configured manual bridge alias.
+// LastSeen is empty until a request is observed.
 type ModelUsage struct {
 	ID       string `json:"id"`
 	Requests int    `json:"requests"`
@@ -475,7 +488,7 @@ type QueueSnapshot struct {
 	Tuning        *QueueTuning     `json:"tuning,omitempty"`
 	Stats         QueueStats       `json:"stats"`
 	Requests      []QueueEntryView `json:"requests"`
-	// Models 是实际观测到的模型名注册表（GET /v1/models 的同源数据）。
+	// Models contains the observed traffic statistics for the queue.
 	Models []ModelUsage `json:"models"`
 }
 

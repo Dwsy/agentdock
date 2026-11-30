@@ -19,15 +19,17 @@ import (
 )
 
 type Manager struct {
-	registryMu sync.Mutex
-	closed     atomic.Bool
-	mu         sync.RWMutex
-	store      *store
-	envs       *envstore.Store
-	oauth      *oauthclient.Manager
-	servers    map[string]ServerConfig
-	owned      map[string]ServerConfig
-	states     map[string]*serverState
+	registryMu  sync.Mutex
+	closed      atomic.Bool
+	mu          sync.RWMutex
+	store       *store
+	envs        *envstore.Store
+	oauth       *oauthclient.Manager
+	servers     map[string]ServerConfig
+	owned       map[string]ServerConfig
+	states      map[string]*serverState
+	protectorMu sync.RWMutex
+	protector   ArgumentProtector
 }
 
 type serverState struct {
@@ -309,6 +311,52 @@ func (m *Manager) SetEnabled(name string, enabled bool) (ServerSummary, error) {
 			return ServerSummary{}, err
 		}
 	}
+	return summaryFor(selected, state), nil
+}
+
+// SetPrivacyOptOut flips outbound masking for one server and persists it in the
+// MCP registry. Plugin-owned servers keep their privacy flag in the plugin's
+// overlay, so they are rejected here.
+func (m *Manager) SetPrivacyOptOut(name string, optOut bool) (ServerSummary, error) {
+	name = strings.TrimSpace(name)
+	m.registryMu.Lock()
+	defer m.registryMu.Unlock()
+	if err := m.ensureOpenLocked(); err != nil {
+		return ServerSummary{}, err
+	}
+	m.mu.RLock()
+	ownedCfg, owned := m.owned[name]
+	m.mu.RUnlock()
+	if owned {
+		return ServerSummary{}, newError("MCP_OWNED_BY_PLUGIN", "Plugin-owned MCP lifecycle is managed by plugin_manage", false, map[string]any{"server": name, "plugin_name": ownedCfg.PluginName}, nil)
+	}
+	var selected ServerConfig
+	servers, err := m.store.update(func(servers map[string]ServerConfig) error {
+		cfg, exists := servers[name]
+		if !exists {
+			return newError("MCP_SERVER_NOT_FOUND", "dynamic MCP server not found", false, map[string]any{"server": name}, nil)
+		}
+		cfg.PrivacyOptOut = optOut
+		servers[name] = cfg
+		selected = cfg
+		return nil
+	})
+	if err != nil {
+		var mcpErr *Error
+		if errors.As(err, &mcpErr) {
+			return ServerSummary{}, err
+		}
+		return ServerSummary{}, newError("MCP_REGISTRY_WRITE_FAILED", "persist MCP privacy opt-out", false, map[string]any{"server": name}, err)
+	}
+	servers, err = m.mergeOwned(servers)
+	if err != nil {
+		return ServerSummary{}, err
+	}
+	m.mu.Lock()
+	staleStates := m.replaceRegistryLocked(servers)
+	state := m.states[name]
+	m.mu.Unlock()
+	_ = closeServerStates(staleStates)
 	return summaryFor(selected, state), nil
 }
 
@@ -694,6 +742,19 @@ func (m *Manager) Call(ctx context.Context, qualifiedName string, arguments map[
 	if err := validateToolArguments(tool, arguments); err != nil {
 		return nil, err
 	}
+	// 出站隐私：在这里（唯一的出站入口）遮掉参数里的敏感值，调用返回后再还原
+	// 占位符。检测失败必须 fail closed，绝不把原文发给远端工具。
+	restore := func(result map[string]any) map[string]any { return result }
+	m.protectorMu.RLock()
+	protector := m.protector
+	m.protectorMu.RUnlock()
+	if protector != nil && !cfg.PrivacyOptOut {
+		masked, restoreResult, err := protector.MaskArgs(ctx, server, name, arguments)
+		if err != nil {
+			return nil, newError("MCP_PRIVACY_FAILED", "MCP privacy could not protect this tool call", false, map[string]any{"server": server, "tool": name}, err)
+		}
+		arguments, restore = masked, restoreResult
+	}
 	callStartedAt := time.Now()
 	var retired protocolClient
 	released := false
@@ -724,7 +785,7 @@ func (m *Manager) Call(ctx context.Context, qualifiedName string, arguments map[
 		if retired != nil {
 			_ = retired.close()
 		}
-		return result, err
+		return restore(result), err
 	}
 	if err != nil {
 		var connectionErr *Error
@@ -743,7 +804,7 @@ func (m *Manager) Call(ctx context.Context, qualifiedName string, arguments map[
 		}
 		return nil, err
 	}
-	return result, nil
+	return restore(result), nil
 }
 
 func (m *Manager) Close() error {

@@ -686,6 +686,7 @@ func TestServeHTTPStopsCleanlyWhenContextIsCanceled(t *testing.T) {
 
 func TestRuntimeAPITaskWriteActionsLifecycle(t *testing.T) {
 	cfg := testConfig(t)
+	cfg.TraceMode = config.TraceModeOff
 	runtime, err := app.NewRuntime(cfg)
 	if err != nil {
 		t.Fatalf("new runtime: %v", err)

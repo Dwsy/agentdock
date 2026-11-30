@@ -1335,6 +1335,53 @@ func TestObservedModelRegistryCountsAndOrdering(t *testing.T) {
 	}
 }
 
+func TestConfiguredModelAliasesMergeWithObservedTraffic(t *testing.T) {
+	b := NewBrokerWithOptions(Options{
+		ModelAliases:    []string{" gemini4neon ", "", "gemini4neon", "unused"},
+		MaxPendingQueue: ConfigMaxPendingQueue,
+	})
+	defer b.Close()
+
+	enqueue := func(model string) {
+		t.Helper()
+		if _, err := b.enqueue(ResponsesInput{Model: model, Messages: []Message{{Role: "user", Text: "hi"}}}); err != nil {
+			t.Fatalf("enqueue %q: %v", model, err)
+		}
+	}
+	enqueue("gemini4neon")
+	enqueue("gemini4neon")
+	enqueue("traffic-only")
+
+	models := b.Models()
+	if len(models) != 3 {
+		t.Fatalf("want 3 unique models, got %+v", models)
+	}
+	byID := make(map[string]ModelUsage, len(models))
+	for _, model := range models {
+		byID[model.ID] = model
+	}
+	if alias := byID["gemini4neon"]; alias.Requests != 2 || alias.LastSeen == "" {
+		t.Fatalf("configured alias should reflect observed requests: %+v", alias)
+	}
+	if traffic := byID["traffic-only"]; traffic.Requests != 1 || traffic.LastSeen == "" {
+		t.Fatalf("traffic-only model missing: %+v", traffic)
+	}
+	if unused := byID["unused"]; unused.ID != "unused" || unused.Requests != 0 || unused.LastSeen != "" {
+		t.Fatalf("unexpected unused alias: %+v", unused)
+	}
+	if snap := b.Snapshot(true, "/v1/responses", "/mcp/manual"); len(snap.Models) != 2 {
+		t.Fatalf("queue should report only observed models: %+v", snap.Models)
+	}
+
+	for i := range MaxTrackedModels {
+		enqueue(fmt.Sprintf("observed-%d", i))
+	}
+	models = b.Models()
+	if len(models) != MaxTrackedModels+2 || models[MaxTrackedModels].ID != "gemini4neon" || models[MaxTrackedModels+1].ID != "unused" {
+		t.Fatalf("configured aliases should survive observation eviction: %+v", models)
+	}
+}
+
 func TestObservedModelRegistryEvictsLeastRecentlySeen(t *testing.T) {
 	b := NewBrokerWithOptions(Options{MaxPendingQueue: ConfigMaxPendingQueue})
 	defer b.Close()

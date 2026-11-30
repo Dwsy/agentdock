@@ -58,18 +58,27 @@ func TestTraceStoreExportRecordsFiltersAndLimits(t *testing.T) {
 	}
 }
 
-func TestTraceStoreExportRecordsDefaultsToLargeLimit(t *testing.T) {
-	store := &TraceStore{mode: TraceModeMemory, max: 3000}
-	base := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
-	for i := 0; i < traceExportLimit+10; i++ {
-		store.Record(TraceRecord{Tool: "t", Source: "internal", StartedAt: base.Add(time.Duration(i) * time.Second), Success: true})
+func TestTraceStoreMemoryDefaultIsUnbounded(t *testing.T) {
+	store, err := NewTraceStore(TraceOptions{Mode: TraceModeMemory})
+	if err != nil {
+		t.Fatal(err)
 	}
-	exported := store.ExportRecords(TraceQuery{})
-	if len(exported) != traceExportLimit {
-		t.Fatalf("export default limit = %d, want %d", len(exported), traceExportLimit)
+	t.Cleanup(func() { _ = store.Close() })
+	const count = 2010
+	for i := 0; i < count; i++ {
+		store.Record(TraceRecord{Tool: "t", Source: "internal", Success: true})
 	}
-	if store.Query(TraceQuery{Limit: traceExportLimit}) == nil {
-		t.Fatal("query should still cap at its own limit")
+	if status := store.Status(); status.MaxRecords != 0 || status.Count != count {
+		t.Fatalf("status = %+v, want %d records and no cap", status, count)
+	}
+	if _, ok := store.RecordByID(1); !ok {
+		t.Fatal("first record was evicted")
+	}
+	if exported := store.ExportRecords(TraceQuery{}); len(exported) != count || exported[count-1].ID != 1 {
+		t.Fatalf("export returned %d records, want %d in newest-first order", len(exported), count)
+	}
+	if page := store.Query(TraceQuery{Limit: count}); len(page) != traceQueryLimit {
+		t.Fatalf("query returned %d records, want page size %d", len(page), traceQueryLimit)
 	}
 }
 

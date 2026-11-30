@@ -57,22 +57,24 @@ type Runtime struct {
 	manualLLMEnabled  bool
 	manualLLM         *manualllm.Broker
 	onManualLLMChange func()
-	observer          *observability.Recorder
-	events            *observability.EventBus
-	alerts            alertTracker
-	traces            *observability.TraceStore
-	networkCapture    *observability.CaptureStore
-	artifacts         publicartifacts.Store
-	tracing           *observability.Tracing
-	resourceOnce      sync.Once
-	resourceSvc       *resourcelibrary.Service
-	resourceErr       error
-	lifecycleMu       sync.RWMutex
-	commandCtx        context.Context
-	commandCancel     context.CancelFunc
-	closing           bool
-	closeOnce         sync.Once
-	closeErr          error
+	// mcpClients 是出站 MCP 调用的唯一入口，隐私保护器挂在它上面。
+	mcpClients     *mcpclient.Manager
+	observer       *observability.Recorder
+	events         *observability.EventBus
+	alerts         alertTracker
+	traces         *observability.TraceStore
+	networkCapture *observability.CaptureStore
+	artifacts      publicartifacts.Store
+	tracing        *observability.Tracing
+	resourceOnce   sync.Once
+	resourceSvc    *resourcelibrary.Service
+	resourceErr    error
+	lifecycleMu    sync.RWMutex
+	commandCtx     context.Context
+	commandCancel  context.CancelFunc
+	closing        bool
+	closeOnce      sync.Once
+	closeErr       error
 }
 
 func NewRuntime(cfg config.Config) (*Runtime, error) {
@@ -151,7 +153,7 @@ func NewRuntime(cfg config.Config) (*Runtime, error) {
 			SkillDataDir: skillDataDir, RuntimeEnv: runtimeEnv, Release: release,
 		}, nil
 	}, runtime.commandExecutionContext)
-	runtime.files = toolfile.New(ws, skills.ResolveResource, runtime.command.CommandEnv)
+	runtime.files = toolfile.New(func() config.Config { return runtime.cfg }, ws, skills.ResolveResource, runtime.command.CommandEnv)
 	traces, err := observability.NewTraceStore(observability.TraceOptions{
 		Mode:          observability.TraceMode(cfg.TraceMode),
 		Root:          filepath.Join(cfg.AgentDockHome, "traces"),
@@ -174,6 +176,7 @@ func NewRuntime(cfg config.Config) (*Runtime, error) {
 		_ = runtime.Close()
 		return nil, fmt.Errorf("initialize public artifacts: %w", err)
 	}
+	runtime.mcpClients = mcpClients
 	runtime.dynamicMCP = toolmcp.New(mcpClients, envs)
 	if err := runtime.configureMCPOAuthCallbacks(); err != nil {
 		_ = runtime.dynamicMCP.Close()
@@ -233,7 +236,24 @@ func NewRuntime(cfg config.Config) (*Runtime, error) {
 		runtime.manualLLMEnabled = true
 		runtime.manualLLM = manualllm.NewBrokerWithOptions(runtime.manualLLMOptions())
 	}
+	runtime.installPrivacyProtector()
 	return runtime, nil
+}
+
+// installPrivacyProtector 把 broker 的出站参数保护器挂到 MCP 管理器上。隐私未
+// 配置（或 broker 不在）时挂 nil，等于不脱敏——与「未启用」的语义一致。
+// settings.json 由保护器每次调用时重读，所以控制台切换开关不必重启。
+func (r *Runtime) installPrivacyProtector() {
+	if r == nil || r.mcpClients == nil {
+		return
+	}
+	var protector mcpclient.ArgumentProtector
+	if broker := r.ManualLLM(); broker != nil {
+		if live := broker.PrivacyProtector(); live != nil {
+			protector = live
+		}
+	}
+	r.mcpClients.SetArgumentProtector(protector)
 }
 
 func (r *Runtime) manualLLMOptions() manualllm.Options {
@@ -241,7 +261,20 @@ func (r *Runtime) manualLLMOptions() manualllm.Options {
 		return manualllm.DefaultOptions()
 	}
 	cfg := r.cfg
+	var privacy *manualllm.PrivacyOptions
+	if cfg.ManualLLMPrivacyEnabled {
+		privacy = &manualllm.PrivacyOptions{
+			StateDir: filepath.Join(cfg.AgentDockHome, "manual-llm-privacy"),
+
+			ModelDir: cfg.ManualLLMPrivacyModelDir,
+			// 环境变量只决定初始状态；settings.json 一旦存在就以它为准，
+			// 所以控制台的开关改动在下一次请求上立刻生效。
+			Enabled: cfg.ManualLLMPrivacyEnabled,
+		}
+	}
 	return (manualllm.Options{
+		Privacy:               privacy,
+		ModelAliases:          cfg.ManualLLMModels,
 		PreviewBytes:          cfg.ManualLLMPreviewBytes,
 		SliceBytes:            cfg.ManualLLMSliceBytes,
 		MaxSliceBytes:         cfg.ManualLLMMaxSliceBytes,

@@ -16,10 +16,13 @@ import (
 	"github.com/uvwt/agentdock/internal/config"
 	"github.com/uvwt/agentdock/internal/desktopruntime"
 	"github.com/uvwt/agentdock/internal/nexusbridge"
+	"github.com/uvwt/agentdock/internal/nexusidentity"
 )
 
 type nexusPairJSONOutput struct {
 	Paired            bool   `json:"paired"`
+	ID                string `json:"id"`
+	Alias             string `json:"alias"`
 	Endpoint          string `json:"endpoint"`
 	NodeID            string `json:"node_id"`
 	DeviceID          string `json:"device_id"`
@@ -42,6 +45,13 @@ func runNexusCommand(ctx context.Context, args []string, stdout, stderr io.Write
 		return runNexusPairCommand(ctx, args[1:], stdout, stderr)
 	case "status":
 		return runNexusStatusCommand(args[1:], stdout, stderr)
+	case "list":
+		// list 是 status 的别名：两者输出同一份状态视图。
+		return runNexusStatusCommand(args[1:], stdout, stderr)
+	case "unpair":
+		return runNexusUnpairCommand(args[1:], stdout, stderr)
+	case "use":
+		return runNexusUseCommand(args[1:], stdout, stderr)
 	default:
 		return nexusCommandUsageError()
 	}
@@ -53,6 +63,7 @@ func runNexusPairCommand(ctx context.Context, args []string, stdout, stderr io.W
 	endpoint := flags.String("endpoint", "", "NexusDock public base URL")
 	code := flags.String("code", "", "one-time pairing code")
 	name := flags.String("name", "", "device display name (defaults to hostname)")
+	alias := flags.String("alias", "", "local nickname for this NexusDock (defaults to the endpoint)")
 	home := flags.String("agentdock-home", "", "AgentDock state directory (must match Core AGENTDOCK_HOME)")
 	runtimeRoot := flags.String("runtime-root", desktopruntime.DefaultRuntimeRoot(), "AgentDock service runtime configuration directory")
 	noRestart := flags.Bool("no-restart", false, "skip automatic service restart after pairing")
@@ -81,6 +92,7 @@ func runNexusPairCommand(ctx context.Context, args []string, stdout, stderr io.W
 		Endpoint: *endpoint,
 		Code:     *code,
 		Name:     *name,
+		Alias:    *alias,
 	})
 	if err != nil {
 		return err
@@ -104,6 +116,8 @@ func runNexusPairCommand(ctx context.Context, args []string, stdout, stderr io.W
 	if *jsonOutput {
 		return json.NewEncoder(stdout).Encode(nexusPairJSONOutput{
 			Paired:            true,
+			ID:                identity.ID,
+			Alias:             identity.Alias,
 			Endpoint:          identity.Endpoint,
 			NodeID:            identity.NodeID,
 			DeviceID:          identity.DeviceID,
@@ -117,9 +131,9 @@ func runNexusPairCommand(ctx context.Context, args []string, stdout, stderr io.W
 
 	summary := formatNexusServerSummary(identity.ServerEdition, identity.ProtocolVersion, identity.ContractVersion, identity.ServerVersion)
 	if restarted {
-		fmt.Fprintf(stdout, "NexusDock 配对凭据已保存，node_id=%s%s，%s。\n", identity.NodeID, summary, restartMessage)
+		fmt.Fprintf(stdout, "NexusDock 配对凭据已保存，id=%s node_id=%s%s，%s。\n", identity.ID, identity.NodeID, summary, restartMessage)
 	} else {
-		fmt.Fprintf(stdout, "NexusDock 配对凭据已保存，node_id=%s%s（后台服务连接状态需另行验证）。\n", identity.NodeID, summary)
+		fmt.Fprintf(stdout, "NexusDock 配对凭据已保存，id=%s node_id=%s%s（后台服务连接状态需另行验证）。\n", identity.ID, identity.NodeID, summary)
 	}
 	fmt.Fprintf(stdout, "设备凭据位置：%s；Core 必须使用相同的 AGENTDOCK_HOME。\n", identityFile)
 	if !restarted && restartMessage != "" {
@@ -141,9 +155,7 @@ func runNexusStatusCommand(args []string, stdout, stderr io.Writer) error {
 		return nexusCommandUsageError()
 	}
 
-	explicitHome := flagWasProvided(flags, "agentdock-home")
-	explicitRuntimeRoot := flagWasProvided(flags, "runtime-root")
-	agentDockHome, _, _, err := resolveNexusAgentDockHome(*home, explicitHome, *runtimeRoot, explicitRuntimeRoot)
+	agentDockHome, err := resolveNexusHome(flags, *home, *runtimeRoot)
 	if err != nil {
 		return err
 	}
@@ -159,9 +171,116 @@ func runNexusStatusCommand(args []string, stdout, stderr io.Writer) error {
 		_, err = fmt.Fprintf(stdout, "AgentDock 尚未与 NexusDock 配对（当前数据目录：%s）。\n", agentDockHome)
 		return err
 	}
-	summary := formatNexusServerSummary(status.ServerEdition, status.ProtocolVersion, status.ContractVersion, status.ServerVersion)
-	_, err = fmt.Fprintf(stdout, "AgentDock 已配对到 %s，node_id=%s%s，Device Token 已保存（数据目录：%s）。\n", status.Endpoint, status.NodeID, summary, agentDockHome)
-	return err
+	fmt.Fprint(stdout, formatNexusStatusList(status, agentDockHome))
+	return nil
+}
+
+func runNexusUnpairCommand(args []string, stdout, stderr io.Writer) error {
+	flags := flag.NewFlagSet("agentdock nexus unpair", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	id := flags.String("id", "", "NexusDock identity id to unpair")
+	endpoint := flags.String("endpoint", "", "NexusDock endpoint to unpair (alternative to --id)")
+	jsonOutput := flags.Bool("json", false, "print machine-readable result")
+	home := flags.String("agentdock-home", "", "AgentDock state directory (must match Core AGENTDOCK_HOME)")
+	runtimeRoot := flags.String("runtime-root", desktopruntime.DefaultRuntimeRoot(), "AgentDock service runtime configuration directory")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return nexusCommandUsageError()
+	}
+
+	agentDockHome, err := resolveNexusHome(flags, *home, *runtimeRoot)
+	if err != nil {
+		return err
+	}
+	targetID, err := resolveNexusTargetID(agentDockHome, *id, *endpoint)
+	if err != nil {
+		return err
+	}
+	if _, err := nexusbridge.Unpair(agentDockHome, targetID); err != nil {
+		return err
+	}
+	status, err := nexusbridge.ReadStatus(agentDockHome)
+	if err != nil {
+		return err
+	}
+	if *jsonOutput {
+		return json.NewEncoder(stdout).Encode(status)
+	}
+	fmt.Fprintf(stdout, "已解绑 NexusDock 身份 %s。\n", targetID)
+	fmt.Fprint(stdout, formatNexusStatusList(status, agentDockHome))
+	return nil
+}
+
+func runNexusUseCommand(args []string, stdout, stderr io.Writer) error {
+	flags := flag.NewFlagSet("agentdock nexus use", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	id := flags.String("id", "", "NexusDock identity id to use as default")
+	jsonOutput := flags.Bool("json", false, "print machine-readable result")
+	home := flags.String("agentdock-home", "", "AgentDock state directory (must match Core AGENTDOCK_HOME)")
+	runtimeRoot := flags.String("runtime-root", desktopruntime.DefaultRuntimeRoot(), "AgentDock service runtime configuration directory")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return nexusCommandUsageError()
+	}
+
+	agentDockHome, err := resolveNexusHome(flags, *home, *runtimeRoot)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(*id) == "" {
+		return errors.New("请提供 --id 指定要设为默认的 NexusDock 身份")
+	}
+	if _, err := nexusbridge.SetActive(agentDockHome, *id); err != nil {
+		return err
+	}
+	status, err := nexusbridge.ReadStatus(agentDockHome)
+	if err != nil {
+		return err
+	}
+	if *jsonOutput {
+		return json.NewEncoder(stdout).Encode(status)
+	}
+	fmt.Fprintf(stdout, "已把 NexusDock 身份 %s 设为默认。\n", *id)
+	fmt.Fprint(stdout, formatNexusStatusList(status, agentDockHome))
+	return nil
+}
+
+// resolveNexusTargetID 按 --id 或 --endpoint 解析要操作的 nexus 身份 ID。
+func resolveNexusTargetID(agentDockHome, id, endpoint string) (string, error) {
+	if trimmed := strings.TrimSpace(id); trimmed != "" {
+		return trimmed, nil
+	}
+	trimmedEndpoint := strings.TrimSpace(endpoint)
+	if trimmedEndpoint == "" {
+		return "", errors.New("请提供 --id 或 --endpoint 指定要操作的 NexusDock 身份")
+	}
+	store, err := nexusidentity.Load(nexusidentity.Path(agentDockHome))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", errors.New("AgentDock 尚未与 NexusDock 配对")
+	}
+	if err != nil {
+		return "", err
+	}
+	identity, ok := store.FindByEndpoint(trimmedEndpoint)
+	if !ok {
+		return "", fmt.Errorf("未找到 endpoint 为 %s 的 NexusDock 身份", trimmedEndpoint)
+	}
+	return identity.ID, nil
+}
+
+// resolveNexusHome 解析子命令使用的数据目录。
+func resolveNexusHome(flags *flag.FlagSet, home, runtimeRoot string) (string, error) {
+	explicitHome := flagWasProvided(flags, "agentdock-home")
+	explicitRuntimeRoot := flagWasProvided(flags, "runtime-root")
+	agentDockHome, _, _, err := resolveNexusAgentDockHome(home, explicitHome, runtimeRoot, explicitRuntimeRoot)
+	if err != nil {
+		return "", err
+	}
+	return agentDockHome, nil
 }
 
 func resolveNexusAgentDockHome(
@@ -242,6 +361,31 @@ func flagWasProvided(fs *flag.FlagSet, name string) bool {
 	return provided
 }
 
+// formatNexusStatusList 列出全部已配对的 nexus：别名、endpoint、节点身份、
+// 默认标记与连接状态。连接状态来自进程级注册表，CLI 进程看不到 Core 的连接。
+func formatNexusStatusList(status nexusbridge.Status, agentDockHome string) string {
+	var builder strings.Builder
+	fmt.Fprintf(&builder, "AgentDock 已配对 %d 个 NexusDock（数据目录：%s）。\n", status.Count, agentDockHome)
+	for _, nexus := range status.Nexus {
+		name := nexus.Alias
+		if strings.TrimSpace(name) == "" {
+			name = nexus.Endpoint
+		}
+		defaultMark := "否"
+		if nexus.Active {
+			defaultMark = "是"
+		}
+		connectedMark := "未连接"
+		if nexus.Connected {
+			connectedMark = "已连接"
+		}
+		summary := formatNexusServerSummary(nexus.ServerEdition, nexus.ProtocolVersion, nexus.ContractVersion, nexus.ServerVersion)
+		fmt.Fprintf(&builder, "\n- %s %s\n", nexus.ID, name)
+		fmt.Fprintf(&builder, "    endpoint=%s node_id=%s 默认=%s 连接=%s%s\n", nexus.Endpoint, nexus.NodeID, defaultMark, connectedMark, summary)
+	}
+	return builder.String()
+}
+
 func formatNexusServerSummary(edition, protocolVersion, contractVersion, serverVersion string) string {
 	parts := make([]string, 0, 3)
 	if edition = strings.TrimSpace(edition); edition != "" {
@@ -267,5 +411,5 @@ func formatNexusServerSummary(edition, protocolVersion, contractVersion, serverV
 }
 
 func nexusCommandUsageError() error {
-	return errors.New("用法：agentdock nexus <pair --endpoint <URL> --code <配对码> [--name <名称>] [--agentdock-home <目录>] [--runtime-root <目录>] [--no-restart] [--json] | status [--json] [--agentdock-home <目录>] [--runtime-root <目录>]>")
+	return errors.New("用法：agentdock nexus <pair --endpoint <URL> --code <配对码> [--name <名称>] [--alias <昵称>] [--agentdock-home <目录>] [--runtime-root <目录>] [--no-restart] [--json] | status|list [--json] [--agentdock-home <目录>] [--runtime-root <目录>] | unpair --id <ID> [--endpoint <URL>] [--json] [...] | use --id <ID> [--json] [...]>")
 }

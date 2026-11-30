@@ -2,11 +2,12 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/uvwt/agentdock/internal/nexusidentity"
 	pluginruntime "github.com/uvwt/agentdock/internal/plugin"
 	"github.com/uvwt/agentdock/internal/resourcelibrary"
 )
@@ -93,10 +94,12 @@ func (r *Runtime) resourceLibraryService() (*resourcelibrary.Service, error) {
 	return r.resourceSvc, r.resourceErr
 }
 
-// resourceIdentity 读取 Nexus 配对文件。nexusbridge 已经依赖 app，这里不能反向调用它。
-// 文件格式与 internal/nexusbridge/identity.go 的 Identity 保持一致；缺文件按未配对失败关闭。
+// resourceIdentity 读取 Nexus 配对文件。nexusbridge 已经依赖 app，这里不能反向调用它；
+// 改用独立的 internal/nexusidentity 包读凭据文件：可链接多个 nexus 之后，
+// 凭据文件升级为 v2（identities 数组 + active 指针），资源库只认默认那条。
+// 缺文件或没有默认身份按未配对失败关闭。
 func (r *Runtime) resourceIdentity() (resourcelibrary.DeviceIdentity, error) {
-	path := filepath.Join(r.cfg.AgentDockHome, "nexus", "device.json")
+	path := nexusidentity.Path(r.cfg.AgentDockHome)
 	info, err := os.Lstat(path)
 	if err != nil {
 		return resourcelibrary.DeviceIdentity{}, err
@@ -104,23 +107,22 @@ func (r *Runtime) resourceIdentity() (resourcelibrary.DeviceIdentity, error) {
 	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
 		return resourcelibrary.DeviceIdentity{}, errors.New("Nexus device identity is not a regular file")
 	}
-	data, err := os.ReadFile(path)
+	store, err := nexusidentity.Load(path)
 	if err != nil {
 		return resourcelibrary.DeviceIdentity{}, err
 	}
-	var identity struct {
-		Version     int    `json:"version"`
-		Endpoint    string `json:"endpoint"`
-		NodeID      string `json:"node_id"`
-		DeviceToken string `json:"device_token"`
-	}
-	if err := json.Unmarshal(data, &identity); err != nil {
-		return resourcelibrary.DeviceIdentity{}, err
-	}
-	if identity.Version != 1 || identity.Endpoint == "" || identity.NodeID == "" || identity.DeviceToken == "" {
+	creds, ok := store.ActiveCredentials()
+	if !ok ||
+		strings.TrimSpace(creds.Endpoint) == "" ||
+		strings.TrimSpace(creds.NodeID) == "" ||
+		strings.TrimSpace(creds.DeviceToken) == "" {
 		return resourcelibrary.DeviceIdentity{}, errors.New("Nexus device identity is invalid")
 	}
-	return resourcelibrary.DeviceIdentity{Endpoint: identity.Endpoint, NodeID: identity.NodeID, DeviceToken: identity.DeviceToken}, nil
+	return resourcelibrary.DeviceIdentity{
+		Endpoint:    creds.Endpoint,
+		NodeID:      creds.NodeID,
+		DeviceToken: creds.DeviceToken,
+	}, nil
 }
 
 func (r *Runtime) lookupManagedPackage(kind, name string) (string, error) {

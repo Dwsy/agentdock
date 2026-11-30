@@ -38,14 +38,15 @@ func newTraceTestRuntime(t *testing.T, mode config.TraceMode) *Runtime {
 	return runtime
 }
 
-func TestRuntimeTracesDisabledByDefault(t *testing.T) {
+func TestRuntimeTracesUseDiskByDefault(t *testing.T) {
 	rt := newRuntimeValidationTestRuntime(t)
 	result, err := rt.RuntimeTraces(observability.TraceQuery{Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result["mode"] != string(observability.TraceModeOff) {
-		t.Fatalf("mode = %#v", result["mode"])
+	status := result["status"].(observability.TraceStatus)
+	if status.Mode != observability.TraceModeDisk || status.MaxRecords != 0 || status.RetentionDays != 0 {
+		t.Fatalf("trace storage defaults = %+v", status)
 	}
 	if records, ok := result["records"].([]observability.TraceRecord); !ok || len(records) != 0 {
 		t.Fatalf("records = %#v", result["records"])
@@ -184,7 +185,7 @@ func TestRuntimeFileChangesCaptureEdits(t *testing.T) {
 }
 
 func TestRuntimeFileChangesDisabledReportsOff(t *testing.T) {
-	rt := newRuntimeValidationTestRuntime(t)
+	rt := newTraceTestRuntime(t, config.TraceModeOff)
 	result, err := rt.RuntimeFileChanges("", 10)
 	if err != nil {
 		t.Fatal(err)

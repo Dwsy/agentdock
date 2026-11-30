@@ -16,7 +16,7 @@ import (
 )
 
 func newRecoveryTestClient(endpoint string) *Client {
-	client := NewClient(Identity{Endpoint: endpoint}, mcp.NewServer(nil, config.Config{}), nil, publicartifacts.Store{}, &ConnectionState{})
+	client := NewClient(Identity{Endpoint: endpoint}, mcp.NewServer(nil, config.Config{}), nil, publicartifacts.Store{}, nil)
 	client.handshakeTimeout = 100 * time.Millisecond
 	client.readTimeout = 150 * time.Millisecond
 	return client
@@ -43,7 +43,7 @@ func TestBridgeHandshakeTimeout(t *testing.T) {
 	defer cancel()
 	started := time.Now()
 	outcome := client.connect(ctx, server.URL)
-	if outcome.err == nil || !outcome.fallbackAllowed || client.state.Connected() {
+	if outcome.err == nil || !outcome.fallbackAllowed || client.registry.Connected() {
 		t.Fatalf("invalid handshake timeout outcome: %+v", outcome)
 	}
 	if time.Since(started) > time.Second {

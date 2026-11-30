@@ -30,9 +30,9 @@ func dispatchCallAnalytics(runtime Runtime, request Request) (map[string]any, er
 	switch query.Range {
 	case "":
 		query.Range = "1h"
-	case "5m", "1h", "24h":
+	case "5m", "1h", "24h", "7d", "30d", "all":
 	default:
-		return nil, invalidCallAnalyticsQuery("range must be 5m, 1h or 24h")
+		return nil, invalidCallAnalyticsQuery("range must be 5m, 1h, 24h, 7d, 30d or all")
 	}
 	switch query.Source {
 	case "", observability.SourceMCP, observability.SourceNexus, observability.SourceInternal:

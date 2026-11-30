@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"github.com/uvwt/agentdock/internal/desktopruntime"
 	"github.com/uvwt/agentdock/internal/envstore"
 	"github.com/uvwt/agentdock/internal/fs/atomicfile"
+	"github.com/uvwt/agentdock/internal/nexusstate"
 )
 
 // 远程访问管理（token 轮换、Nexus 配对、Cloudflare Tunnel）走专用端点，
@@ -25,11 +27,11 @@ import (
 const remoteTokenMinLength = 16
 const remoteTokenMaxLength = 512
 
-// nexusStatusOutput 是 `agentdock nexus status --json` 的输出契约镜像
-// （nexusbridge.Status）。app 不能直接导入 nexusbridge（它会反向导入 app），
-// 与桌面端一样经由 CLI 进程取得；同一可执行文件，无版本漂移风险。
-type nexusStatusOutput struct {
-	Paired            bool   `json:"paired"`
+// NexusStatusOutput 是单条 nexus 的状态条目，对应 `agentdock nexus status --json`
+// 的 nexus 数组元素。字段名与 CLI 输出保持一致，三端界面按 snake_case 读取。
+type NexusStatusOutput struct {
+	ID                string `json:"id"`
+	Alias             string `json:"alias"`
 	Endpoint          string `json:"endpoint"`
 	NodeID            string `json:"node_id"`
 	DeviceID          string `json:"device_id"`
@@ -39,19 +41,55 @@ type nexusStatusOutput struct {
 	ProtocolVersion   string `json:"protocol_version"`
 	ContractVersion   string `json:"contract_version"`
 	IsWorkers         bool   `json:"is_workers"`
+	Active            bool   `json:"active"`
+	Connected         bool   `json:"connected"`
+}
+
+// nexusStatusOutput 是 `agentdock nexus status --json` 的输出契约镜像
+// （nexusbridge.Status）。app 不能直接导入 nexusbridge（它会反向导入 app），
+// 与桌面端一样经由 CLI 进程取得；同一可执行文件，无版本漂移风险。
+// 顶层单值字段一律取默认 nexus，nexus 数组给出全部已配对的 nexus。
+type nexusStatusOutput struct {
+	Version           int                 `json:"version"`
+	Active            string              `json:"active"`
+	Count             int                 `json:"count"`
+	Paired            bool                `json:"paired"`
+	Nexus             []NexusStatusOutput `json:"nexus"`
+	Endpoint          string              `json:"endpoint"`
+	NodeID            string              `json:"node_id"`
+	DeviceID          string              `json:"device_id"`
+	DeviceTokenStored bool                `json:"device_token_stored"`
+	ServerEdition     string              `json:"server_edition"`
+	ServerVersion     string              `json:"server_version"`
+	ProtocolVersion   string              `json:"protocol_version"`
+	ContractVersion   string              `json:"contract_version"`
+	IsWorkers         bool                `json:"is_workers"`
+}
+
+// nexusPairOutput 是 `agentdock nexus pair --json` 的输出契约镜像。
+type nexusPairOutput struct {
+	Paired   bool   `json:"paired"`
+	ID       string `json:"id"`
+	Alias    string `json:"alias"`
+	Endpoint string `json:"endpoint"`
+	NodeID   string `json:"node_id"`
+	DeviceID string `json:"device_id"`
 }
 
 // RuntimeRemoteAccess 汇总三块远程访问状态。密钥值一律不回显：
 // token 只报 configured，Nexus 只报配对元数据，Tunnel 只报模式与地址。
+// nexus 是默认那条 nexus 的单对象（向后兼容），nexus_list 给出全部已配对的 nexus。
 func (r *Runtime) RuntimeRemoteAccess(ctx context.Context) Result {
 	root, rootErr := configRuntimeRoot()
 	nexus, nexusErr := r.remoteNexusStatus(ctx)
+	connected := nexusConnectedIndex()
 	result := Result{
 		"ok":                    true,
 		"source":                runtimeAPISource,
 		"auth_token_configured": strings.TrimSpace(r.cfg.AuthToken) != "",
 		"configurable":          rootErr == nil,
-		"nexus":                 nexusMap(nexus, nexusErr),
+		"nexus":                 nexusMap(nexus, nexusErr, connected),
+		"nexus_list":            nexusListMap(nexus, nexusErr, connected),
 		"nexus_endpoint_env":    strings.TrimSpace(r.cfg.NexusEndpoint),
 		"nexus_device_identity": nexusDeviceIdentityPath(r.cfg.AgentDockHome),
 		"agentdock_home":        r.cfg.AgentDockHome,
@@ -67,11 +105,12 @@ func (r *Runtime) RuntimeRemoteAccess(ctx context.Context) Result {
 	return result
 }
 
-func nexusMap(status nexusStatusOutput, err error) map[string]any {
+// nexusMap 映射默认那条 nexus 的单对象视图。旧的单条消费者继续读这个字段。
+func nexusMap(status nexusStatusOutput, err error, connected map[string]bool) map[string]any {
 	if err != nil {
 		return map[string]any{"paired": false, "error": err.Error()}
 	}
-	return map[string]any{
+	result := map[string]any{
 		"paired":              status.Paired,
 		"endpoint":            status.Endpoint,
 		"node_id":             status.NodeID,
@@ -83,6 +122,91 @@ func nexusMap(status nexusStatusOutput, err error) map[string]any {
 		"contract_version":    status.ContractVersion,
 		"is_workers":          status.IsWorkers,
 	}
+	if entry, ok := activeNexusEntry(status); ok {
+		result["id"] = entry.ID
+		result["alias"] = entry.Alias
+		result["connected"] = nexusEntryConnected(entry, connected)
+	}
+	return result
+}
+
+// nexusListMap 把 CLI 状态里的 nexus 数组映射成 runtime API 的列表。
+// 连接状态来自进程级注册表：CLI 子进程看不到 Core 进程里的连接，必须在这里覆盖。
+func nexusListMap(status nexusStatusOutput, statusErr error, connected map[string]bool) []map[string]any {
+	list := make([]map[string]any, 0, len(status.Nexus))
+	if statusErr != nil {
+		return list
+	}
+	for _, entry := range status.Nexus {
+		list = append(list, nexusEntryMap(entry, connected))
+	}
+	return list
+}
+
+// nexusEntryMap 映射单条 nexus 条目。
+func nexusEntryMap(entry NexusStatusOutput, connected map[string]bool) map[string]any {
+	return map[string]any{
+		"id":                  entry.ID,
+		"alias":               entry.Alias,
+		"endpoint":            entry.Endpoint,
+		"node_id":             entry.NodeID,
+		"device_id":           entry.DeviceID,
+		"device_token_stored": entry.DeviceTokenStored,
+		"server_edition":      entry.ServerEdition,
+		"server_version":      entry.ServerVersion,
+		"protocol_version":    entry.ProtocolVersion,
+		"contract_version":    entry.ContractVersion,
+		"is_workers":          entry.IsWorkers,
+		"active":              entry.Active,
+		"connected":           nexusEntryConnected(entry, connected),
+	}
+}
+
+// nexusConnectedIndex 建立「已连接」索引：身份 ID 优先，endpoint 兜底。
+// bridge 侧写入注册表时用身份 ID 作键；缺少 ID 的条目退回 endpoint。
+func nexusConnectedIndex() map[string]bool {
+	index := map[string]bool{}
+	for _, entry := range nexusstate.DefaultRegistry().Snapshot() {
+		if !entry.Connected {
+			continue
+		}
+		if id := strings.TrimSpace(entry.ID); id != "" {
+			index[id] = true
+		}
+		if endpoint := strings.TrimSpace(entry.Endpoint); endpoint != "" {
+			index[endpoint] = true
+		}
+	}
+	return index
+}
+
+// nexusEntryConnected 判断某条 nexus 当前是否已连接。
+func nexusEntryConnected(entry NexusStatusOutput, connected map[string]bool) bool {
+	if id := strings.TrimSpace(entry.ID); id != "" && connected[id] {
+		return true
+	}
+	return connected[strings.TrimSpace(entry.Endpoint)]
+}
+
+// activeNexusEntry 返回默认那条 nexus 条目：优先 active 标记，
+// 其次 status.Active 指向的 id，都没有时取第一条。
+func activeNexusEntry(status nexusStatusOutput) (NexusStatusOutput, bool) {
+	for _, entry := range status.Nexus {
+		if entry.Active {
+			return entry, true
+		}
+	}
+	if id := strings.TrimSpace(status.Active); id != "" {
+		for _, entry := range status.Nexus {
+			if entry.ID == id {
+				return entry, true
+			}
+		}
+	}
+	if len(status.Nexus) > 0 {
+		return status.Nexus[0], true
+	}
+	return NexusStatusOutput{}, false
 }
 
 // execNexusStatusCommand 是可替换的执行缝：单测不真的派生子进程
@@ -102,6 +226,23 @@ var execNexusStatusCommand = func(ctx context.Context, self, home string) ([]byt
 		return nil, errors.New("读取 Nexus 状态失败: " + detail)
 	}
 	return output, nil
+}
+
+// execNexusCommand 是 nexus 写操作（配对、解绑、切换默认）的执行缝。
+// stdout 单独收集以便解析 --json 输出，stderr 只用于失败原因。
+var execNexusCommand = func(ctx context.Context, self string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, self, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		detail := strings.TrimSpace(stderr.String())
+		if detail == "" {
+			detail = err.Error()
+		}
+		return stdout.Bytes(), errors.New(detail)
+	}
+	return stdout.Bytes(), nil
 }
 
 // remoteNexusStatus 经由 CLI 进程读取 Nexus 配对状态，避免 app 与
@@ -189,7 +330,8 @@ func (r *Runtime) RuntimeRemoteTokenUpdate(token string) (Result, error) {
 // RuntimeNexusPair 与桌面端同一条路径：CLI 子进程执行 `agentdock nexus pair`
 // （内部即 nexusbridge.Pair），一次性配对码换设备凭据，写入
 // AGENTDOCK_HOME/nexus/device.json。与桌面端一致，配对后需重启 Core 建立连接。
-func (r *Runtime) RuntimeNexusPair(ctx context.Context, endpoint, code, name string) (Result, error) {
+// alias 是本地昵称，可为空；新配对的 nexus 同时成为默认那条。
+func (r *Runtime) RuntimeNexusPair(ctx context.Context, endpoint, code, name, alias string) (Result, error) {
 	if strings.TrimSpace(endpoint) == "" {
 		return nil, errors.New("Nexus 地址不能为空")
 	}
@@ -200,23 +342,94 @@ func (r *Runtime) RuntimeNexusPair(ctx context.Context, endpoint, code, name str
 	if err != nil {
 		return nil, fmt.Errorf("定位可执行文件失败: %w", err)
 	}
-	args := []string{"nexus", "pair", "--endpoint", strings.TrimSpace(endpoint), "--code", strings.TrimSpace(code), "--agentdock-home", r.cfg.AgentDockHome}
+	args := []string{
+		"nexus", "pair",
+		"--endpoint", strings.TrimSpace(endpoint),
+		"--code", strings.TrimSpace(code),
+		"--agentdock-home", r.cfg.AgentDockHome,
+		"--json",
+	}
 	if deviceName := strings.TrimSpace(name); deviceName != "" {
 		args = append(args, "--name", deviceName)
 	}
-	output, err := exec.CommandContext(ctx, self, args...).CombinedOutput()
-	if err != nil {
-		return nil, fmt.Errorf("Nexus 配对失败: %w：%s", err, strings.TrimSpace(string(output)))
+	if nickname := strings.TrimSpace(alias); nickname != "" {
+		args = append(args, "--alias", nickname)
 	}
-	// 配对成功后重读状态，把 node_id/endpoint 等元数据带回给前端。
-	nexus, _ := r.remoteNexusStatus(ctx)
+	output, err := execNexusCommand(ctx, self, args...)
+	if err != nil {
+		return nil, fmt.Errorf("Nexus 配对失败: %w", err)
+	}
+	var paired nexusPairOutput
+	// 解析失败不致命：下面的状态重读能补齐 id/alias/列表。
+	_ = json.Unmarshal(output, &paired)
+	// 配对成功后重读状态，把完整列表与默认项带回给前端。
+	status, _ := r.remoteNexusStatus(ctx)
+	connected := nexusConnectedIndex()
+	identityID := strings.TrimSpace(paired.ID)
+	identityAlias := strings.TrimSpace(paired.Alias)
+	if entry, ok := activeNexusEntry(status); ok {
+		if identityID == "" {
+			identityID = entry.ID
+		}
+		if identityAlias == "" {
+			identityAlias = entry.Alias
+		}
+	}
 	return Result{
 		"ok":           true,
 		"source":       runtimeAPISource,
 		"paired":       true,
-		"endpoint":     nexus.Endpoint,
-		"node_id":      nexus.NodeID,
+		"id":           identityID,
+		"alias":        identityAlias,
+		"endpoint":     status.Endpoint,
+		"node_id":      status.NodeID,
+		"active":       status.Active,
+		"nexus_list":   nexusListMap(status, nil, connected),
 		"restart_hint": "配对凭据已保存，重启 Core 后建立连接。",
+	}, nil
+}
+
+// RuntimeNexusUnpair 解除一条 nexus 绑定：CLI 子进程执行 `agentdock nexus unpair --id ...`。
+// 解掉默认那条时，剩下的第一条自动成为默认。
+func (r *Runtime) RuntimeNexusUnpair(ctx context.Context, id string) (Result, error) {
+	return r.runNexusIdentityCommand(ctx, "unpair", id, "Nexus 解绑失败")
+}
+
+// RuntimeNexusSetActive 把某条 nexus 设为默认：CLI 子进程执行 `agentdock nexus use --id ...`。
+// 默认那条承担 recall 记忆、evolution、task 与资源库等后端型功能。
+func (r *Runtime) RuntimeNexusSetActive(ctx context.Context, id string) (Result, error) {
+	return r.runNexusIdentityCommand(ctx, "use", id, "Nexus 切换默认失败")
+}
+
+// runNexusIdentityCommand 执行 nexus 身份写操作并回传最新的列表与默认项。
+func (r *Runtime) runNexusIdentityCommand(ctx context.Context, subcommand, id, failureLabel string) (Result, error) {
+	target := strings.TrimSpace(id)
+	if target == "" {
+		return nil, errors.New("Nexus 身份 ID 不能为空")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("定位可执行文件失败: %w", err)
+	}
+	output, err := execNexusCommand(ctx, self,
+		"nexus", subcommand,
+		"--id", target,
+		"--agentdock-home", r.cfg.AgentDockHome,
+		"--json",
+	)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", failureLabel, err)
+	}
+	var status nexusStatusOutput
+	if err := json.Unmarshal(output, &status); err != nil {
+		return nil, fmt.Errorf("解析 Nexus 状态失败: %w", err)
+	}
+	connected := nexusConnectedIndex()
+	return Result{
+		"ok":         true,
+		"source":     runtimeAPISource,
+		"active":     status.Active,
+		"nexus_list": nexusListMap(status, nil, connected),
 	}, nil
 }
 

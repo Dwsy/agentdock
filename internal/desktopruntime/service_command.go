@@ -9,7 +9,20 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"sync"
 )
+
+// NexusConnection 描述一条 nexus 连接的实时状态。
+// 字段与 internal/nexusstate.Entry 一一对应：桌面端按 id 把连接状态映射回具体条目。
+type NexusConnection struct {
+	ID              string `json:"id"`
+	Endpoint        string `json:"endpoint"`
+	Connected       bool   `json:"connected"`
+	ServerEdition   string `json:"server_edition"`
+	ServerVersion   string `json:"server_version"`
+	ProtocolVersion string `json:"protocol_version"`
+	ContractVersion string `json:"contract_version"`
+}
 
 // ServiceStatus 是桌面端和 CLI 共享的结构化运行状态。
 // 生命周期操作统一返回 JSON，避免桌面端继续解析 PowerShell 文本。
@@ -17,7 +30,71 @@ type ServiceStatus struct {
 	Running        bool `json:"running"`
 	Healthy        bool `json:"healthy"`
 	StartupEnabled bool `json:"startup_enabled"`
+	// NexusConnected 表示“任一 nexus 已连接”，可链接多个之后语义保持不变。
 	NexusConnected bool `json:"nexus_connected"`
+	// NexusConnections 给出每条 nexus 的连接状态；空数组表示后端尚未上报明细。
+	NexusConnections []NexusConnection `json:"nexus_connections"`
+}
+
+// NexusConnectionProvider 读取当前所有 nexus 的连接状态快照。
+//
+// 连接状态只存在于 Core 进程内（internal/nexusstate 注册表），因此快照必须在
+// Core 侧取。internal/nexusstate 落地后由 Core 注册实现：
+//
+//	desktopruntime.SetNexusConnectionProvider(func() []desktopruntime.NexusConnection {
+//		entries := nexusstate.DefaultRegistry().Snapshot()
+//		connections := make([]desktopruntime.NexusConnection, 0, len(entries))
+//		for _, entry := range entries {
+//			connections = append(connections, desktopruntime.NexusConnection{
+//				ID:              entry.ID,
+//				Endpoint:        entry.Endpoint,
+//				Connected:       entry.Connected,
+//				ServerEdition:   entry.ServerEdition,
+//				ServerVersion:   entry.ServerVersion,
+//				ProtocolVersion: entry.ProtocolVersion,
+//				ContractVersion: entry.ContractVersion,
+//			})
+//		}
+//		return connections
+//	})
+type NexusConnectionProvider func() []NexusConnection
+
+var (
+	nexusConnectionMu       sync.RWMutex
+	nexusConnectionProvider NexusConnectionProvider
+)
+
+// SetNexusConnectionProvider 替换 nexus 连接状态来源；传 nil 表示不上报连接明细。
+func SetNexusConnectionProvider(provider NexusConnectionProvider) {
+	nexusConnectionMu.Lock()
+	defer nexusConnectionMu.Unlock()
+	nexusConnectionProvider = provider
+}
+
+// snapshotNexusConnections 读取连接状态快照。取不到时按“没有明细”处理，
+// 桌面端据此把每条 nexus 显示为未知，而不是误报离线。
+func snapshotNexusConnections() []NexusConnection {
+	nexusConnectionMu.RLock()
+	provider := nexusConnectionProvider
+	nexusConnectionMu.RUnlock()
+	if provider == nil {
+		return []NexusConnection{}
+	}
+	connections := provider()
+	if connections == nil {
+		return []NexusConnection{}
+	}
+	return connections
+}
+
+// anyNexusConnected 报告是否有任一 nexus 已连接。
+func anyNexusConnected(connections []NexusConnection) bool {
+	for _, connection := range connections {
+		if connection.Connected {
+			return true
+		}
+	}
+	return false
 }
 
 type serviceCommandResult struct {
@@ -52,6 +129,16 @@ func RunServiceCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 		}
 		if err != nil {
 			return err
+		}
+		// IPC 通道里带回来的连接明细优先；缺失时用本进程快照兜底。
+		if len(status.NexusConnections) == 0 {
+			status.NexusConnections = snapshotNexusConnections()
+		}
+		if status.NexusConnections == nil {
+			status.NexusConnections = []NexusConnection{}
+		}
+		if anyNexusConnected(status.NexusConnections) {
+			status.NexusConnected = true
 		}
 		return json.NewEncoder(stdout).Encode(status)
 	case "start", "stop", "restart":

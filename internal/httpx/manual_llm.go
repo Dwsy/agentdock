@@ -89,8 +89,7 @@ func manualResponsesHandler(runtime runtimeapi.Runtime, cfg config.Config, oauth
 	}
 }
 
-// manualModelsHandler 暴露实际观测到的模型名（OpenAI 兼容 /v1/models 形状）。
-// 手工推理桥接没有供应商目录：data 完全由真实 /v1/responses 流量推导，无观测时返回空数组。
+// manualModelsHandler exposes manual bridge aliases and observed models in the OpenAI list format.
 func manualModelsHandler(runtime runtimeapi.Runtime, cfg config.Config, oauthStore *auth.OAuthStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		broker := manualLLMBroker(runtime)
@@ -106,10 +105,9 @@ func manualModelsHandler(runtime runtimeapi.Runtime, cfg config.Config, oauthSto
 		if !authorizeManualLLMRequest(w, r, cfg, oauthStore) {
 			return
 		}
-		observed := broker.Models()
-		// Models() 已保证非 nil 空切片，这里保持 OpenAI 的 "data": [] 形状。
-		data := make([]map[string]any, 0, len(observed))
-		for _, model := range observed {
+		models := broker.Models()
+		data := make([]map[string]any, 0, len(models))
+		for _, model := range models {
 			data = append(data, map[string]any{
 				"id":        model.ID,
 				"object":    "model",

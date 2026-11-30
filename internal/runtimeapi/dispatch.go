@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/uvwt/agentdock/internal/app"
+	"github.com/uvwt/agentdock/internal/manualllm"
 	"github.com/uvwt/agentdock/internal/mcp/oauthclient"
 	"github.com/uvwt/agentdock/internal/observability"
 	"github.com/uvwt/agentdock/internal/taskstate"
@@ -75,10 +76,31 @@ func MethodAllowed(method, path string) bool {
 	if cleanPath == "/internal/runtime/manual-llm/cancel" || cleanPath == "/internal/runtime/manual-llm/toggle" {
 		return method == http.MethodPost
 	}
+	// 隐私控制面：总览是 GET，设置更新是 POST，其余子路由各自只有一种写语义。
+	if cleanPath == PrivacyPath {
+		return method == http.MethodGet || method == http.MethodPost
+	}
+	if cleanPath == PrivacyPreviewPath {
+		return method == http.MethodPost
+	}
+	if cleanPath == PrivacyRotatePath {
+		return method == http.MethodPost
+	}
+	if cleanPath == PrivacyDownloadPath {
+		return method == http.MethodGet || method == http.MethodPost || method == http.MethodDelete
+	}
+	if cleanPath == PrivacyRecordsPath {
+		return method == http.MethodGet
+	}
+	if cleanPath == PrivacyRecordsClearPath {
+		return method == http.MethodPost
+	}
 	if cleanPath == "/internal/runtime/remote" {
 		return method == http.MethodGet
 	}
-	if cleanPath == "/internal/runtime/remote/token" || cleanPath == "/internal/runtime/remote/nexus/pair" || cleanPath == "/internal/runtime/remote/tunnel" {
+	if cleanPath == "/internal/runtime/remote/token" || cleanPath == "/internal/runtime/remote/nexus/pair" ||
+		cleanPath == "/internal/runtime/remote/nexus/unpair" || cleanPath == "/internal/runtime/remote/nexus/use" ||
+		cleanPath == "/internal/runtime/remote/tunnel" {
 		return method == http.MethodPost
 	}
 	if cleanPath == "/internal/runtime/config" {
@@ -130,10 +152,24 @@ func AllowHeader(path string) string {
 	if cleanPath == "/internal/runtime/evolve" || cleanPath == "/internal/runtime/mcp/oauth/callback" || cleanPath == "/internal/runtime/config/restart" || cleanPath == "/internal/runtime/manual-llm/cancel" || cleanPath == "/internal/runtime/manual-llm/toggle" {
 		return "POST"
 	}
+	if cleanPath == PrivacyPath {
+		return "GET, POST"
+	}
+	if cleanPath == PrivacyDownloadPath {
+		return "GET, POST, DELETE"
+	}
+	if cleanPath == PrivacyPreviewPath || cleanPath == PrivacyRotatePath || cleanPath == PrivacyRecordsClearPath {
+		return "POST"
+	}
+	if cleanPath == PrivacyRecordsPath {
+		return "GET"
+	}
 	if cleanPath == "/internal/runtime/remote" {
 		return "GET"
 	}
-	if cleanPath == "/internal/runtime/remote/token" || cleanPath == "/internal/runtime/remote/nexus/pair" || cleanPath == "/internal/runtime/remote/tunnel" {
+	if cleanPath == "/internal/runtime/remote/token" || cleanPath == "/internal/runtime/remote/nexus/pair" ||
+		cleanPath == "/internal/runtime/remote/nexus/unpair" || cleanPath == "/internal/runtime/remote/nexus/use" ||
+		cleanPath == "/internal/runtime/remote/tunnel" {
 		return "POST"
 	}
 	if cleanPath == "/internal/runtime/config" {
@@ -595,6 +631,96 @@ func Dispatch(ctx context.Context, runtime Runtime, request Request) (map[string
 			return nil, &app.ToolError{Code: "MANUAL_LLM_TOGGLE_FAILED", Message: err.Error(), Category: "validation"}
 		}
 		return map[string]any(result), nil
+	case path == PrivacyPath && method == http.MethodGet:
+		privacyRuntime, ok := runtime.(PrivacyRuntime)
+		if !ok {
+			return nil, &app.ToolError{Code: "PRIVACY_UNSUPPORTED", Message: "runtime does not support privacy masking", Category: "not_found"}
+		}
+		return map[string]any(privacyRuntime.RuntimePrivacy(ctx)), nil
+	case path == PrivacyPath && method == http.MethodPost:
+		privacyRuntime, ok := runtime.(PrivacyRuntime)
+		if !ok {
+			return nil, &app.ToolError{Code: "PRIVACY_UNSUPPORTED", Message: "runtime does not support privacy masking", Category: "not_found"}
+		}
+		var payload app.PrivacyUpdateRequest
+		if err := json.Unmarshal(request.Body, &payload); err != nil {
+			return nil, &app.ToolError{Code: "INVALID_ARGUMENT", Message: "privacy settings body must be valid JSON", Category: "validation"}
+		}
+		result, err := privacyRuntime.RuntimePrivacyUpdate(ctx, payload)
+		if err != nil {
+			return nil, &app.ToolError{Code: "PRIVACY_UPDATE_FAILED", Message: err.Error(), Category: "validation"}
+		}
+		return map[string]any(result), nil
+	case path == PrivacyPreviewPath && method == http.MethodPost:
+		privacyRuntime, ok := runtime.(PrivacyRuntime)
+		if !ok {
+			return nil, &app.ToolError{Code: "PRIVACY_UNSUPPORTED", Message: "runtime does not support privacy masking", Category: "not_found"}
+		}
+		var payload struct {
+			Action  string `json:"action"`
+			Text    string `json:"text"`
+			Persist bool   `json:"persist"`
+		}
+		if err := json.Unmarshal(request.Body, &payload); err != nil {
+			return nil, &app.ToolError{Code: "INVALID_ARGUMENT", Message: "privacy preview body must be valid JSON", Category: "validation"}
+		}
+		action := strings.ToLower(strings.TrimSpace(payload.Action))
+		if action != "mask" && action != "unmask" {
+			return nil, &app.ToolError{Code: "INVALID_ARGUMENT", Message: "privacy preview action must be mask or unmask", Category: "validation"}
+		}
+		result, err := privacyRuntime.RuntimePrivacyPreview(ctx, action, payload.Text, payload.Persist)
+		if err != nil {
+			return nil, &app.ToolError{Code: "PRIVACY_PREVIEW_FAILED", Message: err.Error(), Category: "validation"}
+		}
+		return map[string]any(result), nil
+	case path == PrivacyDownloadPath:
+		privacyRuntime, ok := runtime.(PrivacyRuntime)
+		if !ok {
+			return nil, &app.ToolError{Code: "PRIVACY_UNSUPPORTED", Message: "runtime does not support privacy masking", Category: "not_found"}
+		}
+		action := "status"
+		switch method {
+		case http.MethodPost:
+			action = "start"
+		case http.MethodDelete:
+			action = "cancel"
+		case http.MethodGet:
+		default:
+			return nil, &app.ToolError{Code: "INVALID_ARGUMENT", Message: "privacy download takes GET, POST or DELETE", Category: "validation"}
+		}
+		result, err := privacyRuntime.RuntimePrivacyDownload(ctx, action)
+		if err != nil {
+			return nil, &app.ToolError{Code: "PRIVACY_DOWNLOAD_FAILED", Message: err.Error(), Category: "validation"}
+		}
+		return map[string]any(result), nil
+	case path == PrivacyRotatePath && method == http.MethodPost:
+		privacyRuntime, ok := runtime.(PrivacyRuntime)
+		if !ok {
+			return nil, &app.ToolError{Code: "PRIVACY_UNSUPPORTED", Message: "runtime does not support privacy masking", Category: "not_found"}
+		}
+		result, err := privacyRuntime.RuntimePrivacyRotate(ctx)
+		if err != nil {
+			return nil, &app.ToolError{Code: "PRIVACY_ROTATE_FAILED", Message: err.Error(), Category: "validation"}
+		}
+		return map[string]any(result), nil
+	case path == PrivacyRecordsPath && method == http.MethodGet:
+		privacyRuntime, ok := runtime.(PrivacyRuntime)
+		if !ok {
+			return nil, &app.ToolError{Code: "PRIVACY_UNSUPPORTED", Message: "runtime does not support privacy masking", Category: "not_found"}
+		}
+		limit, err := parsePrivacyRecordsLimit(request.queryValue("limit"))
+		if err != nil {
+			return nil, err
+		}
+		result, err := privacyRuntime.RuntimePrivacyRecords(limit)
+		return map[string]any(result), err
+	case path == PrivacyRecordsClearPath && method == http.MethodPost:
+		privacyRuntime, ok := runtime.(PrivacyRuntime)
+		if !ok {
+			return nil, &app.ToolError{Code: "PRIVACY_UNSUPPORTED", Message: "runtime does not support privacy masking", Category: "not_found"}
+		}
+		result, err := privacyRuntime.RuntimePrivacyClearRecords()
+		return map[string]any(result), err
 	case path == "/internal/runtime/config/restart" && method == http.MethodPost:
 		configRuntime, ok := runtime.(ConfigRuntime)
 		if !ok {
@@ -653,13 +779,46 @@ func Dispatch(ctx context.Context, runtime Runtime, request Request) (map[string
 			Endpoint string `json:"endpoint"`
 			Code     string `json:"code"`
 			Name     string `json:"name,omitempty"`
+			Alias    string `json:"alias,omitempty"`
 		}
 		if err := json.Unmarshal(request.Body, &payload); err != nil {
 			return nil, &app.ToolError{Code: "INVALID_ARGUMENT", Message: "nexus pair body must be valid JSON", Category: "validation"}
 		}
-		result, err := remoteRuntime.RuntimeNexusPair(ctx, payload.Endpoint, payload.Code, payload.Name)
+		result, err := remoteRuntime.RuntimeNexusPair(ctx, payload.Endpoint, payload.Code, payload.Name, payload.Alias)
 		if err != nil {
 			return nil, &app.ToolError{Code: "NEXUS_PAIR_FAILED", Message: err.Error(), Category: "validation"}
+		}
+		return map[string]any(result), err
+	case path == "/internal/runtime/remote/nexus/unpair" && method == http.MethodPost:
+		remoteRuntime, ok := runtime.(RemoteAccessRuntime)
+		if !ok {
+			return nil, &app.ToolError{Code: "REMOTE_UNSUPPORTED", Message: "runtime does not support remote access management", Category: "not_found"}
+		}
+		var payload struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(request.Body, &payload); err != nil {
+			return nil, &app.ToolError{Code: "INVALID_ARGUMENT", Message: "nexus unpair body must be valid JSON", Category: "validation"}
+		}
+		result, err := remoteRuntime.RuntimeNexusUnpair(ctx, payload.ID)
+		if err != nil {
+			return nil, &app.ToolError{Code: "NEXUS_UNPAIR_FAILED", Message: err.Error(), Category: "validation"}
+		}
+		return map[string]any(result), err
+	case path == "/internal/runtime/remote/nexus/use" && method == http.MethodPost:
+		remoteRuntime, ok := runtime.(RemoteAccessRuntime)
+		if !ok {
+			return nil, &app.ToolError{Code: "REMOTE_UNSUPPORTED", Message: "runtime does not support remote access management", Category: "not_found"}
+		}
+		var payload struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(request.Body, &payload); err != nil {
+			return nil, &app.ToolError{Code: "INVALID_ARGUMENT", Message: "nexus use body must be valid JSON", Category: "validation"}
+		}
+		result, err := remoteRuntime.RuntimeNexusSetActive(ctx, payload.ID)
+		if err != nil {
+			return nil, &app.ToolError{Code: "NEXUS_SET_ACTIVE_FAILED", Message: err.Error(), Category: "validation"}
 		}
 		return map[string]any(result), err
 	case path == "/internal/runtime/remote/tunnel" && method == http.MethodPost:
@@ -954,6 +1113,21 @@ func runtimeTaskPath(path string) (id, sub string, ok bool) {
 		// 子资源只允许固定枚举，任务 ID 不能吞掉额外路径段。
 		return "", "", false
 	}
+}
+
+// parsePrivacyRecordsLimit 读取脱敏记录的条数上限。缺省交给应用层取默认值，
+// 越界值直接报错，避免把 0 或负数当成「全部」的隐式约定。
+func parsePrivacyRecordsLimit(raw string) (int, error) {
+	if strings.TrimSpace(raw) == "" {
+		return 0, nil
+	}
+	limit, err := strconv.Atoi(raw)
+	if err != nil || limit < 1 || limit > manualllm.PrivacyRecordsMaxLimit {
+		return 0, &app.ToolError{
+			Code: "INVALID_LIMIT", Message: fmt.Sprintf("limit must be an integer between 1 and %d", manualllm.PrivacyRecordsMaxLimit), Category: "validation",
+		}
+	}
+	return limit, nil
 }
 
 func parseRuntimeTaskLimit(raw string) (int, error) {

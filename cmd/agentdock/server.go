@@ -22,6 +22,8 @@ import (
 	"github.com/uvwt/agentdock/internal/httpx"
 	"github.com/uvwt/agentdock/internal/mcp"
 	"github.com/uvwt/agentdock/internal/nexusbridge"
+	"github.com/uvwt/agentdock/internal/nexusidentity"
+	"github.com/uvwt/agentdock/internal/nexusstate"
 	"github.com/uvwt/agentdock/internal/publicartifacts"
 	"github.com/uvwt/agentdock/internal/selfupdate"
 	"github.com/uvwt/agentdock/internal/startupdiag"
@@ -53,8 +55,11 @@ func runServer(ctx context.Context, args []string, stderr io.Writer) error {
 		fmt.Fprintln(stderr, "  agentdock service <status|start|stop|restart|autostart> [--runtime-root <目录>]")
 		fmt.Fprintln(stderr, "  agentdock tunnel <status|start|stop|restart|regenerate|configure|autostart> [--runtime-root <目录>]")
 		fmt.Fprintln(stderr, "  agentdock skill bootstrap --bundle <目录>")
-		fmt.Fprintln(stderr, "  agentdock nexus pair --endpoint <URL> --code <配对码> [--name <名称>] [--agentdock-home <目录>] [--runtime-root <目录>] [--no-restart] [--json]")
+		fmt.Fprintln(stderr, "  agentdock nexus pair --endpoint <URL> --code <配对码> [--name <名称>] [--alias <昵称>] [--agentdock-home <目录>] [--runtime-root <目录>] [--no-restart] [--json]")
 		fmt.Fprintln(stderr, "  agentdock nexus status [--json] [--agentdock-home <目录>] [--runtime-root <目录>]")
+		fmt.Fprintln(stderr, "  agentdock nexus list [--json] [--agentdock-home <目录>] [--runtime-root <目录>]")
+		fmt.Fprintln(stderr, "  agentdock nexus unpair --id <ID> [--endpoint <URL>] [--json] [--agentdock-home <目录>] [--runtime-root <目录>]")
+		fmt.Fprintln(stderr, "  agentdock nexus use --id <ID> [--json] [--agentdock-home <目录>] [--runtime-root <目录>]")
 		fmt.Fprintln(stderr, "  agentdock install --install-root <目录> [--payload-dir <目录>|--binary <文件>]")
 		fmt.Fprintln(stderr, "  agentdock uninstall --install-root <目录>")
 		fmt.Fprintln(stderr, "\n服务参数：")
@@ -108,12 +113,16 @@ func runServer(ctx context.Context, args []string, stderr io.Writer) error {
 	if err := cfg.ValidateAuth(); err != nil {
 		return err
 	}
-	identity, identityErr := nexusbridge.Load(cfg.AgentDockHome)
+	store, identityErr := nexusidentity.Load(nexusidentity.Path(cfg.AgentDockHome))
 	if identityErr == nil {
-		// Nexus 地址和 Device Token 只来自配对身份，避免环境变量、控制面板与
-		// 配对文件形成多套凭据来源和不明确的优先级。
-		cfg.NexusEndpoint = identity.Endpoint
-		cfg.NexusDeviceToken = identity.DeviceToken
+		// Nexus 地址和 Device Token 只来自默认身份，避免环境变量、控制面板与
+		// 配对文件形成多套凭据来源和不明确的优先级。其它已配对的 nexus 各自
+		// 建立独立连接，但 recall / evolution / task transport 等单地址功能
+		// 继续只认这一条默认身份。
+		if active, ok := store.ActiveIdentity(); ok {
+			cfg.NexusEndpoint = active.Endpoint
+			cfg.NexusDeviceToken = active.DeviceToken
+		}
 	} else if identityErr != nil && !errors.Is(identityErr, os.ErrNotExist) {
 		slog.Error("NexusDock device identity ignored", "error", identityErr)
 	}
@@ -147,7 +156,13 @@ func runServer(ctx context.Context, args []string, stderr io.Writer) error {
 	if cfg.Stdio {
 		return serveStdio(ctx, server)
 	}
-	nexusStatus := &nexusbridge.ConnectionState{}
+	nexusRegistry := nexusstate.DefaultRegistry()
+	// 桌面控制端与 `agentdock service status --json` 通过 nexus_connections
+	// 读取每条 nexus 的连接状态。连接状态只存在于 Core 进程内
+	//（internal/nexusstate 注册表），因此必须在这里注册读取实现。
+	desktopruntime.SetNexusConnectionProvider(func() []desktopruntime.NexusConnection {
+		return nexusConnections(nexusRegistry)
+	})
 	serviceCtx, cancelServices := context.WithCancel(ctx)
 	var bridgeWG sync.WaitGroup
 	defer func() {
@@ -155,13 +170,17 @@ func runServer(ctx context.Context, args []string, stderr io.Writer) error {
 		cancelServices()
 		bridgeWG.Wait()
 	}()
-	if identityErr == nil {
+	if identityErr == nil && len(store.Identities) > 0 {
+		// 每条已配对的 nexus 各起一条桥接连接，互不影响；
+		// 连接状态统一汇入进程级注册表，供 Runtime API 与桌面控制端读取。
 		artifactStore := publicartifacts.New(cfg.AgentDockHome, cfg.OAuthServerURL, cfg.Port)
-		bridgeWG.Add(1)
-		go func() {
-			defer bridgeWG.Done()
-			nexusbridge.NewClient(identity, server, runtime, artifactStore, nexusStatus).Run(serviceCtx)
-		}()
+		for _, identity := range store.Identities {
+			bridgeWG.Add(1)
+			go func(identity nexusidentity.Identity) {
+				defer bridgeWG.Done()
+				nexusbridge.NewClient(identity, server, runtime, artifactStore, nexusRegistry).Run(serviceCtx)
+			}(identity)
+		}
 	}
 	runtimeRoot := strings.TrimSpace(os.Getenv("AGENTDOCK_RUNTIME_ROOT"))
 	if runtimeRoot == "" {
@@ -177,7 +196,7 @@ func runServer(ctx context.Context, args []string, stderr io.Writer) error {
 			return desktopruntime.DispatchControlRequest(
 				controlCtx,
 				request,
-				desktopruntime.ControlRuntimeStatus{NexusConnected: nexusStatus.Connected()},
+				desktopruntime.ControlRuntimeStatus{NexusConnected: nexusRegistry.Connected()},
 			)
 		})
 	}()
@@ -195,6 +214,28 @@ func serveStdio(ctx context.Context, server *mcp.Server) error {
 	case <-ctx.Done():
 		return nil
 	}
+}
+
+// nexusConnections 把 nexusstate 注册表快照映射成桌面控制端的连接明细。
+// 字段与 internal/nexusstate.Entry 一一对应：桌面端按 id 把连接状态映射回具体条目。
+func nexusConnections(registry *nexusstate.Registry) []desktopruntime.NexusConnection {
+	if registry == nil {
+		return []desktopruntime.NexusConnection{}
+	}
+	entries := registry.Snapshot()
+	connections := make([]desktopruntime.NexusConnection, 0, len(entries))
+	for _, entry := range entries {
+		connections = append(connections, desktopruntime.NexusConnection{
+			ID:              entry.ID,
+			Endpoint:        entry.Endpoint,
+			Connected:       entry.Connected,
+			ServerEdition:   entry.ServerEdition,
+			ServerVersion:   entry.ServerVersion,
+			ProtocolVersion: entry.ProtocolVersion,
+			ContractVersion: entry.ContractVersion,
+		})
+	}
+	return connections
 }
 
 func loadConfiguredEnvFile(args []string) (string, error) {

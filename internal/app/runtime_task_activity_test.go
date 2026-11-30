@@ -13,7 +13,7 @@ import (
 )
 
 func TestRuntimeTaskActivityDisabledReportsOff(t *testing.T) {
-	rt := newRuntimeValidationTestRuntime(t)
+	rt := newTraceTestRuntime(t, config.TraceModeOff)
 	result, err := rt.RuntimeTaskActivity("tsk_0123456789abcdef")
 	if err != nil {
 		t.Fatal(err)

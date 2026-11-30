@@ -278,10 +278,10 @@ func TestRuntimeAnalyticsCountsTokens(t *testing.T) {
 	if result["window_minutes"] != observability.WindowMinutes {
 		t.Fatalf("analytics window_minutes = %#v", result["window_minutes"])
 	}
-	if result["window_history_minutes"] != 24*60 {
+	if result["window_history_minutes"] != 0 {
 		t.Fatalf("analytics window_history_minutes = %#v", result["window_history_minutes"])
 	}
-	if result["daily_token_retention_days"] != 30 {
+	if result["daily_token_retention_days"] != 0 {
 		t.Fatalf("analytics daily_token_retention_days = %#v", result["daily_token_retention_days"])
 	}
 	if _, ok := result["totals_restored"].(bool); !ok {
@@ -310,4 +310,69 @@ func TestRuntimeAnalyticsCountsTokens(t *testing.T) {
 		return
 	}
 	t.Fatalf("file_edit missing from tool stats: %#v", stats)
+}
+
+func TestRuntimeAnalyticsMeasuresJSONBeforeTracePreviewAndRestarts(t *testing.T) {
+	for _, traceEnabled := range []bool{false, true} {
+		name := "trace_off"
+		if traceEnabled {
+			name = "trace_on"
+		}
+		t.Run(name, func(t *testing.T) {
+			rt := newRuntimeValidationTestRuntime(t)
+			if traceEnabled {
+				store, err := observability.NewTraceStore(observability.TraceOptions{Mode: observability.TraceModeMemory})
+				if err != nil {
+					t.Fatal(err)
+				}
+				rt.traces = store
+			}
+			secret := "analytics-payload-secret-marker"
+			args := map[string]any{"Authorization": "Bearer " + secret, "msg": "语言<&>"}
+			result := Result{"_mcp_image_base64": strings.Repeat("QUJD", 20_000), "path": secret}
+			input, err := json.Marshal(args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			output, err := json.Marshal(result)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			ctx := context.Background()
+			var callErr error
+			var diff string
+			rt.observeToolCall(ctx, ctx, "view_image", time.Now(), args, &result, &callErr, &diff)
+			if err := rt.Close(); err != nil {
+				t.Fatal(err)
+			}
+			restored, err := NewRuntime(rt.cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = restored.Close() })
+			legacy := restored.RuntimeAnalytics()
+			if legacy["total_input_bytes"] != uint64(len(input)) || legacy["total_output_bytes"] != uint64(len(output)) || legacy["byte_measurement"] != "serialized_json" {
+				t.Fatalf("cumulative bytes = %v/%v (%v)", legacy["total_input_bytes"], legacy["total_output_bytes"], legacy["byte_measurement"])
+			}
+			analytics := restored.RuntimeCallAnalytics(observability.CallAnalyticsQuery{Range: "all"})
+			rows := analytics["calls"].([]observability.AnalyticsCall)
+			totals := analytics["totals"].(observability.CallMetrics)
+			if totals.Count != 1 || totals.InputBytes != uint64(len(input)) || totals.OutputBytes != uint64(len(output)) || len(rows) != 1 ||
+				rows[0].InputBytes != totals.InputBytes || rows[0].OutputBytes != totals.OutputBytes || analytics["byte_measurement"] != "serialized_json" {
+				t.Fatalf("totals = %+v, call rows = %+v", totals, rows)
+			}
+			for _, filename := range []string{"analytics-calls.jsonl", "analytics-state.json"} {
+				data, err := os.ReadFile(filepath.Join(rt.cfg.AgentDockHome, filename))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, payload := range []string{secret, "Authorization", "_mcp_image_base64", "QUJDQUJD"} {
+					if bytes.Contains(data, []byte(payload)) {
+						t.Errorf("%s contains payload data matching %q", filename, payload)
+					}
+				}
+			}
+		})
+	}
 }

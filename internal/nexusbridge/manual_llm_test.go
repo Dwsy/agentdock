@@ -206,7 +206,7 @@ func TestBridgeManualLLMLiveToggleAndToolInvocation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	client := NewClient(
 		Identity{Endpoint: server.URL, NodeID: "node-manual", DeviceID: "device-manual", DeviceToken: "tok"},
-		node, rt, publicartifacts.Store{}, &ConnectionState{},
+		node, rt, publicartifacts.Store{}, nil,
 	)
 	runDone := make(chan struct{})
 	go func() {

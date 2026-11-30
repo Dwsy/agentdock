@@ -63,6 +63,39 @@ func TestRuntimeTracesExportJSONShape(t *testing.T) {
 	}
 }
 
+func TestRuntimeTracesExportIncludesEntireDiskHistory(t *testing.T) {
+	rt := newTraceTestRuntime(t, config.TraceModeDisk)
+	const count = 2005
+	for range count {
+		rt.traces.Record(observability.TraceRecord{Tool: "read_file", Success: true})
+	}
+	for _, format := range []string{"json", "csv"} {
+		t.Run(format, func(t *testing.T) {
+			body, _, _, err := rt.RuntimeTracesExport(format, "", "read_file", "", "", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if format == "csv" {
+				rows, err := csv.NewReader(strings.NewReader(string(body))).ReadAll()
+				if err != nil || len(rows) != count+1 {
+					t.Fatalf("CSV rows = %d, err = %v", len(rows), err)
+				}
+				if rows[1][0] != "2005" || rows[count][0] != "1" {
+					t.Fatalf("CSV newest/oldest IDs = %s/%s", rows[1][0], rows[count][0])
+				}
+				return
+			}
+			var records []observability.TraceRecord
+			if err := json.Unmarshal(body, &records); err != nil || len(records) != count {
+				t.Fatalf("JSON records = %d, err = %v", len(records), err)
+			}
+			if records[0].ID != count || records[count-1].ID != 1 {
+				t.Fatalf("JSON newest/oldest IDs = %d/%d", records[0].ID, records[count-1].ID)
+			}
+		})
+	}
+}
+
 func TestRuntimeTracesExportJSONEmptyArrayWhenDisabled(t *testing.T) {
 	rt := newTraceTestRuntime(t, config.TraceModeOff)
 	body, contentType, _, err := rt.RuntimeTracesExport("json", "", "", "", "", 0)

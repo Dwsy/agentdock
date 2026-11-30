@@ -159,3 +159,27 @@ func TestCountTextTokensScalesLongInputAndSupportsModeSwitch(t *testing.T) {
 		t.Fatal("expected ParseTokenCountMode error on invalid value")
 	}
 }
+
+func TestCountJSONUsageMatchesMarshalBytes(t *testing.T) {
+	large := strings.Repeat("语言\u2028\u2029\xff\x01\b\f\n\r\t<>&\\\"", 2500)
+	for _, mode := range []TokenCountMode{TokenCountModeChars, TokenCountModeTiktoken} {
+		t.Run(string(mode), func(t *testing.T) {
+			previous := CurrentTokenCountMode()
+			SetTokenCountMode(mode)
+			t.Cleanup(func() { SetTokenCountMode(previous) })
+			for _, value := range []any{large, toolcore.Result{"stdout": large, "message": "<ok>"}, map[string]any{"nested": []any{large}}, []byte(large), map[string]any(nil)} {
+				encoded, err := json.Marshal(value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				tokens, size := CountJSONUsage(value)
+				if size != uint64(len(encoded)) || tokens != CountJSONTokens(value) {
+					t.Errorf("%T measured (%d tokens, %d bytes), want (%d tokens, %d bytes)", value, tokens, size, CountJSONTokens(value), len(encoded))
+				}
+			}
+			if tokens, size := CountJSONUsage(toolcore.Result{"stdout": large, "unsupported": make(chan int)}); tokens != 0 || size != 0 {
+				t.Fatalf("unencodable result produced %d tokens and %d bytes", tokens, size)
+			}
+		})
+	}
+}

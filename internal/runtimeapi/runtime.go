@@ -215,10 +215,13 @@ type ConfigRuntime interface {
 // RemoteAccessRuntime 是可选的远程访问管理能力（token 轮换、Nexus 配对、
 // Cloudflare Tunnel 配置）。与 ConfigRuntime 同样独立成接口：密钥类写入是
 // 显式契约，不进 editableConfigKeys 白名单；状态读取永不回显密钥值。
+// Nexus 相关能力覆盖可链接多个 nexus：配对新增、解绑移除、设为默认切换 active。
 type RemoteAccessRuntime interface {
 	RuntimeRemoteAccess(context.Context) app.Result
 	RuntimeRemoteTokenUpdate(token string) (app.Result, error)
-	RuntimeNexusPair(ctx context.Context, endpoint, code, name string) (app.Result, error)
+	RuntimeNexusPair(ctx context.Context, endpoint, code, name, alias string) (app.Result, error)
+	RuntimeNexusUnpair(ctx context.Context, id string) (app.Result, error)
+	RuntimeNexusSetActive(ctx context.Context, id string) (app.Result, error)
 	RuntimeTunnelConfigure(ctx context.Context, mode, serverURL, tunnelToken string) (app.Result, error)
 }
 
@@ -229,6 +232,34 @@ type ManualLLMRuntime interface {
 	RuntimeManualLLMCancel(requestID, reason string) (app.Result, error)
 	RuntimeManualLLMToggle(enabled, persist bool) (app.Result, error)
 }
+
+// PrivacyRuntime 是可选的隐私脱敏控制能力：总览、设置更新、遮罩预览、密钥
+// 轮换和脱敏记录。与 ManualLLMRuntime 一样独立成接口，让只读替身不必实现
+// 密钥轮换这种副作用操作。正文解析留在 dispatch，应用层只接收已解析的参数。
+type PrivacyRuntime interface {
+	RuntimePrivacy(context.Context) app.Result
+	RuntimePrivacyUpdate(context.Context, app.PrivacyUpdateRequest) (app.Result, error)
+	RuntimePrivacyPreview(ctx context.Context, action, text string, persist bool) (app.Result, error)
+	RuntimePrivacyDownload(ctx context.Context, action string) (app.Result, error)
+	RuntimePrivacyRotate(context.Context) (app.Result, error)
+	RuntimePrivacyRecords(limit int) (app.Result, error)
+	RuntimePrivacyClearRecords() (app.Result, error)
+}
+
+const (
+	// PrivacyPath 是隐私总览（GET）与设置更新（POST）的共用路由。
+	PrivacyPath = "/internal/runtime/privacy"
+	// PrivacyPreviewPath 只算不落盘的遮罩/还原预览。
+	PrivacyPreviewPath = "/internal/runtime/privacy/preview"
+	// PrivacyRotatePath 立即轮换全局密钥。
+	PrivacyRotatePath = "/internal/runtime/privacy/rotate"
+	// PrivacyRecordsPath 读取脱敏记录台账。
+	PrivacyRecordsPath = "/internal/runtime/privacy/records"
+	// PrivacyDownloadPath 下载 AstrLink Guard（POST 开始，DELETE 取消，GET 看进度）。
+	PrivacyDownloadPath = "/internal/runtime/privacy/download"
+	// PrivacyRecordsClearPath 清空脱敏记录台账。
+	PrivacyRecordsClearPath = "/internal/runtime/privacy/records/clear"
+)
 
 // ManualLLMSource is an optional Runtime capability exposing the live manual LLM broker
 // for /v1/responses, /mcp/manual HTTP routing, and NexusBridge tool bridging.

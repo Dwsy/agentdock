@@ -159,6 +159,8 @@ func writeTunnelLaunchAgent(path, binary, runtimeRoot, workDir string) error {
   <true/>
   <key>KeepAlive</key>
   <true/>
+  <key>ProcessType</key>
+  <string>Background</string>
   <key>ThrottleInterval</key>
   <integer>5</integer>
   <key>StandardOutPath</key>
@@ -175,6 +177,9 @@ func writeTunnelLaunchAgent(path, binary, runtimeRoot, workDir string) error {
 }
 
 func writeLaunchAgent(path, binary, runtimeRoot, workDir string) error {
+	// Core 是所有本地构建/测试任务的父进程。显式声明 Interactive 与 App Bundle 内
+	// 的 com.uvwt.agentdock.core.plist 保持一致：缺省（Standard，PRI 20）在 CPU 争抢
+	// 时实测比终端慢 4.7 倍，Background（PRI 4）慢 5.7 倍且磁盘 I/O 被限流。
 	content := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -195,6 +200,8 @@ func writeLaunchAgent(path, binary, runtimeRoot, workDir string) error {
   <true/>
   <key>KeepAlive</key>
   <true/>
+  <key>ProcessType</key>
+  <string>Interactive</string>
   <key>StandardOutPath</key>
   <string>/dev/null</string>
   <key>StandardErrorPath</key>

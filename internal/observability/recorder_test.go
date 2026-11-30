@@ -394,14 +394,8 @@ func TestSnapshotExposesStatisticsScope(t *testing.T) {
 	if snapshot.WindowMinutes != WindowMinutes {
 		t.Fatalf("WindowMinutes = %d, want %d", snapshot.WindowMinutes, WindowMinutes)
 	}
-	if snapshot.WindowCapacity != windowMaxRecords {
-		t.Fatalf("WindowCapacity = %d, want %d", snapshot.WindowCapacity, windowMaxRecords)
-	}
-	if snapshot.WindowHistoryMinutes != int(callHistoryDuration/time.Minute) {
-		t.Fatalf("WindowHistoryMinutes = %d, want %d", snapshot.WindowHistoryMinutes, int(callHistoryDuration/time.Minute))
-	}
-	if snapshot.DailyTokenRetentionDays != dailyTokenRetentionDays {
-		t.Fatalf("DailyTokenRetentionDays = %d, want %d", snapshot.DailyTokenRetentionDays, dailyTokenRetentionDays)
+	if snapshot.WindowCapacity != 0 || snapshot.WindowHistoryMinutes != 0 || snapshot.DailyTokenRetentionDays != 0 {
+		t.Fatalf("recorder reported a retention limit: capacity=%d minutes=%d days=%d", snapshot.WindowCapacity, snapshot.WindowHistoryMinutes, snapshot.DailyTokenRetentionDays)
 	}
 	if snapshot.TotalsRestored {
 		t.Fatal("fresh recorder must report totals_restored=false")

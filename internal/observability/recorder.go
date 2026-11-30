@@ -24,9 +24,6 @@ const WindowMinutes = 5
 // windowDuration 是统计窗口长度。
 const windowDuration = time.Duration(WindowMinutes) * time.Minute
 
-// windowMaxRecords 限制内存中保留的调用统计明细，超限时先淘汰最旧记录。
-const windowMaxRecords = 20000
-
 // ExecutionRecord 是运行分析保存的最小工具调用元数据。
 // 这里有意不包含参数、结果、错误正文或路径等 Payload。
 type ExecutionRecord struct {
@@ -49,6 +46,9 @@ type ExecutionRecord struct {
 	// InputTokens/OutputTokens 是入参与结果序列化文本的 token 数（估算口径）。
 	InputTokens  int `json:"input_tokens,omitempty"`
 	OutputTokens int `json:"output_tokens,omitempty"`
+	// Bytes measure compact JSON before trace redaction and truncation.
+	InputBytes  uint64 `json:"input_bytes"`
+	OutputBytes uint64 `json:"output_bytes"`
 }
 
 type ToolStats struct {
@@ -63,8 +63,10 @@ type ToolStats struct {
 	Insertions int `json:"insertions"`
 	Deletions  int `json:"deletions"`
 	// InputTokens/OutputTokens 是该工具在窗口内的入参与结果 token 数。
-	InputTokens  int `json:"input_tokens"`
-	OutputTokens int `json:"output_tokens"`
+	InputTokens  int    `json:"input_tokens"`
+	OutputTokens int    `json:"output_tokens"`
+	InputBytes   uint64 `json:"input_bytes"`
+	OutputBytes  uint64 `json:"output_bytes"`
 }
 
 type ProcessSnapshot struct {
@@ -85,11 +87,11 @@ type Snapshot struct {
 	RecentCapacity int `json:"recent_capacity"`
 	// WindowMinutes 是窗口调用数与工具聚合使用的滚动窗口长度。
 	WindowMinutes int `json:"window_minutes"`
-	// WindowHistoryMinutes 是窗口明细环保留的历史长度（24 小时）。
+	// WindowHistoryMinutes is zero when call history has no fixed time limit.
 	WindowHistoryMinutes int `json:"window_history_minutes"`
-	// WindowCapacity 是窗口明细环的条数上限；超限时淘汰最旧记录。
+	// WindowCapacity is zero when call history has no fixed record limit.
 	WindowCapacity int `json:"window_capacity"`
-	// WindowLimited 表示当前窗口内已因明细容量上限丢弃过记录，窗口统计可能偏低。
+	// WindowLimited reports a known storage gap in the rolling view.
 	WindowLimited bool `json:"window_limited"`
 	// WindowCalls 是统计窗口（WindowMinutes）内完成的调用次数。
 	WindowCalls     int    `json:"window_calls"`
@@ -101,6 +103,8 @@ type Snapshot struct {
 	// TotalInputTokens/TotalOutputTokens 是进程启动以来的 token 累计值。
 	TotalInputTokens  uint64 `json:"total_input_tokens"`
 	TotalOutputTokens uint64 `json:"total_output_tokens"`
+	TotalInputBytes   uint64 `json:"total_input_bytes"`
+	TotalOutputBytes  uint64 `json:"total_output_bytes"`
 	// TokenWindowSeconds 是 token 累计段长度（30 分钟）。段按钟表半点对齐，
 	// 段内持续累加，跨段清零重计，不做滚动淘汰。
 	TokenWindowSeconds int64 `json:"token_window_seconds"`
@@ -109,7 +113,7 @@ type Snapshot struct {
 	// WindowInputTokens/WindowOutputTokens 是当前累计段内的 token 值。
 	WindowInputTokens  uint64 `json:"window_input_tokens"`
 	WindowOutputTokens uint64 `json:"window_output_tokens"`
-	// DailyTokenRetentionDays 是自然日 token 桶的保留天数。
+	// DailyTokenRetentionDays is zero when daily buckets are retained indefinitely.
 	DailyTokenRetentionDays int `json:"daily_token_retention_days"`
 	// DailyTokens 是按本地日期分桶的 token 累计，最近的在前。
 	DailyTokens []DailyTokens     `json:"daily_tokens"`
@@ -148,6 +152,8 @@ type CallMeta struct {
 	// InputTokens/OutputTokens 是入参与结果序列化文本的 token 数（估算口径）。
 	InputTokens  int
 	OutputTokens int
+	InputBytes   uint64
+	OutputBytes  uint64
 }
 
 // TokenSegmentMinutes 是 token 累计段长度：一次调用只计数一次，段按钟表
@@ -156,9 +162,6 @@ const TokenSegmentMinutes = 30
 
 // tokenSegmentSeconds 是累计段长度（秒）。
 const tokenSegmentSeconds = TokenSegmentMinutes * 60
-
-// dailyTokenRetentionDays 是按日 token 统计的保留天数，超期桶在写入路径淘汰。
-const dailyTokenRetentionDays = 30
 
 // dailyBucket 是一个自然日的 token 累加桶。字段导出是为了 JSON 落盘恢复。
 type dailyBucket struct {
@@ -181,9 +184,10 @@ type Recorder struct {
 	next      int
 	size      int
 
-	// window 按完成时刻升序。旧分析和告警只读取尾部的 5 分钟。
+	// Persisted recorders cache only the legacy five-minute view in memory.
 	window          []windowStat
-	windowDroppedAt time.Time
+	lastCompletedAt time.Time
+	history         callHistory
 
 	nextID      uint64
 	totalCalls  uint64
@@ -195,11 +199,13 @@ type Recorder struct {
 	// totalInputTokens/totalOutputTokens 是进程启动以来的 token 累计值。
 	totalInputTokens  uint64
 	totalOutputTokens uint64
+	totalInputBytes   uint64
+	totalOutputBytes  uint64
 	// segmentIndex 是当前累计段编号；segmentInput/segmentOutput 是段内累计。
 	segmentIndex  int64
 	segmentInput  uint64
 	segmentOutput uint64
-	// dailyTokens 按本地日期累加 token，超期桶在写入路径淘汰。
+	// dailyTokens accumulates token usage by local date.
 	dailyTokens map[string]dailyBucket
 	// statePath 是累计统计的落盘路径；空字符串表示不持久化（测试）。
 	statePath string
@@ -217,22 +223,28 @@ const persistMinInterval = 5 * time.Second
 // persistedStats 是重启后需要恢复的累计统计。最近调用环与 tool_stats
 // 是窗口视图，不持久化。
 type persistedStats struct {
-	TotalCalls        uint64                 `json:"total_calls"`
-	TotalErrors       uint64                 `json:"total_errors"`
-	TotalInsertions   uint64                 `json:"total_insertions"`
-	TotalDeletions    uint64                 `json:"total_deletions"`
-	TotalInputTokens  uint64                 `json:"total_input_tokens"`
-	TotalOutputTokens uint64                 `json:"total_output_tokens"`
-	DailyTokens       map[string]dailyBucket `json:"daily_tokens"`
+	TotalCalls          uint64                 `json:"total_calls"`
+	TotalErrors         uint64                 `json:"total_errors"`
+	TotalInsertions     uint64                 `json:"total_insertions"`
+	TotalDeletions      uint64                 `json:"total_deletions"`
+	TotalInputTokens    uint64                 `json:"total_input_tokens"`
+	TotalOutputTokens   uint64                 `json:"total_output_tokens"`
+	TotalInputBytes     uint64                 `json:"total_input_bytes"`
+	TotalOutputBytes    uint64                 `json:"total_output_bytes"`
+	HistoryStartedAt    time.Time              `json:"history_started_at"`
+	HistoryOffset       int64                  `json:"history_offset"`
+	LastCallID          uint64                 `json:"last_call_id,omitempty"`
+	HistoryIncomplete   bool                   `json:"history_incomplete,omitempty"`
+	HistoryPendingCalls uint64                 `json:"history_pending_calls,omitempty"`
+	DailyTokens         map[string]dailyBucket `json:"daily_tokens"`
 	// SegmentIndex/SegmentInput/SegmentOutput 是当前累计段，仅未跨段时可恢复。
 	SegmentIndex  int64  `json:"segment_index"`
 	SegmentInput  uint64 `json:"segment_input_tokens"`
 	SegmentOutput uint64 `json:"segment_output_tokens"`
 }
 
-// NewRecorder 创建记录器。statePath 非空时从该文件恢复历史累计，并在计数
-// 变化后节流落盘（节流窗口内最多丢 5s 增量，Flush/优雅退出会补齐）；
-// 读写失败只降级为不持久化，统计本身不受影响。
+// NewRecorder restores cumulative statistics and the adjacent call journal when
+// statePath is set. With no path, the recorder keeps history in memory.
 func NewRecorder(capacity int, statePath string) *Recorder {
 	if capacity <= 0 {
 		capacity = DefaultRecentCapacity
@@ -244,7 +256,12 @@ func NewRecorder(capacity int, statePath string) *Recorder {
 		dailyTokens: make(map[string]dailyBucket),
 		statePath:   statePath,
 	}
-	recorder.loadPersistedState()
+	state := recorder.loadPersistedState()
+	if err := recorder.restoreHistory(state); err != nil {
+		recorder.history.writeFailed = true
+		recorder.history.first, recorder.history.end = 0, 0
+		slog.Warn("restore analytics history", "path", recorder.history.path, "error", err)
+	}
 	return recorder
 }
 
@@ -273,13 +290,7 @@ func (r *Recorder) EndTool(meta CallMeta) uint64 {
 	}
 
 	r.mu.Lock()
-	var persistPayload []byte
-	defer func() {
-		r.mu.Unlock()
-		// 落盘在解锁后执行：原子写含 fsync，持锁写会阻塞并发的 BeginTool
-		// 与快照读，而载荷已在锁内拷贝完毕。
-		r.writeState(persistPayload)
-	}()
+	defer r.mu.Unlock()
 
 	if r.activeCalls > 0 {
 		r.activeCalls--
@@ -289,15 +300,6 @@ func (r *Recorder) EndTool(meta CallMeta) uint64 {
 	}
 
 	r.nextID++
-	r.totalCalls++
-	if !meta.Success {
-		r.totalErrors++
-	}
-	r.totalInsertions += uint64(maxInt(meta.Insertions, 0))
-	r.totalDeletions += uint64(maxInt(meta.Deletions, 0))
-	r.totalInputTokens += uint64(maxInt(meta.InputTokens, 0))
-	r.totalOutputTokens += uint64(maxInt(meta.OutputTokens, 0))
-	r.addTokenUsageLocked(meta.InputTokens, meta.OutputTokens)
 
 	record := &ExecutionRecord{
 		ID:            r.nextID,
@@ -317,31 +319,55 @@ func (r *Recorder) EndTool(meta CallMeta) uint64 {
 		Deletions:     maxInt(meta.Deletions, 0),
 		InputTokens:   maxInt(meta.InputTokens, 0),
 		OutputTokens:  maxInt(meta.OutputTokens, 0),
+		InputBytes:    meta.InputBytes,
+		OutputBytes:   meta.OutputBytes,
 	}
 	r.records[r.next] = record
 	r.next = (r.next + 1) % r.capacity
 	if r.size < r.capacity {
 		r.size++
 	}
-	r.appendWindowLocked(record)
-	persistPayload = r.schedulePersistLocked()
+	completedAt := time.Now()
+	if completedAt.Before(r.lastCompletedAt) {
+		// Preserve journal order if the system clock moves backwards.
+		completedAt = r.lastCompletedAt
+	}
+	r.lastCompletedAt = completedAt
+	entry := windowStat{record: record, completedAt: completedAt}
+	r.addCallTotalsLocked(entry)
+	r.window = append(r.window, entry)
+	r.pruneWindowLocked(completedAt)
+	if r.statePath != "" {
+		r.history.pending = append(r.history.pending, entry)
+		r.persistPending = true
+		checkpoint := time.Since(r.lastPersist) >= persistMinInterval
+		if checkpoint || (!r.history.writeFailed && len(r.history.pending) >= historyBatchSize) {
+			r.persistLocked(checkpoint)
+		}
+	}
 	return record.ID
 }
 
-// appendWindowLocked 以记账时间计入窗口，与 Token 的完工记账口径一致。
-func (r *Recorder) appendWindowLocked(record *ExecutionRecord) {
-	now := time.Now()
-	r.window = append(r.window, windowStat{record: record, completedAt: now})
-	r.pruneWindowLocked(now)
+func (r *Recorder) addCallTotalsLocked(entry windowStat) {
+	record := entry.record
+	r.totalCalls++
+	if !record.Success {
+		r.totalErrors++
+	}
+	r.totalInsertions += uint64(record.Insertions)
+	r.totalDeletions += uint64(record.Deletions)
+	r.totalInputTokens += uint64(record.InputTokens)
+	r.totalOutputTokens += uint64(record.OutputTokens)
+	r.totalInputBytes += record.InputBytes
+	r.totalOutputBytes += record.OutputBytes
+	r.addTokenUsageLocked(entry.completedAt.Local(), record.InputTokens, record.OutputTokens)
 }
 
 func (r *Recorder) pruneWindowLocked(now time.Time) {
-	expired := len(r.window) - len(r.windowSinceLocked(now.Add(-callHistoryDuration)))
-	if overflow := len(r.window) - expired - windowMaxRecords; overflow > 0 {
-		expired += overflow
-		r.windowDroppedAt = r.window[expired-1].completedAt
+	if r.statePath == "" {
+		return
 	}
-	// 从队首推进，避免高负载下每淘汰一条都搬移整个队列。
+	expired := len(r.window) - len(r.windowSinceLocked(now.Add(-windowDuration)))
 	clear(r.window[:expired])
 	r.window = r.window[expired:]
 }
@@ -352,22 +378,6 @@ func (r *Recorder) windowSinceLocked(from time.Time) []windowStat {
 		return !r.window[i].completedAt.Before(from)
 	})
 	return r.window[first:]
-}
-
-// schedulePersistLocked 标记未落盘变化，并在距上次落盘超过节流间隔时
-// 返回本次要写的载荷。
-func (r *Recorder) schedulePersistLocked() []byte {
-	if r.statePath == "" {
-		return nil
-	}
-	r.persistPending = true
-	now := time.Now()
-	if !r.lastPersist.IsZero() && now.Sub(r.lastPersist) < persistMinInterval {
-		return nil
-	}
-	r.lastPersist = now
-	r.persistPending = false
-	return r.marshalStateLocked()
 }
 
 // WindowErrorStats 返回统计窗口内的调用数与失败数。告警规则用它算窗口
@@ -418,10 +428,11 @@ func (r *Recorder) Snapshot() Snapshot {
 	totalDeletions := r.totalDeletions
 	totalInputTokens := r.totalInputTokens
 	totalOutputTokens := r.totalOutputTokens
+	totalInputBytes, totalOutputBytes := r.totalInputBytes, r.totalOutputBytes
 	windowInputTokens, windowOutputTokens, segmentStartedAt := r.tokenSegmentLocked()
 	dailyTokens := r.dailyTokensLocked()
 	recent := r.recentLocked()
-	windowDroppedAt := r.windowDroppedAt
+	windowLimited := r.history.incomplete || r.history.writeFailed
 	totalsRestored := r.totalsRestored
 	// 窗口切片在解锁后仍会被写入路径追加，必须拷贝后再用。
 	window := append([]windowStat(nil), r.windowSinceLocked(windowStart)...)
@@ -430,30 +441,29 @@ func (r *Recorder) Snapshot() Snapshot {
 	heapAlloc, heapInuse, heapSys, gcCycles := readProcessMemory()
 
 	return Snapshot{
-		StartedAt:               startedAt.UTC(),
-		GeneratedAt:             now.UTC(),
-		RecentCapacity:          capacity,
-		WindowMinutes:           WindowMinutes,
-		WindowHistoryMinutes:    int(callHistoryDuration / time.Minute),
-		WindowCapacity:          windowMaxRecords,
-		WindowLimited:           !windowDroppedAt.IsZero() && !windowDroppedAt.Before(windowStart),
-		WindowCalls:             len(window),
-		TotalCalls:              totalCalls,
-		TotalErrors:             totalErrors,
-		ActiveCalls:             activeCalls,
-		TotalInsertions:         totalInsertions,
-		TotalDeletions:          totalDeletions,
-		TotalInputTokens:        totalInputTokens,
-		TotalOutputTokens:       totalOutputTokens,
-		TokenWindowSeconds:      tokenSegmentSeconds,
-		TokenSegmentStartedAt:   segmentStartedAt,
-		WindowInputTokens:       windowInputTokens,
-		WindowOutputTokens:      windowOutputTokens,
-		DailyTokenRetentionDays: dailyTokenRetentionDays,
-		DailyTokens:             dailyTokens,
-		ToolStats:               aggregateToolStats(window),
-		RecentCalls:             cloneRecentStages(recent),
-		TotalsRestored:          totalsRestored,
+		StartedAt:             startedAt.UTC(),
+		GeneratedAt:           now.UTC(),
+		RecentCapacity:        capacity,
+		WindowMinutes:         WindowMinutes,
+		WindowLimited:         windowLimited,
+		WindowCalls:           len(window),
+		TotalCalls:            totalCalls,
+		TotalErrors:           totalErrors,
+		ActiveCalls:           activeCalls,
+		TotalInsertions:       totalInsertions,
+		TotalDeletions:        totalDeletions,
+		TotalInputTokens:      totalInputTokens,
+		TotalOutputTokens:     totalOutputTokens,
+		TotalInputBytes:       totalInputBytes,
+		TotalOutputBytes:      totalOutputBytes,
+		TokenWindowSeconds:    tokenSegmentSeconds,
+		TokenSegmentStartedAt: segmentStartedAt,
+		WindowInputTokens:     windowInputTokens,
+		WindowOutputTokens:    windowOutputTokens,
+		DailyTokens:           dailyTokens,
+		ToolStats:             aggregateToolStats(window),
+		RecentCalls:           cloneRecentStages(recent),
+		TotalsRestored:        totalsRestored,
 		Process: ProcessSnapshot{
 			Goroutines:     runtime.NumGoroutine(),
 			HeapAllocBytes: heapAlloc,
@@ -494,11 +504,8 @@ func readProcessMemory() (heapAlloc, heapInuse, heapSys uint64, gcCycles uint32)
 	return heapAlloc, heapInuse, heapSys, gcCycles
 }
 
-// addTokenUsageLocked 把本次调用的 token 累加进当前累计段和当日桶，然后
-// 淘汰过期的日桶。段/日键取记账时刻而不是调用起始时刻：跨段的长调用
-// 在结束时计入当前段。
-func (r *Recorder) addTokenUsageLocked(input, output int) {
-	now := time.Now()
+// addTokenUsageLocked accounts for token usage at completion, including during replay.
+func (r *Recorder) addTokenUsageLocked(now time.Time, input, output int) {
 	segment := now.Unix() / tokenSegmentSeconds
 	if segment != r.segmentIndex {
 		r.segmentIndex = segment
@@ -514,12 +521,7 @@ func (r *Recorder) addTokenUsageLocked(input, output int) {
 	bucket.Input += in
 	bucket.Output += out
 	r.dailyTokens[day] = bucket
-	cutoff := now.AddDate(0, 0, -dailyTokenRetentionDays).Format("2006-01-02")
-	for key := range r.dailyTokens {
-		if key < cutoff {
-			delete(r.dailyTokens, key)
-		}
-	}
+
 }
 
 // tokenSegmentLocked 汇总当前累计段的 token 值。段已跨过时（自上次写入
@@ -558,26 +560,29 @@ func (r *Recorder) dailyTokensLocked() []DailyTokens {
 
 // loadPersistedState 恢复重启前的累计统计。文件缺失时静默跳过；损坏时
 // 放弃恢复但不阻断 recorder 创建——统计落盘是尽力而为，不能拖垮 Core 启动。
-func (r *Recorder) loadPersistedState() {
+func (r *Recorder) loadPersistedState() persistedStats {
 	if r.statePath == "" {
-		return
+		return persistedStats{}
 	}
 	encoded, err := os.ReadFile(r.statePath)
 	if err != nil {
-		return
+		return persistedStats{}
 	}
 	var state persistedStats
 	if err := json.Unmarshal(encoded, &state); err != nil {
 		slog.Warn("observability stats state is corrupted, starting fresh", "path", r.statePath, "error", err)
-		return
+		return persistedStats{}
 	}
 	r.totalsRestored = true
 	r.totalCalls = state.TotalCalls
+	r.nextID = max(state.TotalCalls, state.LastCallID)
 	r.totalErrors = state.TotalErrors
 	r.totalInsertions = state.TotalInsertions
 	r.totalDeletions = state.TotalDeletions
 	r.totalInputTokens = state.TotalInputTokens
 	r.totalOutputTokens = state.TotalOutputTokens
+	r.totalInputBytes = state.TotalInputBytes
+	r.totalOutputBytes = state.TotalOutputBytes
 	if state.DailyTokens != nil {
 		r.dailyTokens = state.DailyTokens
 	}
@@ -588,56 +593,64 @@ func (r *Recorder) loadPersistedState() {
 		r.segmentInput = state.SegmentInput
 		r.segmentOutput = state.SegmentOutput
 	}
+	return state
 }
 
-// Flush 立即落盘未持久化的累计统计，供 Core 优雅退出前收尾，保证正常
-// 重启不丢数据。
+// Flush commits the outstanding journal batch and checkpoints the cumulative state.
 func (r *Recorder) Flush() {
-	if r == nil {
+	if r == nil || r.statePath == "" {
 		return
 	}
 	r.mu.Lock()
-	var payload []byte
-	if r.statePath != "" && r.persistPending {
-		payload = r.marshalStateLocked()
-		r.persistPending = false
+	defer r.mu.Unlock()
+	r.persistLocked(true)
+}
+
+func (r *Recorder) persistLocked(checkpoint bool) {
+	if checkpoint {
 		r.lastPersist = time.Now()
 	}
-	r.mu.Unlock()
-	r.writeState(payload)
-}
-
-// marshalStateLocked 序列化当前累计统计。调用方必须持有锁。
-func (r *Recorder) marshalStateLocked() []byte {
-	state := persistedStats{
-		TotalCalls:        r.totalCalls,
-		TotalErrors:       r.totalErrors,
-		TotalInsertions:   r.totalInsertions,
-		TotalDeletions:    r.totalDeletions,
-		TotalInputTokens:  r.totalInputTokens,
-		TotalOutputTokens: r.totalOutputTokens,
-		DailyTokens:       r.dailyTokens,
-		SegmentIndex:      r.segmentIndex,
-		SegmentInput:      r.segmentInput,
-		SegmentOutput:     r.segmentOutput,
-	}
-	encoded, err := json.Marshal(state)
+	previousFailure := r.history.writeFailed
+	err := r.appendHistoryLocked()
+	r.history.writeFailed = err != nil
 	if err != nil {
-		slog.Warn("encode observability stats state", "error", err)
-		return nil
+		slog.Warn("append analytics history", "path", r.history.path, "error", err)
 	}
-	return encoded
-}
-
-// writeState 原子落盘累计统计。写入失败只记日志：统计是度量，
-// 不能反过来让工具调用失败。
-func (r *Recorder) writeState(payload []byte) {
-	if payload == nil || r.statePath == "" {
+	// Keep cumulative counts even when the journal is temporarily unwritable.
+	// The last cumulative ID can be ahead of the journal checkpoint. Replay
+	// skips those IDs if a later retry succeeds in writing their metadata.
+	r.persistPending = r.persistPending || previousFailure != r.history.writeFailed
+	if !checkpoint || !r.persistPending {
 		return
 	}
-	if err := atomicfile.Write(r.statePath, payload, 0o600); err != nil {
-		slog.Warn("persist observability stats state", "path", r.statePath, "error", err)
+	state := persistedStats{
+		TotalCalls:          r.totalCalls,
+		TotalErrors:         r.totalErrors,
+		TotalInsertions:     r.totalInsertions,
+		TotalDeletions:      r.totalDeletions,
+		TotalInputTokens:    r.totalInputTokens,
+		TotalOutputTokens:   r.totalOutputTokens,
+		TotalInputBytes:     r.totalInputBytes,
+		TotalOutputBytes:    r.totalOutputBytes,
+		HistoryStartedAt:    r.history.StartedAt,
+		HistoryOffset:       r.history.end,
+		LastCallID:          r.nextID,
+		HistoryIncomplete:   r.history.incomplete,
+		HistoryPendingCalls: uint64(len(r.history.pending)),
+		DailyTokens:         r.dailyTokens,
+		SegmentIndex:        r.segmentIndex,
+		SegmentInput:        r.segmentInput,
+		SegmentOutput:       r.segmentOutput,
 	}
+	encoded, err := json.Marshal(state)
+	if err == nil {
+		err = atomicfile.Write(r.statePath, encoded, 0o600)
+	}
+	if err != nil {
+		slog.Warn("persist observability stats state", "path", r.statePath, "error", err)
+		return
+	}
+	r.persistPending = false
 }
 
 func (r *Recorder) recentLocked() []ExecutionRecord {
@@ -668,6 +681,8 @@ func aggregateToolStats(stats []windowStat) []ToolStats {
 		deletions    int
 		inputTokens  int
 		outputTokens int
+		inputBytes   uint64
+		outputBytes  uint64
 	}
 	byTool := make(map[string]*accumulator)
 	for _, stat := range stats {
@@ -686,6 +701,8 @@ func aggregateToolStats(stats []windowStat) []ToolStats {
 		current.deletions += record.Deletions
 		current.inputTokens += record.InputTokens
 		current.outputTokens += record.OutputTokens
+		current.inputBytes += record.InputBytes
+		current.outputBytes += record.OutputBytes
 	}
 
 	toolStats := make([]ToolStats, 0, len(byTool))
@@ -703,6 +720,8 @@ func aggregateToolStats(stats []windowStat) []ToolStats {
 			Deletions:     current.deletions,
 			InputTokens:   current.inputTokens,
 			OutputTokens:  current.outputTokens,
+			InputBytes:    current.inputBytes,
+			OutputBytes:   current.outputBytes,
 		})
 	}
 	sort.Slice(toolStats, func(i, j int) bool {

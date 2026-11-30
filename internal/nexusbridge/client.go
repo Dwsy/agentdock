@@ -21,6 +21,8 @@ import (
 	"github.com/uvwt/agentdock/internal/app"
 	"github.com/uvwt/agentdock/internal/buildinfo"
 	"github.com/uvwt/agentdock/internal/manualllm"
+	"github.com/uvwt/agentdock/internal/nexusidentity"
+	"github.com/uvwt/agentdock/internal/nexusstate"
 	"github.com/uvwt/agentdock/internal/observability"
 	"github.com/uvwt/agentdock/internal/publicartifacts"
 	"github.com/uvwt/agentdock/internal/runtimeapi"
@@ -52,11 +54,11 @@ type NodeAPI interface {
 }
 
 type Client struct {
-	identity         Identity
+	identity         nexusidentity.Identity
 	node             NodeAPI
 	runtime          runtimeapi.Runtime
 	artifacts        publicartifacts.Store
-	state            *ConnectionState
+	registry         *nexusstate.Registry
 	invokeWG         sync.WaitGroup
 	writeMu          sync.Mutex
 	handshakeTimeout time.Duration
@@ -99,9 +101,13 @@ func (r *invocationCancels) cancel(requestID string) {
 	}
 }
 
-func NewClient(identity Identity, node NodeAPI, runtime runtimeapi.Runtime, artifacts publicartifacts.Store, state *ConnectionState) *Client {
+// NewClient 创建一条 nexus 的桥接客户端。registry 为 nil 时使用进程级注册表。
+func NewClient(identity nexusidentity.Identity, node NodeAPI, runtime runtimeapi.Runtime, artifacts publicartifacts.Store, registry *nexusstate.Registry) *Client {
+	if registry == nil {
+		registry = nexusstate.DefaultRegistry()
+	}
 	return &Client{
-		identity: identity, node: node, runtime: runtime, artifacts: artifacts, state: state,
+		identity: identity, node: node, runtime: runtime, artifacts: artifacts, registry: registry,
 		handshakeTimeout: 15 * time.Second, readTimeout: 90 * time.Second,
 	}
 }
@@ -203,7 +209,7 @@ func (c *Client) drainInvocations() {
 }
 
 func (c *Client) connect(ctx context.Context, rawEndpoint string) connectionOutcome {
-	c.state.SetConnected(false)
+	c.registry.SetConnected(c.identity.ID, c.identity.Endpoint, false)
 	endpoint, err := url.Parse(rawEndpoint)
 	if err != nil {
 		return connectionOutcome{err: err}
@@ -284,8 +290,8 @@ func (c *Client) connect(ctx context.Context, rawEndpoint string) connectionOutc
 	socket.SetPongHandler(func(string) error {
 		return socket.SetReadDeadline(time.Now().Add(c.readTimeout))
 	})
-	c.state.SetConnectedServer(serverInfo)
-	defer c.state.SetConnected(false)
+	c.registry.SetConnectedServer(c.identity.ID, c.identity.Endpoint, serverInfo)
+	defer c.registry.SetConnected(c.identity.ID, c.identity.Endpoint, false)
 	if source, ok := c.runtime.(runtimeapi.ManualLLMSource); ok {
 		source.SetManualLLMChangeHook(func() {
 			_ = socket.Close()
@@ -523,7 +529,7 @@ func serverInfoFromResponse(resp *http.Response) ServerInfo {
 }
 
 func formatBridgeUserAgent(info ServerInfo) string {
-	info = info.normalize()
+	info = info.Normalize()
 	if info.Edition == "" && info.ContractVersion == "" && info.Version == "" {
 		return "nexus-bridge"
 	}

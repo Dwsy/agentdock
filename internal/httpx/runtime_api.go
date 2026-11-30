@@ -51,6 +51,9 @@ func registerRuntimeAPI(mux *http.ServeMux, runtime runtimeapi.Runtime, cfg conf
 	mux.HandleFunc("/internal/runtime/mcp/", h)
 	mux.HandleFunc("/internal/runtime/manual-llm", h)
 	mux.HandleFunc("/internal/runtime/manual-llm/", h)
+	mux.HandleFunc(runtimeapi.PrivacyPath, h)
+	mux.HandleFunc(runtimeapi.PrivacyDownloadPath, h)
+	mux.HandleFunc(runtimeapi.PrivacyPath+"/", h)
 	mux.HandleFunc("/internal/runtime/remote", h)
 	mux.HandleFunc("/internal/runtime/remote/", h)
 }
@@ -155,10 +158,20 @@ var jsonBodyPostEndpoints = map[string]struct{}{
 	"/internal/runtime/config":             {},
 	"/internal/runtime/manual-llm/cancel":  {},
 	"/internal/runtime/manual-llm/toggle":  {},
-	"/internal/runtime/remote/token":       {},
-	"/internal/runtime/remote/nexus/pair":  {},
-	"/internal/runtime/remote/tunnel":      {},
-	runtimeapi.ResourceLibraryPath:         {},
+	// 隐私设置会改变此后所有出站调用的脱敏行为，预览与轮换同样只接受
+	// JSON 正文，一并纳入强制范围。
+	runtimeapi.PrivacyPath:                {},
+	runtimeapi.PrivacyPreviewPath:         {},
+	runtimeapi.PrivacyRotatePath:          {},
+	runtimeapi.PrivacyRecordsClearPath:    {},
+	"/internal/runtime/remote/token":      {},
+	"/internal/runtime/remote/nexus/pair": {},
+	// 解绑与切换默认都带 {id} 请求体，同样必须强制 JSON 正文，
+	// 否则请求体不会被读取，界面会以为「什么都没发生」。
+	"/internal/runtime/remote/nexus/unpair": {},
+	"/internal/runtime/remote/nexus/use":    {},
+	"/internal/runtime/remote/tunnel":       {},
+	runtimeapi.ResourceLibraryPath:          {},
 }
 
 func requiresJSONContentType(method, path string) bool {

@@ -102,6 +102,62 @@ func TestRuntimeAPIRequiresJSONContentTypeForBodyPostEndpoints(t *testing.T) {
 	}
 }
 
+// TestRuntimeAPINexusIdentityEndpointsReadJSONBody 验证解绑与切换默认的请求体
+// 会被真正读取：{id} 不在强制 JSON 列表里时，HTTP 层根本不读正文，
+// 应用层只会收到空 id。
+func TestRuntimeAPINexusIdentityEndpointsReadJSONBody(t *testing.T) {
+	for _, path := range []string{
+		"/internal/runtime/remote/nexus/unpair",
+		"/internal/runtime/remote/nexus/use",
+	} {
+		t.Run(path, func(t *testing.T) {
+			if !requiresJSONContentType(http.MethodPost, path) {
+				t.Fatalf("%s must require a JSON content type", path)
+			}
+			req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8765"+path, strings.NewReader(`{"id":"nx_0123456789ab"}`))
+			req.Header.Set("Content-Type", "application/json")
+			body, err := runtimeRequestBody(req)
+			if err != nil {
+				t.Fatalf("runtimeRequestBody: %v", err)
+			}
+			if !strings.Contains(string(body), "nx_0123456789ab") {
+				t.Fatalf("request body was not read: %q", string(body))
+			}
+		})
+	}
+}
+
+// TestRuntimeAPINexusIdentityEndpointsRejectNonJSONContentType 验证 CORS
+// 简单请求（text/plain）不能触发解绑与切换默认这类写操作。
+func TestRuntimeAPINexusIdentityEndpointsRejectNonJSONContentType(t *testing.T) {
+	cfg := testConfig(t)
+	runtime, err := app.NewRuntime(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = runtime.Close() })
+	handler := runtimeAPIHandler(runtime, cfg, auth.NewOAuthStore())
+
+	for _, path := range []string{
+		"/internal/runtime/remote/nexus/unpair",
+		"/internal/runtime/remote/nexus/use",
+	} {
+		for _, contentType := range []string{"", "text/plain", "application/x-www-form-urlencoded"} {
+			t.Run(path+" "+contentType, func(t *testing.T) {
+				req := newLocalRuntimeRequest(http.MethodPost, path, strings.NewReader(`{"id":"nx_0123456789ab"}`))
+				if contentType != "" {
+					req.Header.Set("Content-Type", contentType)
+				}
+				response := httptest.NewRecorder()
+				handler.ServeHTTP(response, req)
+				if response.Code != http.StatusUnsupportedMediaType {
+					t.Fatalf("status=%d, want %d; body=%s", response.Code, http.StatusUnsupportedMediaType, response.Body.String())
+				}
+			})
+		}
+	}
+}
+
 func TestRuntimeAPIRejectsUnauthenticatedRequestsWhenPublicURLConfigured(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.OAuthServerURL = "https://public-tunnel.trycloudflare.com"

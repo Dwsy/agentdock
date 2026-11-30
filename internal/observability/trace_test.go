@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -120,6 +119,102 @@ func TestTraceStoreDiskPersistsAndReloads(t *testing.T) {
 	next := reloaded.Query(TraceQuery{})
 	if next[0].ID <= records[0].ID {
 		t.Fatalf("reloaded next id = %d, previous = %d", next[0].ID, records[0].ID)
+	}
+}
+
+func TestTraceStoreDiskHistorySurvivesCountLimitAndRestart(t *testing.T) {
+	root := t.TempDir()
+	oldDay := "2020-01-01.jsonl"
+	legacy := `{"id":1,"tool":"legacy","source":"mcp","started_at":"2020-01-01T00:00:00Z","duration_ms":1,"success":true,"arguments":"old-request"}` + "\n"
+	if err := os.WriteFile(filepath.Join(root, oldDay), []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	options := TraceOptions{Mode: TraceModeDisk, Root: root, MaxRecords: 2000}
+	store, err := NewTraceStore(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := strings.Repeat("x", TracePreviewBytes) + "tail-of-result"
+	fullID := store.Record(TraceRecord{Tool: "read_file", Arguments: "early-call", Result: result, StartedAt: time.Now(), Success: true})
+	const count = 2107
+	for i := 2; i < count; i++ {
+		store.Record(TraceRecord{Tool: "read_file", StartedAt: time.Now(), Success: true})
+	}
+	if pending, ok := store.RecordByID(count); !ok || pending.ID != count {
+		t.Fatalf("last buffered record = %+v, found = %t", pending, ok)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err = NewTraceStore(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if status := store.Status(); status.Count != count || status.MaxRecords != 0 || status.RetentionDays != 0 {
+		t.Fatalf("restored status = %+v", status)
+	}
+	if found := store.Query(TraceQuery{Query: "old-request"}); len(found) != 1 || found[0].ID != 1 {
+		t.Fatalf("legacy search = %+v", found)
+	}
+	if full, ok := store.FullRecord(fullID); !ok || full.Result != result {
+		t.Fatalf("old result sidecar could not be restored, found = %t", ok)
+	}
+	before := uint64(0)
+	remaining := uint64(count)
+	for {
+		page, more := store.QueryPage(TraceQuery{Cursor: true, BeforeID: before, Limit: 500, Summary: true})
+		for _, record := range page {
+			if record.ID != remaining || record.Arguments != "" || record.Result != "" {
+				t.Fatalf("page record ID = %d, want %d and no bodies", record.ID, remaining)
+			}
+			remaining--
+		}
+		if !more {
+			break
+		}
+		before = page[len(page)-1].ID
+	}
+	if remaining != 0 {
+		t.Fatalf("pagination missed %d records", remaining)
+	}
+}
+
+func TestTraceStoreRetriesFullPayloadAfterWriteFailure(t *testing.T) {
+	root := t.TempDir()
+	options := TraceOptions{Mode: TraceModeDisk, Root: root, BufferSize: 1, FlushInterval: time.Hour}
+	store, err := NewTraceStore(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := os.WriteFile(store.fullDir(), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Repeat("x", TracePreviewBytes+1)
+	id := store.Record(TraceRecord{Tool: "read_file", Result: want, StartedAt: time.Now(), Success: true})
+	if status := store.Status(); !status.WriteFailed || status.Count != 1 {
+		t.Fatalf("expected one visible record and write failure, got %+v", status)
+	}
+	if err := os.Remove(store.fullDir()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if status := store.Status(); status.WriteFailed || status.Count != 1 {
+		t.Fatalf("expected recovered archive and no duplicate, got %+v", status)
+	}
+	store, err = NewTraceStore(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	full, ok := store.FullRecord(id)
+	if !ok || full.Result != want || store.Status().Count != 1 {
+		t.Fatalf("expected recovered sidecar and one record after restart, found = %t", ok)
 	}
 }
 
@@ -360,10 +455,10 @@ func TestTraceStoreRingEvictionRecordByIDAndSearch(t *testing.T) {
 }
 
 // 游标分页必须按 ID 降序，不能沿用磁盘回放的 StartedAt 顺序：回放只保证
-// 时间顺序，ID 才是唯一游标。这里故意把内存窗口重排成 StartedAt 顺序，
-// 验证翻页不会跳记录，且无游标的旧路径保持原顺序。
+// 时间顺序，ID 才是唯一游标。验证翻页不会跳记录，且无游标的旧路径保持原顺序。
 func TestTraceStoreQueryPageCursorSortsByID(t *testing.T) {
-	store, err := NewTraceStore(TraceOptions{Mode: TraceModeMemory, MaxRecords: 100})
+	options := TraceOptions{Mode: TraceModeDisk, Root: t.TempDir()}
+	store, err := NewTraceStore(options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,18 +466,24 @@ func TestTraceStoreQueryPageCursorSortsByID(t *testing.T) {
 
 	base := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
 	for i := 0; i < 5; i++ {
+		tool := "exec_command"
+		if i == 2 {
+			tool = "read_file"
+		}
 		store.Record(TraceRecord{
-			Tool: "exec_command", Source: string(SourceMCP), Success: true,
+			Tool: tool, Source: string(SourceMCP), Success: true,
 			// StartedAt 与 ID 反序，模拟并发写入后按时间回放。
 			StartedAt: base.Add(time.Duration(5-i) * time.Second),
 			Command:   &CommandTrace{Command: "echo hi"},
 		})
 	}
-	store.mu.Lock()
-	sort.Slice(store.records, func(i, j int) bool {
-		return store.records[i].StartedAt.Before(store.records[j].StartedAt)
-	})
-	store.mu.Unlock()
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = NewTraceStore(options)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// 旧路径保持窗口现有顺序：不再额外排序。游标第一页即使不传 BeforeID，
 	// 也必须按 ID 降序，否则从旧顺序取最小 ID 会漏掉其余记录。
@@ -414,9 +515,6 @@ func TestTraceStoreQueryPageCursorSortsByID(t *testing.T) {
 	}
 
 	// 过滤条件参与游标判断：只剩 ID 3 匹配时，has_more 必须为 false。
-	store.mu.Lock()
-	store.records[2].Tool = "read_file"
-	store.mu.Unlock()
 	page, hasMore = store.QueryPage(TraceQuery{Limit: 2, Tool: "read_file", Cursor: true, BeforeID: 4})
 	if hasMore || len(page) != 1 || page[0].ID != 3 {
 		t.Fatalf("filtered page = %#v has_more=%v", page, hasMore)

@@ -2,6 +2,7 @@ package observability
 
 import (
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -27,6 +28,26 @@ func TestCallAnalyticsUsesAllMatchesBeyondTheRecentRing(t *testing.T) {
 	}
 	if len(result.Buckets) != 30 || !result.Buckets[29].End.Equal(result.Window.To) || result.Buckets[29].Count != 550 {
 		t.Fatalf("bucket boundary or count: last = %+v", result.Buckets[29])
+	}
+}
+
+func TestCallAnalyticsIncludesEveryClientTaskAndErrorGroup(t *testing.T) {
+	r := NewRecorder(2, "")
+	const calls = 31
+	for i := range calls {
+		key := strconv.Itoa(i)
+		r.EndTool(CallMeta{Tool: "read_file", UserAgent: "client-" + key, TaskID: "task-" + key, ErrorCode: "error-" + key, InputBytes: 3, OutputBytes: 7})
+	}
+	result := r.CallAnalytics(CallAnalyticsQuery{Range: "all"})
+	for _, groups := range [][]CallGroup{result.ByClient, result.ByTask, result.ByError} {
+		if len(groups) != calls {
+			t.Fatalf("groups = %d, want %d", len(groups), calls)
+		}
+		for _, group := range groups {
+			if group.Count != 1 || group.InputBytes != 3 || group.OutputBytes != 7 {
+				t.Fatalf("group volume = %+v", group)
+			}
+		}
 	}
 }
 
@@ -134,52 +155,35 @@ func TestCallAnalyticsPaginationFreezesWindowAndPagesFilteredCalls(t *testing.T)
 	}
 }
 
-func TestCallAnalyticsFrozenWindowStillPrunesAtRealTime(t *testing.T) {
+func TestCallAnalyticsFrozenWindowKeepsOldHistory(t *testing.T) {
 	r := NewRecorder(1, "")
 	now := time.Now()
 	r.startedAt = now.Add(-48 * time.Hour)
 	r.window = []windowStat{
-		{record: &ExecutionRecord{ID: 1, Tool: "expired"}, completedAt: now.Add(-24*time.Hour - 30*time.Minute)},
-		{record: &ExecutionRecord{ID: 2, Tool: "retained"}, completedAt: now.Add(-2 * time.Hour)},
+		{record: &ExecutionRecord{ID: 1, Tool: "older"}, completedAt: now.Add(-24*time.Hour - 30*time.Minute)},
+		{record: &ExecutionRecord{ID: 2, Tool: "newer"}, completedAt: now.Add(-2 * time.Hour)},
 	}
 	to := now.Add(-time.Hour)
 	result := r.CallAnalytics(CallAnalyticsQuery{Range: "24h", Page: 1, To: to})
-	if len(r.window) != 1 || len(result.Calls) != 1 || result.Calls[0].ID != 2 || result.Totals.Count != 1 {
-		t.Fatalf("retained window = %v, calls = %v, totals = %+v", r.window, result.Calls, result.Totals)
+	if len(result.Calls) != 2 || result.Calls[0].ID != 2 || result.Calls[1].ID != 1 || result.Totals.Count != 2 {
+		t.Fatalf("frozen window = %+v, calls = %+v", result.Window, result.Calls)
 	}
-	if !result.Window.To.Equal(to) || !result.Window.From.Equal(to.Add(-24*time.Hour)) || result.Window.LimitedBy != "retention" ||
-		result.Window.CoveredFrom.Before(now.Add(-24*time.Hour)) || result.Window.CoveredFrom.After(time.Now().Add(-24*time.Hour)) {
+	if !result.Window.To.Equal(to) || !result.Window.From.Equal(to.Add(-24*time.Hour)) || result.Window.LimitedBy != "" ||
+		!result.Window.CoveredFrom.Equal(result.Window.From) {
 		t.Fatalf("window coverage = %+v", result.Window)
-	}
-
-	to = now.Add(-26 * time.Hour)
-	expired := r.CallAnalytics(CallAnalyticsQuery{Range: "24h", Page: 2, To: to})
-	if expired.Totals.Count != 0 || len(expired.Calls) != 0 || expired.Window.LimitedBy != "retention" || !expired.Window.CoveredFrom.Equal(to) {
-		t.Fatalf("fully expired window = %+v, totals = %+v, calls = %v", expired.Window, expired.Totals, expired.Calls)
 	}
 }
 
 func TestCallAnalyticsWindowCoverage(t *testing.T) {
 	r := NewRecorder(1, "")
 	initial := r.CallAnalytics(CallAnalyticsQuery{Range: "24h"})
-	if initial.Window.LimitedBy != "restart" || !initial.Window.CoveredFrom.Equal(r.startedAt) || initial.Totals.Count != 0 || len(initial.Buckets) != 24 {
+	if initial.Window.LimitedBy != "history_start" || !initial.Window.CoveredFrom.Equal(r.startedAt) || initial.Totals.Count != 0 || len(initial.Buckets) != 24 {
 		t.Fatalf("empty startup window = %+v, totals = %+v", initial.Window, initial.Totals)
 	}
 
-	now := time.Now()
-	r.startedAt = now.Add(-48 * time.Hour)
-	old := &ExecutionRecord{Tool: "old", Source: SourceMCP, Success: true}
-	recent := &ExecutionRecord{Tool: "recent", Source: SourceMCP, Success: true}
-	r.window = append(r.window, windowStat{record: old, completedAt: now.Add(-25 * time.Hour)})
-	for i := 0; i <= windowMaxRecords; i++ {
-		r.window = append(r.window, windowStat{record: recent, completedAt: now.Add(-15*time.Minute + time.Duration(i)*time.Millisecond)})
-	}
-	result := r.CallAnalytics(CallAnalyticsQuery{Range: "24h"})
-	if result.Window.LimitedBy != "capacity" || !result.Window.CoveredFrom.Equal(now.Add(-15*time.Minute)) || result.Totals.Count != windowMaxRecords || len(result.ByTool) != 1 {
-		t.Fatalf("capped window = %+v, count = %d, tools = %+v", result.Window, result.Totals.Count, result.ByTool)
-	}
+	r.startedAt = time.Now().Add(-48 * time.Hour)
 	lastFive := r.CallAnalytics(CallAnalyticsQuery{Range: "5m"})
 	if lastFive.Window.LimitedBy != "" || !lastFive.Window.CoveredFrom.Equal(lastFive.Window.From) || lastFive.Totals.Count != 0 {
-		t.Fatalf("unaffected 5-minute range = %+v, count = %d", lastFive.Window, lastFive.Totals.Count)
+		t.Fatalf("fully covered 5-minute range = %+v, count = %d", lastFive.Window, lastFive.Totals.Count)
 	}
 }

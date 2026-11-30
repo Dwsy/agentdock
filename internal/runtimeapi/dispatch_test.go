@@ -201,6 +201,20 @@ func TestDispatchCallAnalyticsPagination(t *testing.T) {
 		t.Fatalf("window = %+v", window)
 	}
 
+	for _, extended := range []struct {
+		rangeName   string
+		bucketHours int64
+	}{{"7d", 6}, {"30d", 24}, {"all", 24}} {
+		request.Query = url.Values{"range": {extended.rangeName}, "to": {to.Format(time.RFC3339Nano)}}
+		result, err := Dispatch(context.Background(), runtime, request)
+		if err != nil {
+			t.Fatalf("range %s: %v", extended.rangeName, err)
+		}
+		if window := result["window"].(observability.CallAnalyticsWindow); window.BucketSeconds != extended.bucketHours*3600 {
+			t.Errorf("range %s bucket duration = %ds", extended.rangeName, window.BucketSeconds)
+		}
+	}
+
 	for _, query := range []url.Values{
 		{"page": {""}}, {"page": {"0"}}, {"page": {"-1"}}, {"page": {"1.5"}}, {"page": {"99999999999999999999"}},
 		{"to": {""}}, {"to": {"2026-11-21"}},

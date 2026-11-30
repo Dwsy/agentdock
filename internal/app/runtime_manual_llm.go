@@ -85,6 +85,9 @@ func (r *Runtime) RuntimeManualLLMToggle(enabled, persist bool) (Result, error) 
 	if toClose != nil {
 		toClose.Close()
 	}
+	// broker 换了（新建或关掉），出站 MCP 保护器必须跟着换，否则要么继续
+	// 用一个已关闭的服务，要么丢掉刚打开的脱敏。
+	r.installPrivacyProtector()
 
 	persisted := false
 	persistNote := ""

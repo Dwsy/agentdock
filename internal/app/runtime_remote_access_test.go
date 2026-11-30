@@ -2,12 +2,14 @@ package app
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/uvwt/agentdock/internal/config"
+	"github.com/uvwt/agentdock/internal/nexusstate"
 )
 
 func remoteAccessTestRuntime(t *testing.T) *Runtime {
@@ -128,10 +130,10 @@ func TestRuntimeTunnelConfigureValidatesInput(t *testing.T) {
 
 func TestRuntimeNexusPairValidatesInput(t *testing.T) {
 	runtime := remoteAccessTestRuntime(t)
-	if _, err := runtime.RuntimeNexusPair(t.Context(), "", "code123", ""); err == nil {
+	if _, err := runtime.RuntimeNexusPair(t.Context(), "", "code123", "", ""); err == nil {
 		t.Fatal("expected endpoint validation error")
 	}
-	if _, err := runtime.RuntimeNexusPair(t.Context(), "https://nexus.example.com", "", ""); err == nil {
+	if _, err := runtime.RuntimeNexusPair(t.Context(), "https://nexus.example.com", "", "", ""); err == nil {
 		t.Fatal("expected pairing code validation error")
 	}
 }
@@ -151,5 +153,225 @@ func assertResultOmits(t *testing.T, value any, secret string) {
 		if strings.Contains(typed, secret) {
 			t.Fatalf("result echoes secret value")
 		}
+	}
+}
+
+// nexusStatusJSONFixture 是两条已配对 nexus 的 CLI 状态输出。
+// connected 恒为 false：CLI 子进程看不到 Core 进程的连接注册表。
+const nexusStatusJSONFixture = `{
+  "version": 2,
+  "active": "nx_active000001",
+  "count": 2,
+  "paired": true,
+  "nexus": [
+    {"id":"nx_active000001","alias":"官方","endpoint":"https://a.example.com","node_id":"node-a","device_id":"dev-a","device_token_stored":true,"server_edition":"workers","server_version":"1.2.3","protocol_version":"2","contract_version":"7","is_workers":true,"active":true,"connected":false},
+    {"id":"nx_second000002","alias":"内网","endpoint":"https://b.example.com","node_id":"node-b","device_id":"dev-b","device_token_stored":true,"server_edition":"self-hosted","server_version":"0.9.1","protocol_version":"1","contract_version":"5","is_workers":false,"active":false,"connected":false}
+  ],
+  "endpoint": "https://a.example.com",
+  "node_id": "node-a",
+  "device_id": "dev-a",
+  "device_token_stored": true,
+  "server_edition": "workers",
+  "server_version": "1.2.3",
+  "protocol_version": "2",
+  "contract_version": "7",
+  "is_workers": true
+}`
+
+// TestRuntimeRemoteAccessReturnsNexusListFromRegistry 验证 nexus_list 给出全部
+// 已配对的 nexus，且每条的 connected 来自 Core 进程的 nexusstate 注册表
+// （CLI 输出里的 connected 恒为 false）。
+func TestRuntimeRemoteAccessReturnsNexusListFromRegistry(t *testing.T) {
+	runtime := remoteAccessTestRuntime(t)
+	originalNexusStatus := execNexusStatusCommand
+	execNexusStatusCommand = func(ctx context.Context, self, home string) ([]byte, error) {
+		return []byte(nexusStatusJSONFixture), nil
+	}
+	t.Cleanup(func() { execNexusStatusCommand = originalNexusStatus })
+
+	// 只把第二条标记为已连接：注册表是进程级单例，用例结束必须复位。
+	registry := nexusstate.DefaultRegistry()
+	registry.SetConnected("nx_second000002", "https://b.example.com", true)
+	t.Cleanup(func() {
+		registry.SetConnected("nx_second000002", "https://b.example.com", false)
+	})
+
+	result := runtime.RuntimeRemoteAccess(t.Context())
+	list, ok := result["nexus_list"].([]map[string]any)
+	if !ok {
+		t.Fatalf("expected nexus_list array: %#v", result["nexus_list"])
+	}
+	if len(list) != 2 {
+		t.Fatalf("nexus_list length = %d, want 2: %#v", len(list), list)
+	}
+	if id, _ := list[0]["id"].(string); id != "nx_active000001" {
+		t.Fatalf("first nexus id = %q", id)
+	}
+	if alias, _ := list[0]["alias"].(string); alias != "官方" {
+		t.Fatalf("first nexus alias = %q", alias)
+	}
+	if active, _ := list[0]["active"].(bool); !active {
+		t.Fatalf("first nexus must be the active one: %#v", list[0])
+	}
+	if connected, _ := list[0]["connected"].(bool); connected {
+		t.Fatalf("first nexus must not be connected: %#v", list[0])
+	}
+	if connected, _ := list[1]["connected"].(bool); !connected {
+		t.Fatalf("second nexus must be connected via the registry: %#v", list[1])
+	}
+	if edition, _ := list[1]["server_edition"].(string); edition != "self-hosted" {
+		t.Fatalf("second nexus server_edition = %q", edition)
+	}
+
+	// 顶层 nexus 仍是默认那条的单对象（向后兼容），并带上默认条目的 id。
+	nexus, _ := result["nexus"].(map[string]any)
+	if nexus == nil {
+		t.Fatalf("expected nexus map: %#v", result)
+	}
+	if endpoint, _ := nexus["endpoint"].(string); endpoint != "https://a.example.com" {
+		t.Fatalf("expected active endpoint in nexus map: %#v", nexus)
+	}
+	if id, _ := nexus["id"].(string); id != "nx_active000001" {
+		t.Fatalf("expected active id in nexus map: %#v", nexus)
+	}
+	if connected, _ := nexus["connected"].(bool); connected {
+		t.Fatalf("active nexus must not be connected: %#v", nexus)
+	}
+}
+
+// TestRuntimeRemoteAccessNexusListEmptyWhenStatusFails 验证状态读取失败时
+// nexus_list 仍是空数组，界面不会出现 undefined。
+func TestRuntimeRemoteAccessNexusListEmptyWhenStatusFails(t *testing.T) {
+	runtime := remoteAccessTestRuntime(t)
+	originalNexusStatus := execNexusStatusCommand
+	execNexusStatusCommand = func(ctx context.Context, self, home string) ([]byte, error) {
+		return nil, errors.New("读取 Nexus 状态失败: boom")
+	}
+	t.Cleanup(func() { execNexusStatusCommand = originalNexusStatus })
+
+	result := runtime.RuntimeRemoteAccess(t.Context())
+	list, ok := result["nexus_list"].([]map[string]any)
+	if !ok || len(list) != 0 {
+		t.Fatalf("expected empty nexus_list, got %#v", result["nexus_list"])
+	}
+	nexus, _ := result["nexus"].(map[string]any)
+	if message, _ := nexus["error"].(string); message == "" {
+		t.Fatalf("expected error message in nexus map: %#v", nexus)
+	}
+}
+
+// TestRuntimeNexusPairReturnsIdentityAndList 验证配对后回传新条目的 id/alias
+// 与完整的 nexus 列表。
+func TestRuntimeNexusPairReturnsIdentityAndList(t *testing.T) {
+	runtime := remoteAccessTestRuntime(t)
+	originalNexusCommand := execNexusCommand
+	var captured []string
+	execNexusCommand = func(ctx context.Context, self string, args ...string) ([]byte, error) {
+		captured = append(captured, args...)
+		return []byte(`{"paired":true,"id":"nx_new00000001","alias":"内网","endpoint":"https://b.example.com","node_id":"node-b","device_id":"dev-b"}`), nil
+	}
+	t.Cleanup(func() { execNexusCommand = originalNexusCommand })
+	originalNexusStatus := execNexusStatusCommand
+	execNexusStatusCommand = func(ctx context.Context, self, home string) ([]byte, error) {
+		return []byte(nexusStatusJSONFixture), nil
+	}
+	t.Cleanup(func() { execNexusStatusCommand = originalNexusStatus })
+
+	result, err := runtime.RuntimeNexusPair(t.Context(), "https://b.example.com", "code123", "我的设备", "内网")
+	if err != nil {
+		t.Fatalf("RuntimeNexusPair: %v", err)
+	}
+	if id, _ := result["id"].(string); id != "nx_new00000001" {
+		t.Fatalf("pair id = %#v", result["id"])
+	}
+	if alias, _ := result["alias"].(string); alias != "内网" {
+		t.Fatalf("pair alias = %#v", result["alias"])
+	}
+	if list, ok := result["nexus_list"].([]map[string]any); !ok || len(list) != 2 {
+		t.Fatalf("pair nexus_list = %#v", result["nexus_list"])
+	}
+	if active, _ := result["active"].(string); active != "nx_active000001" {
+		t.Fatalf("pair active = %#v", result["active"])
+	}
+	joined := strings.Join(captured, " ")
+	if !strings.Contains(joined, "--alias 内网") || !strings.Contains(joined, "--name 我的设备") {
+		t.Fatalf("pair command args = %v", captured)
+	}
+}
+
+// TestRuntimeNexusIdentityCommandsUseCLI 验证解绑与切换默认都走 CLI 子进程，
+// 并回传最新的列表与默认项。
+func TestRuntimeNexusIdentityCommandsUseCLI(t *testing.T) {
+	runtime := remoteAccessTestRuntime(t)
+	originalNexusCommand := execNexusCommand
+	var captured [][]string
+	execNexusCommand = func(ctx context.Context, self string, args ...string) ([]byte, error) {
+		captured = append(captured, args)
+		return []byte(`{"version":2,"active":"nx_second000002","count":2,"paired":true,"nexus":[{"id":"nx_active000001","alias":"官方","endpoint":"https://a.example.com","active":false},{"id":"nx_second000002","alias":"内网","endpoint":"https://b.example.com","active":true}]}`), nil
+	}
+	t.Cleanup(func() { execNexusCommand = originalNexusCommand })
+
+	unpairResult, err := runtime.RuntimeNexusUnpair(t.Context(), "nx_active000001")
+	if err != nil {
+		t.Fatalf("RuntimeNexusUnpair: %v", err)
+	}
+	if active, _ := unpairResult["active"].(string); active != "nx_second000002" {
+		t.Fatalf("unpair active = %#v", unpairResult["active"])
+	}
+	if list, ok := unpairResult["nexus_list"].([]map[string]any); !ok || len(list) != 2 {
+		t.Fatalf("unpair nexus_list = %#v", unpairResult["nexus_list"])
+	}
+	if len(captured) != 1 || !strings.Contains(strings.Join(captured[0], " "), "unpair --id nx_active000001") {
+		t.Fatalf("unpair command args = %#v", captured)
+	}
+
+	useResult, err := runtime.RuntimeNexusSetActive(t.Context(), "nx_second000002")
+	if err != nil {
+		t.Fatalf("RuntimeNexusSetActive: %v", err)
+	}
+	if active, _ := useResult["active"].(string); active != "nx_second000002" {
+		t.Fatalf("use active = %#v", useResult["active"])
+	}
+	if len(captured) != 2 || !strings.Contains(strings.Join(captured[1], " "), "use --id nx_second000002") {
+		t.Fatalf("use command args = %#v", captured)
+	}
+}
+
+// TestRuntimeNexusIdentityCommandsRejectEmptyID 验证 id 为空时直接失败，
+// 不去派生子进程。
+func TestRuntimeNexusIdentityCommandsRejectEmptyID(t *testing.T) {
+	runtime := remoteAccessTestRuntime(t)
+	originalNexusCommand := execNexusCommand
+	execNexusCommand = func(ctx context.Context, self string, args ...string) ([]byte, error) {
+		t.Fatalf("must not spawn CLI for empty id: %v", args)
+		return nil, nil
+	}
+	t.Cleanup(func() { execNexusCommand = originalNexusCommand })
+
+	if _, err := runtime.RuntimeNexusUnpair(t.Context(), "   "); err == nil {
+		t.Fatal("expected unpair to reject empty id")
+	}
+	if _, err := runtime.RuntimeNexusSetActive(t.Context(), ""); err == nil {
+		t.Fatal("expected use to reject empty id")
+	}
+}
+
+// TestRuntimeNexusIdentityCommandsReportCLIError 验证 id 不存在时把 CLI 的
+// 失败原因带回给调用方。
+func TestRuntimeNexusIdentityCommandsReportCLIError(t *testing.T) {
+	runtime := remoteAccessTestRuntime(t)
+	originalNexusCommand := execNexusCommand
+	execNexusCommand = func(ctx context.Context, self string, args ...string) ([]byte, error) {
+		return nil, errors.New("未找到要解绑的 NexusDock 身份 nx_missing")
+	}
+	t.Cleanup(func() { execNexusCommand = originalNexusCommand })
+
+	if _, err := runtime.RuntimeNexusUnpair(t.Context(), "nx_missing"); err == nil {
+		t.Fatal("expected unpair to report the CLI failure")
+	} else if !strings.Contains(err.Error(), "nx_missing") {
+		t.Fatalf("unpair error lost the CLI detail: %v", err)
+	}
+	if _, err := runtime.RuntimeNexusSetActive(t.Context(), "nx_missing"); err == nil {
+		t.Fatal("expected use to report the CLI failure")
 	}
 }

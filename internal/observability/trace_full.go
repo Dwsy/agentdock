@@ -1,27 +1,18 @@
 package observability
 
 import (
-	"bufio"
-	"bytes"
-	"encoding/json"
-	"os"
 	"path/filepath"
-	"sort"
-	"strconv"
 	"strings"
 )
 
 const (
 	// TraceFullBytes 是全文旁路的单侧上限。预览契约（8 KiB）不能动：
-	// 内存环常驻 2000 条记录，正文必须留在旁路文件里按需读取。
+	// 正文留在旁路文件里按需读取。
 	// 256 KiB 是“够排障”和“脱敏成本”的折中：脱敏正则约 65 ms/MiB，
 	// 单侧截到 256 KiB 后 Record 路径的同步脱敏被钳在几十毫秒内。
 	TraceFullBytes = 256 << 10
 	// Flush the pending full records before their payloads exceed this budget.
 	traceFullPendingBytes = 8 << 20
-	// A JSON line can have seven capped text fields, with up to six bytes
-	// of JSON escaping per input byte, plus the envelope and truncation markers.
-	traceFullScanBytes = 7*6*(TraceFullBytes+len(traceTruncatedMarker)) + 1024
 )
 
 // TraceFullCommand 是命令类工具全文副本的三个自由文本字段。
@@ -106,17 +97,16 @@ func (full TraceFullRecord) payloadBytes() int {
 	return size
 }
 
-// FullRecord serves detail from the pending disk-write buffer or the sidecar
-// files. It checks pending under the same lock that flushes those files.
+// FullRecord reads a retained record's full payload from the pending buffer or sidecar.
 func (s *TraceStore) FullRecord(id uint64) (TraceFullRecord, bool) {
-	if s == nil || s.mode != TraceModeDisk || s.root == "" || id == 0 {
+	if s == nil || s.mode != TraceModeDisk || id == 0 {
 		return TraceFullRecord{}, false
 	}
 	s.mu.RLock()
+	defer s.mu.RUnlock()
 	for i := len(s.pendingFull) - 1; i >= 0; i-- {
 		record := s.pendingFull[i]
 		if record.ID == id {
-			s.mu.RUnlock()
 			if record.Command != nil {
 				command := *record.Command
 				record.Command = &command
@@ -124,53 +114,15 @@ func (s *TraceStore) FullRecord(id uint64) (TraceFullRecord, bool) {
 			return record, true
 		}
 	}
-	s.mu.RUnlock()
-
-	entries, err := os.ReadDir(s.fullDir())
-	if err != nil {
+	location, ok := s.archive.full[id]
+	if !ok || s.archive.recordByID(id) == nil {
 		return TraceFullRecord{}, false
 	}
-	days := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
-			continue
-		}
-		days = append(days, entry.Name())
-	}
-	// 目录按天命名，字典序倒序即新到旧。
-	sort.Sort(sort.Reverse(sort.StringSlice(days)))
-	for _, name := range days {
-		record, ok := scanFullFile(filepath.Join(s.fullDir(), name), id)
-		if ok {
-			return record, true
-		}
-	}
-	return TraceFullRecord{}, false
-}
-
-// scanFullFile 逐行扫描单个全文文件。先用 id 子串做廉价过滤，
-// 避免对每行都跑 JSON 解码：一天的全文文件可能有几百 MB。
-func scanFullFile(path string, id uint64) (TraceFullRecord, bool) {
-	file, err := os.Open(path)
-	if err != nil {
-		return TraceFullRecord{}, false
-	}
-	defer file.Close()
-	needle := []byte(`"id":` + strconv.FormatUint(id, 10))
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 0, 64<<10), traceFullScanBytes)
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if !bytes.Contains(line, needle) {
-			continue
-		}
-		var record TraceFullRecord
-		if err := json.Unmarshal(line, &record); err != nil {
-			continue
-		}
-		if record.ID == id {
-			return record, true
-		}
+	var reader traceArchiveReader
+	defer reader.close()
+	var record TraceFullRecord
+	if reader.read(s.fullDir(), location, &record) && record.ID == id {
+		return record, true
 	}
 	return TraceFullRecord{}, false
 }

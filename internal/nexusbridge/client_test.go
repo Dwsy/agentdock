@@ -16,6 +16,7 @@ import (
 	"github.com/uvwt/agentdock/internal/app"
 	"github.com/uvwt/agentdock/internal/config"
 	"github.com/uvwt/agentdock/internal/mcp"
+	"github.com/uvwt/agentdock/internal/nexusstate"
 	"github.com/uvwt/agentdock/internal/observability"
 	"github.com/uvwt/agentdock/internal/publicartifacts"
 )
@@ -133,13 +134,13 @@ func TestBridgeWebSocketInvokeRecoveryAndShutdown(t *testing.T) {
 	defer server.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	state := &ConnectionState{}
+	registry := nexusstate.NewRegistry()
 	client := NewClient(
-		Identity{Endpoint: server.URL, NodeID: "node-test", DeviceID: "device-test", DeviceToken: "test-device-token"},
+		Identity{ID: "nx_test", Endpoint: server.URL, NodeID: "node-test", DeviceID: "device-test", DeviceToken: "test-device-token"},
 		mcp.NewServer(nil, config.Config{}),
 		nil,
 		publicartifacts.Store{},
-		state,
+		registry,
 	)
 	done := make(chan struct{})
 	go func() {
@@ -173,7 +174,7 @@ func TestBridgeWebSocketInvokeRecoveryAndShutdown(t *testing.T) {
 			t.Fatalf("timed out waiting for %s response", requestID)
 		}
 	}
-	if !state.Connected() {
+	if !registry.Connected() {
 		t.Fatal("bridge should remain connected after recovered invoke panic")
 	}
 
@@ -185,7 +186,7 @@ func TestBridgeWebSocketInvokeRecoveryAndShutdown(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("bridge did not exit after context cancellation")
 	}
-	if state.Connected() {
+	if registry.Connected() {
 		t.Fatal("bridge connection state remained connected after shutdown")
 	}
 }
@@ -198,7 +199,7 @@ func TestBridgeRunReturnsAfterCanceledDialContext(t *testing.T) {
 		mcp.NewServer(nil, config.Config{}),
 		nil,
 		publicartifacts.Store{},
-		&ConnectionState{},
+		nil,
 	)
 	done := make(chan struct{})
 	go func() {
@@ -273,7 +274,7 @@ func TestBridgeToolInvokeContinuesTraceContextIntoRuntime(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	client := NewClient(
 		Identity{Endpoint: server.URL, NodeID: "node-trace", DeviceID: "device-trace", DeviceToken: "trace-token"},
-		node, runtime, publicartifacts.Store{}, &ConnectionState{},
+		node, runtime, publicartifacts.Store{}, nil,
 	)
 	done := make(chan struct{})
 	go func() {
@@ -383,7 +384,7 @@ func TestBridgeToolInvokeRecordsNetworkCapture(t *testing.T) {
 	defer cancel()
 	client := NewClient(
 		Identity{Endpoint: server.URL, NodeID: "node-capture", DeviceID: "device-capture", DeviceToken: "capture-token"},
-		node, runtime, publicartifacts.Store{}, &ConnectionState{},
+		node, runtime, publicartifacts.Store{}, nil,
 	)
 	done := make(chan struct{})
 	go func() {
@@ -528,7 +529,7 @@ func TestBridgeFallsBackToPairedEndpointAfterPreferredGatewayFailure(t *testing.
 			Endpoint: fallback.URL, WebSocketEndpoint: preferred.URL,
 			NodeID: "node-fallback", DeviceID: "device-fallback", DeviceToken: "device-token",
 		},
-		mcp.NewServer(nil, config.Config{}), nil, publicartifacts.Store{}, &ConnectionState{},
+		mcp.NewServer(nil, config.Config{}), nil, publicartifacts.Store{}, nil,
 	)
 	done := make(chan struct{})
 	go func() {
@@ -547,10 +548,10 @@ func TestBridgeFallsBackToPairedEndpointAfterPreferredGatewayFailure(t *testing.
 		t.Fatal("paired endpoint was not used as fallback")
 	}
 	deadline := time.Now().Add(time.Second)
-	for !client.state.Connected() && time.Now().Before(deadline) {
+	for !client.registry.Connected() && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if !client.state.Connected() {
+	if !client.registry.Connected() {
 		t.Fatal("bridge should be connected through fallback endpoint")
 	}
 
@@ -570,7 +571,7 @@ func TestConnectAuthenticationFailureDoesNotAllowFallback(t *testing.T) {
 
 	client := NewClient(
 		Identity{Endpoint: server.URL, DeviceToken: "bad-token"},
-		mcp.NewServer(nil, config.Config{}), nil, publicartifacts.Store{}, &ConnectionState{},
+		mcp.NewServer(nil, config.Config{}), nil, publicartifacts.Store{}, nil,
 	)
 	outcome := client.connect(t.Context(), server.URL)
 	if outcome.err == nil || outcome.fallbackAllowed {
@@ -662,11 +663,11 @@ func TestBridgeRecognizesWorkersEditionProtocolAndForwardsToolCallHeaders(t *tes
 	}))
 	defer server.Close()
 
-	state := &ConnectionState{}
+	registry := nexusstate.NewRegistry()
 	ctx, cancel := context.WithCancel(context.Background())
 	client := NewClient(
-		Identity{Endpoint: server.URL, NodeID: "node-workers", DeviceID: "device-workers", DeviceToken: "workers-token"},
-		node, runtime, publicartifacts.Store{}, state,
+		Identity{ID: "nx_workers", Endpoint: server.URL, NodeID: "node-workers", DeviceID: "device-workers", DeviceToken: "workers-token"},
+		node, runtime, publicartifacts.Store{}, registry,
 	)
 	done := make(chan struct{})
 	go func() {
@@ -693,8 +694,9 @@ func TestBridgeRecognizesWorkersEditionProtocolAndForwardsToolCallHeaders(t *tes
 		t.Fatal("timed out waiting for bridge response")
 	}
 
-	if !state.IsWorkers() || state.Server().ProtocolVersion != "2" || state.Server().ContractVersion != "0.9.0" {
-		t.Fatalf("connection state server info = %#v", state.Server())
+	entry := registryEntry(t, registry, "nx_workers")
+	if entry.ServerEdition != "workers" || entry.ProtocolVersion != "2" || entry.ContractVersion != "0.9.0" {
+		t.Fatalf("connection state server info = %#v", entry)
 	}
 
 	wantBridgeUA := "nexus-bridge/workers (proto=2; contract=0.9.0; ver=0.1.0-workers)"
@@ -725,4 +727,16 @@ func TestBridgeRecognizesWorkersEditionProtocolAndForwardsToolCallHeaders(t *tes
 	if len(captured) != 1 || captured[0].UserAgent != wantBridgeUA {
 		t.Fatalf("network capture = %#v", captured)
 	}
+}
+
+// registryEntry 按身份 ID 取连接状态条目。
+func registryEntry(t *testing.T, registry *nexusstate.Registry, id string) nexusstate.Entry {
+	t.Helper()
+	for _, entry := range registry.Snapshot() {
+		if entry.ID == id {
+			return entry
+		}
+	}
+	t.Fatalf("registry entry %s not found", id)
+	return nexusstate.Entry{}
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/uvwt/agentdock/internal/fs/securepath"
+	"github.com/uvwt/agentdock/internal/rtk"
 )
 
 const (
@@ -31,8 +32,8 @@ const (
 	minRemoteAuthPasswordLength        = 12
 )
 
-// TraceMode 控制工具调用 trace 的保留方式：off 不采集，memory 只保留在
-// 进程内环形索引，disk 额外批量追加 JSONL 并按保留天数清理。
+// TraceMode 控制工具调用追踪的保留方式：off 停止采集，memory 保留在
+// 当前进程，disk（默认）把历史追加到磁盘。
 type TraceMode string
 
 const (
@@ -50,10 +51,10 @@ const (
 )
 
 const (
-	defaultTraceRetentionDays = 3
+	defaultTraceRetentionDays = 0
 	defaultTraceBufferSize    = 32
 	defaultTraceFlushMS       = 1000
-	defaultTraceMaxRecords    = 2000
+	defaultTraceMaxRecords    = 0
 	maxTraceRetentionDays     = 30
 
 	// HTTP 抓包是内存环，默认关闭：它保留未脱敏的 header 与 body，
@@ -91,7 +92,7 @@ const (
 func ParseTraceMode(value string) (TraceMode, error) {
 	mode := TraceMode(strings.ToLower(strings.TrimSpace(value)))
 	if mode == "" {
-		return TraceModeOff, nil
+		return TraceModeDisk, nil
 	}
 	switch mode {
 	case TraceModeOff, TraceModeMemory, TraceModeDisk:
@@ -159,6 +160,8 @@ type Config struct {
 	CommandShell                 string
 	CommandShellArgs             []string
 	RTKEnabled                   bool
+	RTKReadEnabled               bool
+	RTKReadLevel                 string
 	Host                         string
 	Port                         int
 	AuthToken                    string
@@ -180,6 +183,9 @@ type Config struct {
 	BrowserReuseExistingCDP      bool
 	ACPEnabled                   bool
 	ManualLLMEnabled             bool
+	ManualLLMPrivacyEnabled      bool
+	ManualLLMPrivacyModelDir     string
+	ManualLLMModels              []string
 	ManualLLMPreviewBytes        int
 	ManualLLMSliceBytes          int
 	ManualLLMMaxSliceBytes       int
@@ -231,6 +237,15 @@ func FromEnv() (Config, error) {
 		commandShell = "/bin/bash"
 	}
 	rtkEnabled, err := getenvBool("AGENTDOCK_RTK_ENABLED", false)
+	if err != nil {
+		return Config{}, err
+	}
+	// read_file 的 rtk 过滤单独开关：默认关闭，只有显式开启才压缩读取内容。
+	rtkReadEnabled, err := getenvBool("AGENTDOCK_RTK_READ_ENABLED", false)
+	if err != nil {
+		return Config{}, err
+	}
+	rtkReadLevel, err := getenvRTKReadLevel("AGENTDOCK_RTK_READ_LEVEL")
 	if err != nil {
 		return Config{}, err
 	}
@@ -303,6 +318,10 @@ func FromEnv() (Config, error) {
 		return Config{}, err
 	}
 	manualLLMEnabled, err := getenvBool("AGENTDOCK_MANUAL_LLM_ENABLED", false)
+	if err != nil {
+		return Config{}, err
+	}
+	manualLLMPrivacyEnabled, err := getenvBool("AGENTDOCK_MANUAL_LLM_PRIVACY_ENABLED", false)
 	if err != nil {
 		return Config{}, err
 	}
@@ -387,6 +406,8 @@ func FromEnv() (Config, error) {
 		CommandShell:                 commandShell,
 		CommandShellArgs:             []string{"-c"},
 		RTKEnabled:                   rtkEnabled,
+		RTKReadEnabled:               rtkReadEnabled,
+		RTKReadLevel:                 rtkReadLevel,
 		Host:                         getenv("AGENTDOCK_HOST", "127.0.0.1"),
 		Port:                         port,
 		AuthToken:                    os.Getenv("AGENTDOCK_AUTH_TOKEN"),
@@ -406,6 +427,9 @@ func FromEnv() (Config, error) {
 		BrowserReuseExistingCDP:      browserReuseExistingCDP,
 		ACPEnabled:                   acpEnabled,
 		ManualLLMEnabled:             manualLLMEnabled,
+		ManualLLMPrivacyEnabled:      manualLLMPrivacyEnabled,
+		ManualLLMPrivacyModelDir:     strings.TrimSpace(os.Getenv("AGENTDOCK_MANUAL_LLM_PRIVACY_MODEL_DIR")),
+		ManualLLMModels:              splitCommaSeparated(os.Getenv("AGENTDOCK_MANUAL_LLM_MODELS")),
 		ManualLLMPreviewBytes:        manualLLMPreviewBytes,
 		ManualLLMSliceBytes:          manualLLMSliceBytes,
 		ManualLLMMaxSliceBytes:       manualLLMMaxSliceBytes,
@@ -479,18 +503,11 @@ func (c *Config) Normalize() error {
 		return err
 	}
 	c.MCPAppsMode = mcpAppsMode
-	// 零值代表“未配置”，先补默认再校验，避免直接构造 Config 的调用方失败。
-	if c.TraceRetentionDays == 0 {
-		c.TraceRetentionDays = defaultTraceRetentionDays
-	}
 	if c.TraceBufferSize == 0 {
 		c.TraceBufferSize = defaultTraceBufferSize
 	}
 	if c.TraceFlushMS == 0 {
 		c.TraceFlushMS = defaultTraceFlushMS
-	}
-	if c.TraceMaxRecords == 0 {
-		c.TraceMaxRecords = defaultTraceMaxRecords
 	}
 	if c.NetworkCaptureMax == 0 {
 		c.NetworkCaptureMax = defaultNetworkCaptureMax
@@ -506,17 +523,13 @@ func (c *Config) Normalize() error {
 		return fmt.Errorf("AGENTDOCK_USAGE_COUNT_MODE: %w", err)
 	}
 	c.UsageCountMode = usageCountMode
-	c.TraceMode = TraceMode(strings.ToLower(strings.TrimSpace(string(c.TraceMode))))
-	if c.TraceMode == "" {
-		c.TraceMode = TraceModeOff
+	traceMode, err := ParseTraceMode(string(c.TraceMode))
+	if err != nil {
+		return err
 	}
-	switch c.TraceMode {
-	case TraceModeOff, TraceModeMemory, TraceModeDisk:
-	default:
-		return fmt.Errorf("unsupported trace mode %q; expected off, memory, or disk", c.TraceMode)
-	}
-	if c.TraceRetentionDays < 1 || c.TraceRetentionDays > maxTraceRetentionDays {
-		return fmt.Errorf("AGENTDOCK_TRACE_RETENTION_DAYS must be between 1 and %d: %d", maxTraceRetentionDays, c.TraceRetentionDays)
+	c.TraceMode = traceMode
+	if c.TraceRetentionDays < 0 || c.TraceRetentionDays > maxTraceRetentionDays {
+		return fmt.Errorf("AGENTDOCK_TRACE_RETENTION_DAYS must be between 0 and %d: %d", maxTraceRetentionDays, c.TraceRetentionDays)
 	}
 	if c.TraceBufferSize < 1 || c.TraceBufferSize > 1024 {
 		return fmt.Errorf("AGENTDOCK_TRACE_BUFFER_SIZE must be between 1 and 1024: %d", c.TraceBufferSize)
@@ -524,8 +537,8 @@ func (c *Config) Normalize() error {
 	if c.TraceFlushMS < 100 || c.TraceFlushMS > 60000 {
 		return fmt.Errorf("AGENTDOCK_TRACE_FLUSH_MS must be between 100 and 60000: %d", c.TraceFlushMS)
 	}
-	if c.TraceMaxRecords < 100 || c.TraceMaxRecords > 50000 {
-		return fmt.Errorf("AGENTDOCK_TRACE_MAX_RECORDS must be between 100 and 50000: %d", c.TraceMaxRecords)
+	if c.TraceMaxRecords != 0 && (c.TraceMaxRecords < 100 || c.TraceMaxRecords > 50000) {
+		return fmt.Errorf("AGENTDOCK_TRACE_MAX_RECORDS must be 0 or between 100 and 50000: %d", c.TraceMaxRecords)
 	}
 	c.BrowserExecutablePath = strings.TrimSpace(c.BrowserExecutablePath)
 	if c.BrowserExecutablePath != "" {
@@ -960,6 +973,19 @@ func getenvBool(key string, fallback bool) (bool, error) {
 		return false, fmt.Errorf("parse %s as boolean: %w", key, err)
 	}
 	return parsed, nil
+}
+
+// getenvRTKReadLevel 读取 read_file 的 rtk 过滤档位，缺省为 minimal。
+func getenvRTKReadLevel(key string) (string, error) {
+	value := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	if value == "" {
+		return rtk.DefaultReadLevel, nil
+	}
+	switch value {
+	case rtk.ReadLevelNone, rtk.ReadLevelMinimal, rtk.ReadLevelAggressive:
+		return value, nil
+	}
+	return "", fmt.Errorf("%s 必须是 none/minimal/aggressive", key)
 }
 
 func getenvOAuthAccessTokenTTL(key string, fallback int64) (seconds int64, never bool, err error) {

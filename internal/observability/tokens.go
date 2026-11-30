@@ -110,28 +110,42 @@ func CountJSONTokens(value any) int {
 
 // CountJSONTokensWithMode 按指定模式统计值经 JSON 序列化后的 token 数。
 func CountJSONTokensWithMode(value any, mode TokenCountMode) int {
+	tokens, _ := measureJSON(value, normalizeTokenCountMode(mode), false)
+	return tokens
+}
+
+// CountJSONUsage returns an estimated token count and the exact compact JSON
+// encoding size. Both measurements are zero for an absent or unencodable value.
+func CountJSONUsage(value any) (tokens int, size uint64) {
+	return measureJSON(value, CurrentTokenCountMode(), true)
+}
+
+func measureJSON(value any, mode TokenCountMode, measureBytes bool) (tokens int, size uint64) {
 	if value == nil {
-		return 0
+		return 0, 0
 	}
-	mode = normalizeTokenCountMode(mode)
 	switch v := value.(type) {
 	case string:
 		if len(v) > largeJSONStringThreshold {
-			return CountTextTokensWithMode(v, mode)
+			if measureBytes {
+				size = uint64(2 + jsonStringContentBytes(v))
+			}
+			return CountTextTokensWithMode(v, mode), size
 		}
 	case []byte:
 		if len(v) > largeJSONStringThreshold {
+			size = uint64(base64.StdEncoding.EncodedLen(len(v)) + 2)
 			if mode == TokenCountModeChars {
-				return tokensFromCharCount(base64.StdEncoding.EncodedLen(len(v)) + 2)
+				return tokensFromCharCount(int(size)), size
 			}
-			return countLargeBytesTokens(v)
+			return countLargeBytesTokens(v), size
 		}
 	case map[string]any:
-		return countMapJSONTokensWithMode(v, mode)
+		return measureJSONMap(v, mode, measureBytes)
 	case toolcore.Result:
-		return countMapJSONTokensWithMode(map[string]any(v), mode)
+		return measureJSONMap(map[string]any(v), mode, measureBytes)
 	}
-	return countEncodedJSONTokensWithMode(value, mode)
+	return measureEncodedJSON(value, mode, 0)
 }
 
 func countLargeBytesTokens(data []byte) int {
@@ -151,35 +165,71 @@ func countLargeBytesTokens(data []byte) int {
 	return counted * encodedTotal / sampleLen
 }
 
-func countMapJSONTokensWithMode(m map[string]any, mode TokenCountMode) int {
-	hasLarge := false
-	for _, entry := range m {
-		if s, ok := entry.(string); ok && len(s) > largeJSONStringThreshold {
-			hasLarge = true
-			break
-		}
-	}
-	if !hasLarge {
-		return countEncodedJSONTokensWithMode(m, mode)
-	}
-	largeCount := 0
-	rest := make(map[string]any, len(m))
+func measureJSONMap(m map[string]any, mode TokenCountMode, measureBytes bool) (int, uint64) {
+	var rest map[string]any
+	largeChars, largeTokens := 0, 0
+	var largeBytes uint64
 	for k, entry := range m {
-		if s, ok := entry.(string); ok && len(s) > largeJSONStringThreshold {
-			if mode == TokenCountModeChars {
-				largeCount += utf8.RuneCountInString(s)
-			} else {
-				largeCount += CountTextTokensWithMode(s, TokenCountModeTiktoken)
+		if text, ok := entry.(string); ok && len(text) > largeJSONStringThreshold {
+			if rest == nil {
+				rest = make(map[string]any, len(m))
 			}
 			rest[k] = ""
-			continue
+			if measureBytes {
+				largeBytes += uint64(jsonStringContentBytes(text))
+			}
+			if mode == TokenCountModeChars {
+				largeChars += utf8.RuneCountInString(text)
+			} else {
+				largeTokens += CountTextTokensWithMode(text, mode)
+			}
 		}
-		rest[k] = entry
 	}
-	if mode == TokenCountModeChars {
-		return tokensFromCharCount(largeCount + encodedJSONCharCount(rest))
+	if rest == nil {
+		return measureEncodedJSON(m, mode, 0)
 	}
-	return largeCount + countEncodedJSONTokensWithMode(rest, TokenCountModeTiktoken)
+	for k, entry := range m {
+		if _, shortened := rest[k]; !shortened {
+			rest[k] = entry
+		}
+	}
+	tokens, size := measureEncodedJSON(rest, mode, largeChars)
+	if size == 0 {
+		return 0, 0
+	}
+	return tokens + largeTokens, size + largeBytes
+}
+
+// The standard library's v1 and v2 engines encode an invalid UTF-8 byte as
+// either an escape or a literal replacement rune. Follow the installed encoder.
+var jsonInvalidUTF8ExtraBytes = func() int {
+	encoded, _ := json.Marshal("\xff")
+	return len(encoded) - 3 // exclude the quotes and the original byte
+}()
+
+// Match encoding/json's default string escaping without allocating a second
+// copy of multi-megabyte output strings. Quotes are counted by the caller.
+func jsonStringContentBytes(text string) int {
+	size := len(text)
+	for i := 0; i < len(text); i++ {
+		b := text[i]
+		switch {
+		case b >= utf8.RuneSelf:
+			r, width := utf8.DecodeRuneInString(text[i:])
+			switch {
+			case r == utf8.RuneError && width == 1:
+				size += jsonInvalidUTF8ExtraBytes
+			case r == '\u2028' || r == '\u2029':
+				size += 3
+			}
+			i += width - 1
+		case b == '"' || b == '\\' || b == '\b' || b == '\f' || b == '\n' || b == '\r' || b == '\t':
+			size++
+		case b < 0x20 || b == '<' || b == '>' || b == '&':
+			size += 5
+		}
+	}
+	return size
 }
 
 type sampleCountWriter struct {
@@ -198,9 +248,8 @@ func (w *sampleCountWriter) Write(p []byte) (int, error) {
 }
 
 type runeCountWriter struct {
-	chars    int
-	lastByte byte
-	total    int
+	chars int
+	total int
 }
 
 func (w *runeCountWriter) Write(p []byte) (int, error) {
@@ -208,46 +257,28 @@ func (w *runeCountWriter) Write(p []byte) (int, error) {
 		if b&0xc0 != 0x80 {
 			w.chars++
 		}
-		w.lastByte = b
 	}
 	w.total += len(p)
 	return len(p), nil
 }
 
-func encodedJSONCharCount(value any) int {
-	var w runeCountWriter
-	if err := json.NewEncoder(&w).Encode(value); err != nil {
-		return 0
-	}
-	chars := w.chars
-	// 去掉 json.Encoder 末尾自动追加的单个换行符，使其与 json.Marshal 一致。
-	if w.total > 0 && w.lastByte == '\n' && chars > 0 {
-		chars--
-	}
-	return chars
-}
-
-func countEncodedJSONTokensWithMode(value any, mode TokenCountMode) int {
+func measureEncodedJSON(value any, mode TokenCountMode, extraChars int) (tokens int, size uint64) {
 	if mode == TokenCountModeChars {
-		return tokensFromCharCount(encodedJSONCharCount(value))
+		var w runeCountWriter
+		if err := json.NewEncoder(&w).Encode(value); err != nil {
+			return 0, 0
+		}
+		// The encoder appends one newline beyond the compact JSON value.
+		return tokensFromCharCount(w.chars - 1 + extraChars), uint64(w.total - 1)
 	}
 	var w sampleCountWriter
 	if err := json.NewEncoder(&w).Encode(value); err != nil {
-		return 0
+		return 0, 0
 	}
-	total := w.total
-	if total > 0 && (w.sampleLen < total || w.buf[w.sampleLen-1] == '\n') {
-		total--
-	}
-	if total <= 0 {
-		return 0
-	}
+	total := w.total - 1
 	sampleLen := min(w.sampleLen, total)
 	counted := countSampleTokens(string(w.buf[:sampleLen]))
-	if sampleLen == total {
-		return counted
-	}
-	return counted * total / sampleLen
+	return counted * total / sampleLen, uint64(total)
 }
 
 func countSampleTokens(sample string) int {

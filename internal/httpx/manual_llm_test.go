@@ -18,6 +18,7 @@ import (
 
 	"github.com/uvwt/agentdock/internal/app"
 	"github.com/uvwt/agentdock/internal/auth"
+	"github.com/uvwt/agentdock/internal/config"
 	"github.com/uvwt/agentdock/internal/envstore"
 	"github.com/uvwt/agentdock/internal/manualllm"
 	"github.com/uvwt/agentdock/internal/mcp"
@@ -450,6 +451,119 @@ func TestManualV1ModelsEndpoint(t *testing.T) {
 	if lastSeen, _ := entry["last_seen"].(string); lastSeen == "" {
 		t.Fatalf("expected last_seen timestamp, got %#v", entry["last_seen"])
 	}
+}
+
+func TestManualV1ModelsPersistedAliases(t *testing.T) {
+	const key = "AGENTDOCK_MANUAL_LLM_MODELS"
+	const token = "models-test-token"
+	cfg := testConfig(t)
+	cfg.ManualLLMEnabled = true
+	cfg.AuthToken = token
+	envPath := filepath.Join(t.TempDir(), "agentdock.env")
+	t.Setenv("AGENTDOCK_ENV_FILE", envPath)
+
+	newMux := func(cfg config.Config) *http.ServeMux {
+		t.Helper()
+		rt, err := app.NewRuntime(cfg)
+		if err != nil {
+			t.Fatalf("new runtime: %v", err)
+		}
+		t.Cleanup(func() { _ = rt.Close() })
+		mux := http.NewServeMux()
+		oauthStore := auth.NewOAuthStore()
+		registerManualLLM(mux, rt, cfg, oauthStore)
+		registerRuntimeAPI(mux, rt, cfg, oauthStore)
+		registerDashboard(mux, cfg, nil, mux)
+		return mux
+	}
+
+	serve := func(mux *http.ServeMux, req *http.Request, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s: got %d, want %d (%s)", req.Method, req.URL.Path, rec.Code, want, rec.Body.String())
+		}
+		return rec
+	}
+	fetchModels := func(mux *http.ServeMux, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := newLocalRuntimeRequest(http.MethodGet, "/v1/models", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		return serve(mux, req, want)
+	}
+
+	before := newMux(cfg)
+	serve(before, newLocalJSONRuntimeRequest(http.MethodPost, "/dashboard/api/config",
+		strings.NewReader(`{"AGENTDOCK_MANUAL_LLM_MODELS":"bad\u0000alias"}`)), http.StatusBadRequest)
+	serve(before, newLocalJSONRuntimeRequest(http.MethodPost, "/dashboard/api/config",
+		strings.NewReader(`{"AGENTDOCK_MANUAL_LLM_MODELS":" gemini4neon, , gemini4neon, another-model "}`)), http.StatusOK)
+	if body := fetchModels(before, http.StatusOK).Body.String(); !strings.Contains(body, `"data":[]`) {
+		t.Fatalf("save should take effect after restart, got %s", body)
+	}
+	persisted, err := envstore.ParseFile(envPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := persisted[key]; got != " gemini4neon, , gemini4neon, another-model " {
+		t.Fatalf("saved aliases = %q", got)
+	}
+
+	// Start a fresh runtime from the saved value without sending a Responses request.
+	t.Setenv(key, persisted[key])
+	t.Setenv("AGENTDOCK_MANUAL_LLM_ENABLED", "true")
+	t.Setenv("AGENTDOCK_AUTH_TOKEN", token)
+	t.Setenv("AGENTDOCK_HOME", cfg.AgentDockHome)
+	t.Setenv("AGENTDOCK_DEFAULT_DIR", cfg.AgentDockDefaultDir)
+	loaded, err := config.FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := newMux(loaded)
+	configResp := serve(after, newLocalRuntimeRequest(http.MethodGet, "/dashboard/api/config", nil), http.StatusOK)
+	var activeConfig struct{ Values map[string]string }
+	if err := json.Unmarshal(configResp.Body.Bytes(), &activeConfig); err != nil {
+		t.Fatal(err)
+	}
+	if got := activeConfig.Values[key]; got != "gemini4neon,gemini4neon,another-model" {
+		t.Fatalf("active config aliases = %q", got)
+	}
+	serve(after, newLocalRuntimeRequest(http.MethodGet, "/v1/models", nil), http.StatusUnauthorized)
+	assertAliases := func() {
+		t.Helper()
+		rec := fetchModels(after, http.StatusOK)
+		var body struct {
+			Object string
+			Data   []struct {
+				manualllm.ModelUsage
+				Object string
+				Owner  string `json:"owned_by"`
+			}
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Object != "list" || len(body.Data) != 2 || body.Data[0].ID != "gemini4neon" || body.Data[1].ID != "another-model" {
+			t.Fatalf("unexpected model list: %s", rec.Body.String())
+		}
+		for _, model := range body.Data {
+			if model.Object != "model" || model.Owner != "manual-bridge" || model.Requests != 0 || model.LastSeen != "" || model.Created <= 0 {
+				t.Fatalf("unexpected unused alias: %+v", model)
+			}
+		}
+	}
+	assertAliases()
+
+	toggle := func(payload string) {
+		t.Helper()
+		req := newLocalJSONRuntimeRequest(http.MethodPost, "/internal/runtime/manual-llm/toggle", strings.NewReader(payload))
+		req.Header.Set("Authorization", "Bearer "+token)
+		serve(after, req, http.StatusOK)
+	}
+	toggle(`{"enabled":false,"persist":false}`)
+	fetchModels(after, http.StatusNotFound)
+	toggle(`{"enabled":true,"persist":false}`)
+	assertAliases()
 }
 
 func TestManualV1ModelsDisabledAndMethodMismatch(t *testing.T) {

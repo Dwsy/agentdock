@@ -12,10 +12,8 @@ import (
 )
 
 const (
-	// traceExportDefaultLimit 是导出的默认条数，覆盖完整保留窗口的常规规模。
-	traceExportDefaultLimit = 2000
-	traceExportJSONType     = "application/json"
-	traceExportCSVType      = "text/csv"
+	traceExportJSONType = "application/json"
+	traceExportCSVType  = "text/csv"
 )
 
 // traceExportCSVHeader 固定表头：一条记录占一行，列顺序不允许随实现漂移。
@@ -33,7 +31,7 @@ var traceExportCSVHeader = []string{
 // RuntimeTracesExport 按与 RuntimeTraces 相同的过滤语义导出记录。
 // format=json 输出 records 数组 JSON（缩进 2 空格）；format=csv 输出固定
 // 表头的 CSV 文本。body 是导出原文，filename 是建议文件名；非法 format
-// 返回 INVALID_ARGUMENT。limit<=0 使用默认 2000。
+// 返回 INVALID_ARGUMENT。limit<=0 导出所有匹配的记录。
 func (r *Runtime) RuntimeTracesExport(format, query, tool, source, status string, limit int) (body []byte, contentType string, filename string, err error) {
 	normalized := strings.ToLower(strings.TrimSpace(format))
 	if normalized == "" {
@@ -41,9 +39,6 @@ func (r *Runtime) RuntimeTracesExport(format, query, tool, source, status string
 	}
 	if normalized != "json" && normalized != "csv" {
 		return nil, "", "", toolErrorDetails("INVALID_ARGUMENT", "trace export format must be json or csv", "validation", map[string]any{"format": format})
-	}
-	if limit <= 0 {
-		limit = traceExportDefaultLimit
 	}
 	records := []observability.TraceRecord{}
 	if r.traces != nil {

@@ -90,7 +90,8 @@ scripts/        install/ 公开安装入口 · test/ 脚本与 UI 回归 · gove
 
 ## Commit & Pull Request Guidelines
 
-- 格式：`type(scope): 中文描述 (#PR)`，例如 `fix(windows): 恢复升级后的隧道 (#251)`。
+- Commit messages are written in English: `type(scope): English description`, e.g. `fix(windows): restore tunnel after service restart`.
+- Do not include `(#PR)` in local commit messages; add the PR number only when the commit is squashed into a PR title.
 - `type` 用 `feat|fix|refactor|perf|chore|docs`；`scope` 用平台或模块：`windows`、`macos`、`release`、`mcp`、`desktop`、`installer`、`tunnel`、`skill`。
 - PR 必须通过 `make check`；只改了单平台时明确写出未验证平台。
 - 改动更新/安装链路时，说明 rollback 路径；不要提交新的版本号特判。
@@ -98,7 +99,7 @@ scripts/        install/ 公开安装入口 · test/ 脚本与 UI 回归 · gove
 ## Security & Configuration Tips
 
 - 不提交 token、配对码、设备身份；配置样例只改 `.env.example`。
-- 调用追踪会把 `exec_command` 的命令与 stdout/stderr 落盘（默认脱敏 `KEY=value`、`Authorization:`/`X-Api-Key:`、JSON token、URL 内嵌凭据），但仍可能残留自由文本里的密钥：不要把 trace 内容原样贴到公开 issue/PR。
+- 调用追踪会把 `bash` 的命令与 stdout/stderr 落盘（默认脱敏 `KEY=value`、`Authorization:`/`X-Api-Key:`、JSON token、URL 内嵌凭据），但仍可能残留自由文本里的密钥：不要把 trace 内容原样贴到公开 issue/PR。
 - `/internal/runtime/*` 未启用认证时仅允许回环访问；公网必须 Bearer 或 OAuth。
 - 不可信路径用 `os.OpenRoot` 约束；权限校验用 `internal/fs/securepath`，写入用 `internal/fs/atomicfile`，不要手工拼接后直接 `os.ReadFile`。
 - 自进化裁决只属本地 AgentDock；Nexus 侧只存储 Recall/Workflow，不要在 Core 加模型 Provider 调用。

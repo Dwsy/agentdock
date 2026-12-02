@@ -320,7 +320,7 @@ func searchText(req *Request) (*Response, error) {
 				Path: filepath.ToSlash(candidate.full), RelativePath: filepath.ToSlash(candidate.rel), Line: index + 1,
 				Column: len([]byte(line[:location[0]])) + 1, Preview: truncateRunes(line, 500), MatchText: truncateRunes(line[location[0]:location[1]], 500),
 				Before: append([]string(nil), lines[beforeStart:index]...), After: append([]string(nil), lines[index+1:afterEnd]...),
-				ContextStartLine: beforeStart + 1, ContextEndLine: afterEnd,
+				ContextStartLine: searchContextLinePtr(beforeStart+1, index+1, afterEnd), ContextEndLine: searchContextLinePtr(afterEnd, index+1, beforeStart+1),
 			})
 		}
 		if truncated {
@@ -331,6 +331,13 @@ func searchText(req *Request) (*Response, error) {
 		Path: root, Query: req.Query, Engine: "go_wsl", Matches: &matches,
 		TotalMatches: intPtr(len(matches)), Truncated: boolPtr(truncated),
 	}, nil
+}
+
+func searchContextLinePtr(value, line, otherBound int) *int {
+	if value == line && otherBound == line {
+		return nil
+	}
+	return intPtr(value)
 }
 
 func splitLines(text string) []string {

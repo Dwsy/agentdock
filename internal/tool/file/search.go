@@ -262,7 +262,10 @@ func (svc *Service) parseRGJSONReader(reader io.Reader, searchRoot string, opts 
 				// An overflow match inside this window is also a line of trailing context.
 				after := lastMatch["after"].([]string)
 				lastMatch["after"] = append(after, line)
-				lastMatch["context_end_line"] = event.Data.LineNumber
+				if _, ok := lastMatch["start"]; !ok {
+					lastMatch["start"] = lastLine
+				}
+				lastMatch["end"] = event.Data.LineNumber
 			}
 			truncated = truncated || event.Type == "match"
 			if truncated && (path != lastPath || event.Data.LineNumber >= contextEnd) {
@@ -275,7 +278,10 @@ func (svc *Service) parseRGJSONReader(reader io.Reader, searchRoot string, opts 
 			if lastMatch != nil && lastPath == path {
 				after, _ := lastMatch["after"].([]string)
 				lastMatch["after"] = append(after, line)
-				lastMatch["context_end_line"] = event.Data.LineNumber
+				if _, ok := lastMatch["start"]; !ok {
+					lastMatch["start"] = lastLine
+				}
+				lastMatch["end"] = event.Data.LineNumber
 			} else {
 				before[path] = append(before[path], line)
 				if opts.ContextLines > 0 && len(before[path]) > opts.ContextLines {
@@ -291,7 +297,11 @@ func (svc *Service) parseRGJSONReader(reader io.Reader, searchRoot string, opts 
 			}
 			beforeLines := append([]string(nil), before[path]...)
 			before[path] = nil
-			entry := map[string]any{"path": path, "line": event.Data.LineNumber, "column": column, "preview": truncateString(line, 500), "match_text": truncateString(matchText, 500), "before": beforeLines, "after": []string{}, "context_start_line": event.Data.LineNumber - len(beforeLines), "context_end_line": event.Data.LineNumber}
+			entry := map[string]any{"path": path, "line": event.Data.LineNumber, "column": column, "preview": truncateString(line, 500), "match_text": truncateString(matchText, 500), "before": beforeLines, "after": []string{}}
+			if len(beforeLines) > 0 {
+				entry["start"] = event.Data.LineNumber - len(beforeLines)
+				entry["end"] = event.Data.LineNumber
+			}
 			matches = append(matches, entry)
 			lastMatch = entry
 			lastPath = path
@@ -459,7 +469,12 @@ func (svc *Service) searchTextGoWithLimits(ctx context.Context, p workspace.Path
 				return filepath.SkipAll
 			}
 			before, after := contextAround(lines, i, opts.ContextLines)
-			matches = append(matches, map[string]any{"path": displayPath, "line": i + 1, "column": column, "preview": truncateString(line, 500), "match_text": truncateString(matchText, 500), "before": before, "after": after, "context_start_line": i + 1 - len(before), "context_end_line": i + 1 + len(after)})
+			entry := map[string]any{"path": displayPath, "line": i + 1, "column": column, "preview": truncateString(line, 500), "match_text": truncateString(matchText, 500), "before": before, "after": after}
+			if len(before) > 0 || len(after) > 0 {
+				entry["start"] = i + 1 - len(before)
+				entry["end"] = i + 1 + len(after)
+			}
+			matches = append(matches, entry)
 		}
 		return nil
 	})

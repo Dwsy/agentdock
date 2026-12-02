@@ -216,6 +216,16 @@ func (svc *Service) fileEditDelete(request EditRequest) (Result, error) {
 		return nil, toolErrorDetails("IS_DIRECTORY", "directory deletion requires recursive=true", "validation", map[string]any{"path": p.Display})
 	}
 	result := Result{"action": "delete", "path": p.Display, "dry_run": dryRun, "changed": true, "success": true, "recursive": recursive, "summary": "deleted " + p.Display}
+	// 删除本身没有 diff，历史层只能显示一行 summary。trace 开启时顺手
+	// 把被删正文保存成 full -> empty 的 unified diff，供 UI 渲染；只在
+	// capture hook 存在时读取，普通调用不付这份 IO。失败绝不阻断删除。
+	if request.captureDiff != nil && !snapshot.Info.IsDir() {
+		if preview, _, stats, diffErr := textFileDeletionDiff(p.Abs, p.Display, request); diffErr == nil {
+			result["diff_preview"] = preview
+			result["insertions"] = stats.Insertions
+			result["deletions"] = stats.Deletions
+		}
+	}
 	if dryRun {
 		return result, nil
 	}
@@ -307,6 +317,15 @@ func (svc *Service) fileEditMove(request EditRequest) (Result, error) {
 	}
 	changed := src.Abs != dest.Abs
 	result := Result{"action": "move", "path": src.Display, "new_path": dest.Display, "dry_run": dryRun, "changed": changed, "success": true, "summary": "moved " + src.Display + " to " + dest.Display}
+	// 纯路径变更没有 diff，历史层只能显示 from/to。trace 开启时生成一份
+	// rename 分节（含源码可见）供 UI 渲染；best-effort，失败不阻断移动。
+	if request.captureDiff != nil && changed && !srcInfo.IsDir() {
+		if preview, _, stats, diffErr := textFileMoveDiff(src.Abs, src.Display, dest.Display, request); diffErr == nil {
+			result["diff_preview"] = preview
+			result["insertions"] = stats.Insertions
+			result["deletions"] = stats.Deletions
+		}
+	}
 	if dryRun || !changed {
 		return result, nil
 	}

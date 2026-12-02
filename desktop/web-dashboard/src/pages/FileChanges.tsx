@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FolderTree, FolderGit2, Search, GitCompare, FileText, Columns2, ChevronDown, ChevronRight, Clock3, ChartColumn } from 'lucide-react';
+import { FolderTree, FolderGit2, Search, Columns2, ChevronDown, ChevronRight, Clock3, ChartColumn } from 'lucide-react';
 import { api, type FileChanges as FileChangesData, type FileChange, type Tasks as TasksData } from '../api';
 import { Panel, SectionTitle, Badge, fmt, relTime } from '../ui';
 import HistoryChart from '../components/HistoryChart';
@@ -8,41 +8,14 @@ import { DEFAULT_HISTORY_SELECTION, HISTORY_RANGES, historyBounds, historyDateLa
 import FileTree from '../components/FileTree';
 import { buildProjectGroups } from '../lib/taskProjects';
 import { changeDisplayPath, fileChangeKey, groupChangesByProject, type ChangeProjectGroup } from '../lib/changeProjects';
-import DiffViewer from '../components/DiffViewer';
+import FileChangePreview from '../components/FileChangePreview';
 import CopyButton, { FileNameCopy } from '../components/CopyButton';
-import MarkdownView from '../components/MarkdownView';
-import { fileDiffPreview } from '../lib/diffPreview';
 import { loadTraceDetail, traceChangeDiff, traceFileDiff } from '../lib/traceDetail';
 import { usePersistedState } from '../lib/usePersistedState';
 import { moveListSelection } from '../lib/listKeyboard';
 
-function isMarkdown(path: string) {
-  return /\.(md|mdx)$/i.test(path);
-}
-
 function FileDetail({ change }: { change: FileChange }) {
   const [tab, setTab] = usePersistedState<'diff' | 'render'>('file-detail-tab', 'diff');
-  const markdown = isMarkdown(change.path);
-  // 批量预览在旧记录里每行都可能是同一段多文件 diff；Markdown 正文只能取
-  // 当前选中文件的分节，否则会把别的文件新增行拼进来。
-  const preview = useMemo(
-    () => fileDiffPreview(change.diff || '', { path: change.path, moveTo: change.move_to }),
-    [change.diff, change.path, change.move_to],
-  );
-  const md = useMemo(
-    () => preview.lines.filter((line) => line.type === 'add').map((line) => line.text).join('\n'),
-    [preview.lines],
-  );
-  // 渲染标签的持久化状态跨文件共享：切到非 Markdown 文件时必须回到 Diff。
-  const activeTab = markdown ? tab : 'diff';
-  const markdownHint = !(change.diff || '').trim()
-    ? '暂无此文件的 diff 预览，无法还原 Markdown 正文'
-    : !preview.matched
-      ? '未能从 diff 预览中定位该文件的分节，无法还原 Markdown 正文'
-      : md.trim()
-        ? ''
-        : '该文件的 diff 分节中没有新增行，无法还原 Markdown 正文';
-
   return (
     <div className="animate-fade-in">
       <div className="mb-3 flex flex-wrap items-start gap-3 rounded-xl border border-border/60 bg-card/40 p-3.5">
@@ -59,33 +32,7 @@ function FileDetail({ change }: { change: FileChange }) {
         <CopyButton text={change.path} label="复制路径" />
       </div>
 
-      <div className="mb-2 flex flex-wrap gap-1">
-        <button onClick={() => setTab('diff')} className={`glass-control flex items-center gap-1 rounded-md px-2.5 py-1 text-xs ${activeTab === 'diff' ? 'text-foreground' : 'text-muted-foreground'}`}>
-          <GitCompare size={12} /> Diff
-        </button>
-        {markdown && (
-          <button onClick={() => setTab('render')} className={`glass-control flex items-center gap-1 rounded-md px-2.5 py-1 text-xs ${activeTab === 'render' ? 'text-foreground' : 'text-muted-foreground'}`}>
-            <FileText size={12} /> Markdown 渲染
-          </button>
-        )}
-      </div>
-
-      {activeTab === 'diff' ? (
-        <DiffViewer
-          diff={change.diff || ''}
-          filePath={change.path}
-          moveTo={change.move_to}
-          insertions={change.insertions}
-          deletions={change.deletions}
-          truncated={change.truncated}
-        />
-      ) : markdownHint ? (
-        <div className="rounded-lg border border-border/60 bg-muted/20 px-4 py-8 text-center text-xs text-muted-foreground">{markdownHint}</div>
-      ) : (
-        <div className="scrollbar-thin max-h-[520px] overflow-auto rounded-lg border border-border/60 bg-muted/20 p-4">
-          <MarkdownView content={md} />
-        </div>
-      )}
+      <FileChangePreview change={change} tab={tab} onTabChange={setTab} />
     </div>
   );
 }

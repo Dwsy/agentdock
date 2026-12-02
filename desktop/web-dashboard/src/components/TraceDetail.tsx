@@ -8,8 +8,8 @@ import { hasTruncatedPayload, hasTruncatedPreview, isTraceTextTruncated, loadTra
 import { CodeSource } from './CodeSource';
 import CommandBlock from './CommandBlock';
 import MarkdownView from './MarkdownView';
-import DiffViewer from './DiffViewer';
-import CopyButton, { FileNameCopy } from './CopyButton';
+import FileChangePreview from './FileChangePreview';
+import CopyButton from './CopyButton';
 import { ReadFileCard, ViewImageCard, type ReadFileResult, type ViewImageResult } from './TraceResultCards';
 
 const sourceClass = 'code-surface scrollbar-thin overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed';
@@ -129,34 +129,32 @@ function TraceDetailBody({ record }: { record: TraceRecord }) {
             const diff = traceChangeDiff(fc, fileDiff);
             return (
               <div key={i} className="rounded-xl border border-border/60 bg-card/40">
-                <div className="flex flex-wrap items-center gap-2 p-3 text-xs">
-                  <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${fc.action === 'create' ? 'bg-sky-500/10 text-sky-500' : 'bg-violet-500/10 text-violet-500'}`}>{fc.action}</span>
-                  <div className="min-w-16 flex-1"><FileNameCopy path={fc.path} displayPath={shortPath(fc.path)} /></div>
-                  {(fc.insertions != null || fc.deletions != null) && (
-                    <span className="flex shrink-0 gap-1.5 tabular text-[11px]" title="记录的增删行数">
-                      <span className="text-emerald-500">+{fc.insertions ?? 0}</span>
-                      <span className="text-red-500">−{fc.deletions ?? 0}</span>
-                    </span>
-                  )}
-                  <CopyButton text={fc.path} label="复制路径" title={`复制路径 · ${fc.path}`} />
+                <div className="flex">
                   <button type="button" onClick={() => setOpenFile(openFile === i ? -1 : i)} aria-expanded={openFile === i}
-                    aria-label={openFile === i ? '收起 diff' : '展开 diff'} title={openFile === i ? '收起 diff' : '展开 diff'}
-                    className="glass-control shrink-0 rounded-md p-1.5 text-muted-foreground hover:text-foreground">
-                    <ChevronDown size={13} aria-hidden="true" className={openFile === i ? 'rotate-180' : ''} />
+                    aria-label={openFile === i ? '收起 diff' : '展开 diff'}
+                    className="flex min-w-0 flex-1 flex-wrap items-center gap-2 rounded-xl p-3 text-left text-xs text-muted-foreground hover:bg-muted/30 hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+                    <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${fc.action === 'create' ? 'bg-sky-500/10 text-sky-500' : 'bg-violet-500/10 text-violet-500'}`}>{fc.action}</span>
+                    <span className="min-w-16 flex-1 truncate font-mono" title={fc.path}>{shortPath(fc.path)}</span>
+                    {(fc.insertions != null || fc.deletions != null) && (
+                      <span className="flex shrink-0 gap-1.5 tabular text-[11px]" title="记录的增删行数">
+                        <span className="text-emerald-500">+{fc.insertions ?? 0}</span>
+                        <span className="text-red-500">−{fc.deletions ?? 0}</span>
+                      </span>
+                    )}
+                    <ChevronDown size={13} aria-hidden="true" className={`shrink-0 transition-transform ${openFile === i ? 'rotate-180' : ''}`} />
                   </button>
+                  <CopyButton text={fc.path} label="复制路径" title={`复制路径 · ${fc.path}`} className="glass-control my-2 mr-2 shrink-0 self-start rounded-md p-1.5 text-muted-foreground hover:text-foreground" />
                 </div>
                 {openFile === i && (
                   <div className="border-t border-border/60 p-3">
                     {loading ? (
                       <p role="status" className="text-xs text-muted-foreground">{fc.truncated ? '正在读取完整 diff…' : '正在读取 diff…'}</p>
                     ) : (
-                      <DiffViewer
+                      <FileChangePreview
+                        change={fc}
                         diff={diff.text}
-                        filePath={fc.path}
-                        moveTo={fc.move_to}
-                        insertions={fc.insertions}
-                        deletions={fc.deletions}
                         truncated={diff.truncated}
+                        defaultTab={fc.action === 'create' ? 'render' : 'diff'}
                       />
                     )}
                   </div>

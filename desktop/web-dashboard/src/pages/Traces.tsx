@@ -8,7 +8,7 @@ import ListPagination from '../components/ListPagination';
 import { recordDateTime } from '../lib/recordTime';
 import { groupTracesByProject, type TraceProjectGroup } from '../lib/traceProjects';
 import { TRACE_PAGE_SIZE, pageTimeRange, nextBeforeId } from '../lib/tracePaging';
-import { traceFileChangeCounts } from '../lib/traceDetail';
+import { parseTraceResult, traceFileChangeCounts } from '../lib/traceDetail';
 import { traceOutcome } from '../lib/traceOutcome';
 import { usePersistedState } from '../lib/usePersistedState';
 import { moveListSelection } from '../lib/listKeyboard';
@@ -45,6 +45,9 @@ function TraceRow({ record, project, fileNames, selected, onSelect }: {
   const outcome = traceOutcome(record);
   const edits = traceFileChangeCounts(record.file_changes);
   const names = [...new Set(fileNames)];
+  const action = record.tool === 'file_edit'
+    ? parseTraceResult<{ action?: string }>(record.arguments)?.action
+    : undefined;
   return (
     <div className={`rounded-lg ${selected ? 'glass-chosen' : ''}`}>
       <button
@@ -65,6 +68,7 @@ function TraceRow({ record, project, fileNames, selected, onSelect }: {
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span className="min-w-0 truncate font-mono text-xs">{record.tool}</span>
+            {action && <span className="shrink-0 rounded bg-muted/60 px-1 font-mono text-[10px] text-muted-foreground">{action}</span>}
             {outcome === 'error' && <span className="shrink-0 rounded bg-red-500/10 px-1 text-[11px] font-medium text-red-500">失败</span>}
             {outcome === 'running' && <span className="shrink-0 text-[11px] font-medium text-amber-500">运行中</span>}
             {record.command && <span title="命令"><Terminal size={11} className="shrink-0 text-amber-500" /></span>}

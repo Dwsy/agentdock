@@ -64,20 +64,20 @@ func TestRuntimeAnalyticsIncludesCommandStages(t *testing.T) {
 		t.Skip("test command uses POSIX shell syntax")
 	}
 	rt := newRuntimeValidationTestRuntime(t)
-	result, err := rt.Call(context.Background(), "exec_command", map[string]any{
+	result, err := rt.Call(context.Background(), "bash", map[string]any{
 		"cmd":            "sleep 0.02",
 		"execution_mode": "sync",
 		"timeout_ms":     2000,
 	})
 	if err != nil {
-		t.Fatalf("exec_command: %v", err)
+		t.Fatalf("bash: %v", err)
 	}
 	if result["status"] != "exited" {
-		t.Fatalf("exec_command result = %#v", result)
+		t.Fatalf("bash result = %#v", result)
 	}
 
 	record := rt.observer.Snapshot().RecentCalls[0]
-	if record.Tool != "exec_command" || len(record.Stages) != 2 {
+	if record.Tool != "bash" || len(record.Stages) != 2 {
 		t.Fatalf("command analytics = %#v", record)
 	}
 	if record.Stages[0].Name != observability.StageCommandStart ||

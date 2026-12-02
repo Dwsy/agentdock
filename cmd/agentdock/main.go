@@ -13,9 +13,13 @@ import (
 	"github.com/uvwt/agentdock/internal/buildinfo"
 	"github.com/uvwt/agentdock/internal/desktopruntime"
 	"github.com/uvwt/agentdock/internal/selfupdate"
+	"github.com/uvwt/agentdock/internal/tool/coderun"
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == coderun.HelperCommand {
+		os.Exit(coderun.HelperMain())
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil {

@@ -472,11 +472,135 @@ export type SkillItem = {
 
 export type Skills = { ok: boolean; source: string; action: string; count: number; skills: SkillItem[] };
 
-export type PluginItem = { name: string; [k: string]: unknown };
+export type PluginProvenance = { origin: string; ref?: string; revision?: string; subdir?: string };
+export type PluginItem = {
+  name: string;
+  version: string;
+  enabled: boolean;
+  package_digest: string;
+  format: string;
+  skill_count: number;
+  mcp_count: number;
+  provenance?: PluginProvenance | null;
+};
 export type Plugins = { ok: boolean; source: string; count: number; plugins: PluginItem[] };
 
-export type MCPServer = { name: string; [k: string]: unknown };
+export type PluginSkill = { name: string; description: string; path: string; content_digest: string };
+export type PluginMCP = {
+  name: string;
+  description: string;
+  transport: MCPTransport;
+  url?: string;
+  command?: string;
+  cwd?: string;
+  environment_names?: string[];
+  header_names?: string[];
+  runtime_name: string;
+};
+type PluginContents = {
+  description?: string;
+  format: string;
+  provenance?: PluginProvenance | null;
+  skills: PluginSkill[] | null;
+  mcp: PluginMCP[] | null;
+  executables: string[] | null;
+  warnings: string[] | null;
+};
+export type PluginDetail = PluginContents & {
+  name: string;
+  version: string;
+  enabled: boolean;
+  package_digest: string;
+  installed_at?: string;
+};
+export type PluginReview = PluginContents & {
+  valid: boolean;
+  name?: string;
+  version?: string;
+  package_digest?: string;
+  review_token?: string;
+  issues: string[] | null;
+};
+export type PluginAction =
+  | { action: 'validate'; source: string }
+  | { action: 'install'; source: string; review_token: string; enabled: boolean }
+  | { action: 'update'; source: string; review_token: string }
+  | { action: 'enable' | 'disable'; name: string }
+  | { action: 'remove'; name: string; data_policy: 'keep' | 'purge' };
+export type PluginManageResult = {
+  ok: boolean;
+  action: PluginAction['action'];
+  name?: string;
+  version?: string;
+  enabled?: boolean;
+  changed?: boolean;
+  review?: PluginReview;
+};
+
+export type MCPTransport = 'streamable_http' | 'stdio';
+export type MCPServer = {
+  name: string;
+  display_name?: string;
+  description: string;
+  transport: MCPTransport;
+  source_type: string;
+  plugin_name?: string;
+  enabled: boolean;
+  status: string;
+  tool_count: number;
+  last_error?: string;
+  last_error_code?: string;
+  refreshed_at?: string;
+};
 export type MCPs = { ok: boolean; source: string; action: string; count: number; servers: MCPServer[] };
+export type MCPBinding = { target: string; variable: string };
+export type MCPServerConfig = {
+  name: string;
+  description: string;
+  transport: MCPTransport;
+  url?: string;
+  command?: string;
+  args?: string[];
+  cwd?: string;
+  header_env?: Record<string, string>;
+  env_from_env?: Record<string, string>;
+  enabled: boolean;
+  timeout_ms?: number;
+};
+export type MCPServerDetail = {
+  ok: boolean;
+  server: MCPServer;
+  config: MCPServerConfig;
+  header_bindings?: MCPBinding[];
+  env_bindings?: MCPBinding[];
+};
+export type MCPCallbackOption = { id: 'local' | 'agentdock' | 'nexus'; label: string };
+export type MCPEnvItem = { key: string; configured: boolean };
+export type MCPToolSummary = {
+  name: string;
+  qualified_name: string;
+  title?: string;
+  description?: string;
+};
+export type MCPConfigAction = Omit<MCPServerConfig, 'enabled'> & { action: 'add' | 'update'; enabled?: boolean };
+export type MCPAction =
+  | MCPConfigAction
+  | { action: 'enable' | 'disable' | 'remove' | 'refresh' | 'env_list' | 'auth_clear'; name: string }
+  | { action: 'env_set'; name: string; key: string; value: string }
+  | { action: 'env_unset'; name: string; key: string }
+  | { action: 'authorize'; name: string; callback_id?: MCPCallbackOption['id'] };
+export type MCPManageResult = {
+  ok: boolean;
+  action: MCPAction['action'];
+  server?: MCPServer;
+  tools?: MCPToolSummary[];
+  tool_count?: number;
+  items?: MCPEnvItem[];
+  authorization_url?: string;
+  callback_options?: MCPCallbackOption[];
+  callback_id?: MCPCallbackOption['id'];
+  expires_at?: string;
+};
 
 export type Catalog = {
   ok: boolean;
@@ -533,6 +657,38 @@ export type AppConfig = {
 
 export type ConfigUpdateResult = { ok: boolean; source: string; updated: number; hint: string };
 export type ConfigRestartResult = { ok: boolean; source: string; message: string };
+
+export type ToolProfilesState = {
+  ok: true;
+  active_profile: string;
+  profiles: string[];
+  tools: { name: string; title: string; available: boolean; enabled: boolean }[];
+};
+
+export type ToolProfileAction =
+  | { action: 'toggle'; name: string; enabled: boolean }
+  | { action: 'save'; name: string; replace?: true }
+  | { action: 'activate'; name: string };
+
+const toolProfilesPath = '/config/tool-profiles';
+
+function parseToolProfiles(data: unknown): ToolProfilesState {
+  if (data && typeof data === 'object' &&
+      'ok' in data && data.ok === true &&
+      'active_profile' in data && typeof data.active_profile === 'string' &&
+      'profiles' in data && Array.isArray(data.profiles) &&
+      data.profiles.every((profile: unknown) => typeof profile === 'string') &&
+      'tools' in data && Array.isArray(data.tools) &&
+      data.tools.every((tool: unknown): tool is ToolProfilesState['tools'][number] =>
+        !!tool && typeof tool === 'object' &&
+        'name' in tool && typeof tool.name === 'string' &&
+        'title' in tool && typeof tool.title === 'string' &&
+        'available' in tool && typeof tool.available === 'boolean' &&
+        'enabled' in tool && typeof tool.enabled === 'boolean')) {
+    return { ok: true, active_profile: data.active_profile, profiles: data.profiles, tools: data.tools };
+  }
+  throw new DashboardRequestError('MCP 工具配置响应格式不兼容', 200);
+}
 
 async function post<T>(path: string, body: unknown, timeoutMs = 40_000, signal?: AbortSignal): Promise<T> {
   const ctrl = new AbortController();
@@ -926,6 +1082,8 @@ export const api = {
   config: () => get<AppConfig>('/config'),
   configUpdate: (updates: Record<string, string>) => post<ConfigUpdateResult>('/config', updates),
   configRestart: () => post<ConfigRestartResult>('/config/restart', {}),
+  toolProfiles: async (signal?: AbortSignal) => parseToolProfiles(await get<unknown>(toolProfilesPath, signal)),
+  updateToolProfiles: async (action: ToolProfileAction) => parseToolProfiles(await post<unknown>(toolProfilesPath, action)),
   overview: () => get<Overview>('/overview'),
   analytics: () => get<Analytics>('/analytics'),
   callAnalytics: async (query: string, signal: AbortSignal) => {
@@ -961,8 +1119,14 @@ export const api = {
   artifactContentUrl: (id: string, download = false) =>
     `/dashboard/api/artifacts/${encodeURIComponent(id)}/content${download ? '?download=1' : ''}`,
   skills: () => get<Skills>('/skills'),
-  plugins: () => get<Plugins>('/plugins'),
-  mcp: () => get<MCPs>('/mcp'),
+  plugins: (signal?: AbortSignal) => get<Plugins>('/plugins', signal),
+  plugin: (name: string, signal?: AbortSignal) =>
+    get<{ ok: boolean; plugin: PluginDetail }>(`/plugins/${encodeURIComponent(name)}`, signal),
+  managePlugin: (request: PluginAction) => post<PluginManageResult>('/plugins', request),
+  mcp: (signal?: AbortSignal) => get<MCPs>('/mcp', signal),
+  mcpServer: (name: string, signal?: AbortSignal) =>
+    get<MCPServerDetail>(`/mcp/${encodeURIComponent(name)}`, signal),
+  manageMCP: (request: MCPAction, signal?: AbortSignal) => post<MCPManageResult>('/mcp', request, 40_000, signal),
   catalog: () => get<Catalog>('/catalog'),
   manualLLM: () => get<ManualLLMQueue>('/manual-llm'),
   manualLLMCancel: (request_id: string, reason = 'cancelled from dashboard') =>

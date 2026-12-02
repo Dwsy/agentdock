@@ -15,7 +15,7 @@ import (
 	pluginruntime "github.com/uvwt/agentdock/internal/plugin"
 )
 
-func TestRuntimePluginAPIIsReadOnlyAuthenticatedAndPathSafe(t *testing.T) {
+func TestRuntimePluginAPIReadsAreAuthenticatedAndPathSafe(t *testing.T) {
 	cfg := testConfig(t)
 	runtime, err := app.NewRuntime(cfg)
 	if err != nil {
@@ -80,7 +80,7 @@ func TestRuntimePluginAPIIsReadOnlyAuthenticatedAndPathSafe(t *testing.T) {
 	}
 
 	methodResponse := httptest.NewRecorder()
-	handler.ServeHTTP(methodResponse, newLocalRuntimeRequest(http.MethodPost, "/internal/runtime/plugins", nil))
+	handler.ServeHTTP(methodResponse, newLocalRuntimeRequest(http.MethodPost, "/internal/runtime/plugins/runtime-demo", nil))
 	if methodResponse.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST Plugin API status=%d body=%s", methodResponse.Code, methodResponse.Body.String())
 	}

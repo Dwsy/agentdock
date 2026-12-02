@@ -129,12 +129,13 @@ func (m *Manager) Status(storageKey, endpoint string) string {
 	endpoint = strings.TrimSpace(endpoint)
 	m.mu.Lock()
 	if state := m.activeByStorage[storageKey]; state != "" {
-		if f := m.flows[state]; f != nil && time.Now().Before(f.expiresAt) {
+		if f := m.flows[state]; f != nil && f.endpoint == endpoint && time.Now().Before(f.expiresAt) {
 			m.mu.Unlock()
 			return StatusAuthorizing
 		}
 	}
-	_, challenged := m.challenges[storageKey]
+	challenge, challenged := m.challenges[storageKey]
+	challenged = challenged && challenge.endpoint == endpoint
 	m.mu.Unlock()
 	grant, err := m.store.loadGrant(storageKey)
 	if err == nil && grant.Endpoint == endpoint && strings.TrimSpace(grant.AccessToken) != "" {
@@ -146,7 +147,19 @@ func (m *Manager) Status(storageKey, endpoint string) string {
 	return StatusUnauthorized
 }
 
+// Generation returns a snapshot for starting authorization against the current configuration.
+func (m *Manager) Generation(storageKey string) uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.generations[storageKey]
+}
+
 func (m *Manager) Begin(ctx context.Context, server, storageKey, endpoint, callbackID string) (BeginResult, <-chan error, error) {
+	return m.BeginAtGeneration(ctx, server, storageKey, endpoint, callbackID, m.Generation(strings.TrimSpace(storageKey)))
+}
+
+// BeginAtGeneration rejects a start if its configuration was revoked after the snapshot.
+func (m *Manager) BeginAtGeneration(ctx context.Context, server, storageKey, endpoint, callbackID string, generation uint64) (BeginResult, <-chan error, error) {
 	server = strings.TrimSpace(server)
 	storageKey = strings.TrimSpace(storageKey)
 	endpoint = strings.TrimSpace(endpoint)
@@ -157,8 +170,16 @@ func (m *Manager) Begin(ctx context.Context, server, storageKey, endpoint, callb
 
 	m.mu.Lock()
 	m.cleanupExpiredLocked(time.Now())
+	if m.generations[storageKey] != generation {
+		m.mu.Unlock()
+		return BeginResult{}, nil, newFlowError("MCP_AUTH_CANCELLED", "OAuth authorization flow was cancelled", nil)
+	}
 	if state := m.activeByStorage[storageKey]; state != "" {
 		if existing := m.flows[state]; existing != nil {
+			if existing.endpoint != endpoint {
+				m.mu.Unlock()
+				return BeginResult{}, nil, newFlowError("MCP_AUTH_IN_PROGRESS", "OAuth authorization is active for another endpoint", nil)
+			}
 			result := BeginResult{
 				AuthorizationURL: existing.authorizationURL,
 				CallbackID:       existing.callbackID,
@@ -170,35 +191,25 @@ func (m *Manager) Begin(ctx context.Context, server, storageKey, endpoint, callb
 		}
 	}
 	options := cloneCallbackOptions(m.callbacks)
-	challenge := m.challenges[storageKey]
-	m.mu.Unlock()
-
 	selected, selectionRequired, err := selectCallback(options, callbackID)
-	if err != nil {
-		return BeginResult{}, nil, err
-	}
-	if selectionRequired {
+	if err != nil || selectionRequired {
+		m.mu.Unlock()
+		if err != nil {
+			return BeginResult{}, nil, err
+		}
 		return BeginResult{CallbackOptions: options}, nil, nil
 	}
-
-	// discovery / DCR 会发网络请求，不能一直持有 Manager 锁；但同一 StorageKey
-	// 在这个窗口也不能启动第二次注册。先做一个短生命周期 reservation，真正
-	// Flow 建立后再由 activeByStorage 接管。
-	m.mu.Lock()
-	if state := m.activeByStorage[storageKey]; state != "" {
-		if existing := m.flows[state]; existing != nil {
-			result := BeginResult{AuthorizationURL: existing.authorizationURL, CallbackID: existing.callbackID, ExpiresAt: formatExpiry(existing.expiresAt)}
-			done := existing.done
-			m.mu.Unlock()
-			return result, done, nil
-		}
+	challenge := m.challenges[storageKey]
+	if challenge.endpoint != endpoint {
+		challenge = challengeState{}
 	}
+
+	// Reserve the storage key while discovery and registration run without the lock.
 	if _, busy := m.beginning[storageKey]; busy {
 		m.mu.Unlock()
 		return BeginResult{}, nil, newFlowError("MCP_AUTH_IN_PROGRESS", "OAuth authorization is already being prepared", nil)
 	}
 	m.beginning[storageKey] = struct{}{}
-	generation := m.generations[storageKey]
 	m.mu.Unlock()
 	flowCreated := false
 	defer func() {

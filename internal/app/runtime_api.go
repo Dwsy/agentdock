@@ -2,11 +2,13 @@ package app
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/uvwt/agentdock/internal/buildinfo"
 	"github.com/uvwt/agentdock/internal/config"
+	mcpclient "github.com/uvwt/agentdock/internal/mcp/client"
 	"github.com/uvwt/agentdock/internal/observability"
 	toolmcp "github.com/uvwt/agentdock/internal/tool/mcp"
 	toolplugin "github.com/uvwt/agentdock/internal/tool/plugin"
@@ -180,8 +182,11 @@ func (r *Runtime) RuntimePlugin(ctx context.Context, name string) (Result, error
 	return r.runtimePluginManage(ctx, map[string]any{"action": "inspect", "name": name})
 }
 
-// Runtime Plugin API 只暴露只读索引与 inspect；安装、更新、启停和删除仍由
-// plugin_manage 的确认与事务语义负责，避免面向 UI 的接口形成第二套生命周期入口。
+// RuntimePluginManage exposes the Plugin tool’s review and lifecycle operations.
+func (r *Runtime) RuntimePluginManage(ctx context.Context, args map[string]any) (Result, error) {
+	return r.runtimePluginManage(ctx, args)
+}
+
 func (r *Runtime) runtimePluginManage(ctx context.Context, args map[string]any) (Result, error) {
 	if err := r.validateToolArguments(toolplugin.ToolManage, args); err != nil {
 		return nil, err
@@ -190,7 +195,7 @@ func (r *Runtime) runtimePluginManage(ctx context.Context, args map[string]any) 
 	if err := decodeToolInput(toolplugin.ToolManage, args, &request); err != nil {
 		return nil, err
 	}
-	result, err := r.plugins.Manage(ctx, request)
+	result, err := r.plugins.ManageFromWorkspace(ctx, request)
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +240,30 @@ func (r *Runtime) RuntimeMCPServers(ctx context.Context) (Result, error) {
 }
 
 func (r *Runtime) RuntimeMCPServer(ctx context.Context, name string) (Result, error) {
-	return r.runtimeMCPManage(ctx, map[string]any{"action": "inspect", "name": name})
+	result, err := r.runtimeMCPManage(ctx, map[string]any{"action": "inspect", "name": name})
+	if err != nil {
+		return nil, err
+	}
+	cfg := result["config"].(mcpclient.ServerConfig)
+	// These maps were validated by the registry and contain variable names only.
+	// Keep header names as values so the Dashboard can keep redacting credential keys.
+	result["header_bindings"] = runtimeMCPBindings(cfg.HeaderEnv)
+	result["env_bindings"] = runtimeMCPBindings(cfg.EnvFromEnv)
+	return result, nil
+}
+
+type runtimeMCPBinding struct {
+	Target   string `json:"target"`
+	Variable string `json:"variable"`
+}
+
+func runtimeMCPBindings(bindings map[string]string) []runtimeMCPBinding {
+	items := make([]runtimeMCPBinding, 0, len(bindings))
+	for target, variable := range bindings {
+		items = append(items, runtimeMCPBinding{Target: target, Variable: variable})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Target < items[j].Target })
+	return items
 }
 
 func (r *Runtime) RuntimeMCPManage(ctx context.Context, args map[string]any) (Result, error) {

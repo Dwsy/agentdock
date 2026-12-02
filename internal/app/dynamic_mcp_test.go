@@ -232,6 +232,19 @@ func TestDynamicMCPToolsStaySeparateAndAppearLightweightInContext(t *testing.T) 
 			t.Fatal("dynamic upstream tool leaked into AgentDock built-in tools/list")
 		}
 	}
+
+	updated, err := runtime.Call(context.Background(), "mcp_manage", map[string]any{
+		"action": "update", "name": "demo", "description": "Updated external capabilities",
+		"transport": "streamable_http", "url": upstream.URL, "enabled": false,
+	})
+	if err != nil {
+		t.Fatalf("mcp_manage update: %v", err)
+	}
+	result := assertToolResultMatchestestOutputSchema(t, "mcp_manage", updated)
+	server, _ := result["server"].(map[string]any)
+	if result["action"] != "update" || server["enabled"] != false || server["description"] != "Updated external capabilities" {
+		t.Fatalf("unexpected mcp_manage update result: %#v", result)
+	}
 }
 
 func TestAgentDockContextReportsDynamicMCPRefreshErrorCode(t *testing.T) {

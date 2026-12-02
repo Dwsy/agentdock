@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import fs from 'node:fs';
+import type { IncomingMessage } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -80,6 +81,20 @@ function sanitizeJSON(text: string): string {
   }
 }
 
+const proxyHeaders = ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'cf-connecting-ip', 'cf-ray', 'cf-visitor'];
+
+// 开发代理没有远程登录。插件和 MCP 管理 POST 只从本机浏览器或 CLI 转发。
+function localManagementRequest(req: IncomingMessage): boolean {
+  const peer = req.socket.remoteAddress ?? '';
+  const host = req.headers.host ?? '';
+  const origin = req.headers.origin;
+  return (peer === '::1' || /^(?:::ffff:)?127(?:\.\d{1,3}){3}$/.test(peer)) &&
+    /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d{1,5})?$/i.test(host) &&
+    !proxyHeaders.some((header) => req.headers[header]) &&
+    req.headers['sec-fetch-site'] !== 'cross-site' &&
+    (!origin || origin === `http://${host}` || origin === `https://${host}`);
+}
+
 function attach(server: { middlewares: { use: (p: string, h: (...a: any[]) => void) => void } }) {
   server.middlewares.use('/dashboard/api', async (req: any, res: any) => {
     const { token, target } = readConfig();
@@ -105,6 +120,14 @@ function attach(server: { middlewares: { use: (p: string, h: (...a: any[]) => vo
     try {
       // 上游忙时可能长时间不回；给个总超时，避免请求无限挂着。
       const method = req.method || 'GET';
+      if (method === 'POST') {
+        const endpoint = path.posix.normalize(decodeURIComponent(new URL(url).pathname)).replace(/\/$/, '');
+        if ((endpoint === '/internal/runtime/plugins' || endpoint === '/internal/runtime/mcp') && !localManagementRequest(req)) {
+          res.statusCode = 403;
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          return res.end(JSON.stringify({ ok: false, code: 'LOCAL_ACCESS_REQUIRED', error: '开发模式下请从本机访问插件和 MCP 管理。' }));
+        }
+      }
       const chunks: Buffer[] = [];
       if (method !== 'GET' && method !== 'HEAD') {
         for await (const chunk of req) {

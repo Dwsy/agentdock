@@ -132,6 +132,15 @@ func releasePluginLeases(leases map[string]func()) {
 }
 
 func (s *Service) Manage(ctx context.Context, request ManageRequest) (Result, error) {
+	return s.manage(ctx, request, false)
+}
+
+// ManageFromWorkspace restricts local sources for the Web-facing Runtime API.
+func (s *Service) ManageFromWorkspace(ctx context.Context, request ManageRequest) (Result, error) {
+	return s.manage(ctx, request, true)
+}
+
+func (s *Service) manage(ctx context.Context, request ManageRequest, workspaceOnly bool) (Result, error) {
 	action := strings.ToLower(strings.TrimSpace(request.Action))
 	switch action {
 	case "inspect":
@@ -165,7 +174,7 @@ func (s *Service) Manage(ctx context.Context, request ManageRequest) (Result, er
 		}, nil
 
 	case "validate":
-		source, err := s.sourcePath(request.Source)
+		source, err := s.sourcePath(request.Source, workspaceOnly)
 		if err != nil {
 			return nil, err
 		}
@@ -173,7 +182,7 @@ func (s *Service) Manage(ctx context.Context, request ManageRequest) (Result, er
 		return Result{"action": action, "review": review}, nil
 
 	case "install":
-		source, err := s.sourcePath(request.Source)
+		source, err := s.sourcePath(request.Source, workspaceOnly)
 		if err != nil {
 			return nil, err
 		}
@@ -181,11 +190,10 @@ func (s *Service) Manage(ctx context.Context, request ManageRequest) (Result, er
 		if request.Enabled != nil {
 			enabled = *request.Enabled
 		}
-		// 普通安装仍先把来源限制在工作区内，再进入同一条审核安装流程。
 		return s.installResolved(ctx, source, enabled, request.ReviewToken)
 
 	case "update":
-		source, err := s.sourcePath(request.Source)
+		source, err := s.sourcePath(request.Source, workspaceOnly)
 		if err != nil {
 			return nil, err
 		}
@@ -269,7 +277,7 @@ func (s *Service) RuntimeCount() (int, error) {
 	return len(items), nil
 }
 
-func (s *Service) sourcePath(raw string) (string, error) {
+func (s *Service) sourcePath(raw string, workspaceOnly bool) (string, error) {
 	source := strings.TrimSpace(raw)
 	if source == "" {
 		return "", validationError("source is required", "source")
@@ -286,6 +294,12 @@ func (s *Service) sourcePath(raw string) (string, error) {
 			map[string]any{"source": source},
 			err,
 		)
+	}
+	if workspaceOnly {
+		relative, err := filepath.Rel(s.ws.Root(), resolved.Abs)
+		if err != nil || !filepath.IsLocal(relative) {
+			return "", validationError("Plugin source must be inside the workspace", "source")
+		}
 	}
 	info, err := os.Lstat(resolved.Abs)
 	if err != nil {

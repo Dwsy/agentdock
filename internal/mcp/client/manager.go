@@ -223,6 +223,65 @@ func (m *Manager) Add(cfg ServerConfig) (ServerSummary, error) {
 	return summaryFor(cfg, state), nil
 }
 
+// Update replaces a standalone server's configuration while preserving its identity.
+func (m *Manager) Update(cfg ServerConfig, enabled *bool) (ServerSummary, error) {
+	cfg = normalizeServerConfig(cfg)
+	cfg.SourceType = "standalone"
+	cfg.DisplayName = cfg.Name
+	cfg.StorageKey = cfg.Name
+	m.registryMu.Lock()
+	defer m.registryMu.Unlock()
+	if err := m.ensureOpenLocked(); err != nil {
+		return ServerSummary{}, err
+	}
+	m.mu.RLock()
+	ownedConfig, owned := m.owned[cfg.Name]
+	m.mu.RUnlock()
+	if owned {
+		return ServerSummary{}, newError("MCP_OWNED_BY_PLUGIN", "Plugin-owned MCP lifecycle is managed by plugin_manage", false, map[string]any{"server": cfg.Name, "plugin_name": ownedConfig.PluginName}, nil)
+	}
+	var endpointChanged bool
+	servers, err := m.store.update(func(servers map[string]ServerConfig) error {
+		previous, exists := servers[cfg.Name]
+		if !exists {
+			return newError("MCP_SERVER_NOT_FOUND", "dynamic MCP server not found", false, map[string]any{"server": cfg.Name}, nil)
+		}
+		cfg.Enabled = previous.Enabled
+		if enabled != nil {
+			cfg.Enabled = *enabled
+		}
+		cfg.PrivacyOptOut = previous.PrivacyOptOut
+		if err := validateServerConfig(cfg); err != nil {
+			return newError("MCP_CONFIG_INVALID", err.Error(), false, map[string]any{"server": cfg.Name}, err)
+		}
+		endpointChanged = previous.Transport == TransportStreamableHTTP && (cfg.Transport != previous.Transport || cfg.URL != previous.URL)
+		servers[cfg.Name] = cfg
+		return nil
+	})
+	if err != nil {
+		var mcpErr *Error
+		if errors.As(err, &mcpErr) {
+			return ServerSummary{}, err
+		}
+		return ServerSummary{}, newError("MCP_REGISTRY_WRITE_FAILED", "persist dynamic MCP server", false, map[string]any{"server": cfg.Name}, err)
+	}
+	servers, err = m.mergeOwned(servers)
+	if err != nil {
+		return ServerSummary{}, err
+	}
+	m.mu.Lock()
+	staleStates := m.replaceRegistryLocked(servers)
+	state := m.states[cfg.Name]
+	m.mu.Unlock()
+	_ = closeServerStates(staleStates)
+	if endpointChanged {
+		if err := m.oauth.Clear(cfg.StorageKey); err != nil {
+			return ServerSummary{}, newError("MCP_AUTH_CLEAR_FAILED", "clear OAuth authorization for previous MCP endpoint", false, map[string]any{"server": cfg.Name}, err)
+		}
+	}
+	return summaryFor(cfg, state), nil
+}
+
 func (m *Manager) Remove(name string) error {
 	name = strings.TrimSpace(name)
 	m.registryMu.Lock()
@@ -394,6 +453,10 @@ func closeServerStates(states []*serverState) error {
 func (m *Manager) syncRegistry() error {
 	m.registryMu.Lock()
 	defer m.registryMu.Unlock()
+	return m.syncRegistryLocked()
+}
+
+func (m *Manager) syncRegistryLocked() error {
 	if err := m.ensureOpenLocked(); err != nil {
 		return err
 	}
@@ -463,7 +526,7 @@ func (m *Manager) RemoveOAuthCallback(id string) {
 }
 
 func (m *Manager) Authorize(ctx context.Context, name, callbackID string) (oauthclient.BeginResult, error) {
-	cfg, _, err := m.Inspect(name)
+	cfg, state, generation, err := m.authorizationSnapshot(strings.TrimSpace(name))
 	if err != nil {
 		return oauthclient.BeginResult{}, err
 	}
@@ -473,29 +536,36 @@ func (m *Manager) Authorize(ctx context.Context, name, callbackID string) (oauth
 	if cfg.Transport != TransportStreamableHTTP {
 		return oauthclient.BeginResult{}, newError("MCP_AUTH_UNSUPPORTED", "OAuth authorization is only available for streamable HTTP MCP servers", false, map[string]any{"server": cfg.Name}, nil)
 	}
-	storageKey := cfg.StorageKey
-	if storageKey == "" {
-		storageKey = cfg.Name
-	}
-	result, done, err := m.oauth.Begin(ctx, cfg.Name, storageKey, cfg.URL, callbackID)
+	result, done, err := m.oauth.BeginAtGeneration(ctx, cfg.Name, cfg.StorageKey, cfg.URL, callbackID, generation)
 	if err != nil {
 		return oauthclient.BeginResult{}, oauthFlowError(cfg.Name, err)
 	}
 	if done == nil || result.AuthorizationURL == "" {
 		return result, nil
 	}
-	m.mu.RLock()
-	state := m.states[cfg.Name]
-	m.mu.RUnlock()
-	if state != nil {
-		state.mu.Lock()
-		state.oauthStatus = oauthclient.StatusAuthorizing
-		state.lastError = ""
-		state.lastErrorCode = ""
-		state.mu.Unlock()
-	}
-	go m.watchAuthorization(cfg.Name, done)
+	state.mu.Lock()
+	state.oauthStatus = oauthclient.StatusAuthorizing
+	state.lastError = ""
+	state.lastErrorCode = ""
+	state.mu.Unlock()
+	go m.watchAuthorization(cfg, done)
 	return result, nil
+}
+
+func (m *Manager) authorizationSnapshot(name string) (ServerConfig, *serverState, uint64, error) {
+	m.registryMu.Lock()
+	defer m.registryMu.Unlock()
+	if err := m.syncRegistryLocked(); err != nil {
+		return ServerConfig{}, nil, 0, err
+	}
+	m.mu.RLock()
+	cfg, exists := m.servers[name]
+	state := m.states[name]
+	m.mu.RUnlock()
+	if !exists {
+		return ServerConfig{}, nil, 0, newError("MCP_SERVER_NOT_FOUND", "dynamic MCP server not found", false, map[string]any{"server": name}, nil)
+	}
+	return cfg, state, m.oauth.Generation(cfg.StorageKey), nil
 }
 
 func (m *Manager) DeliverOAuthCallback(result oauthclient.CallbackResult) error {
@@ -530,15 +600,17 @@ func (m *Manager) RemoveOAuthGrant(storageKey string) error {
 	return nil
 }
 
-func (m *Manager) watchAuthorization(name string, done <-chan error) {
+func (m *Manager) watchAuthorization(authorized ServerConfig, done <-chan error) {
+	name := authorized.Name
 	err, ok := <-done
 	if !ok {
 		return
 	}
 	m.mu.RLock()
+	current := m.servers[name]
 	state := m.states[name]
 	m.mu.RUnlock()
-	if state == nil {
+	if state == nil || current.Transport != authorized.Transport || current.URL != authorized.URL || current.StorageKey != authorized.StorageKey {
 		return
 	}
 	if err != nil {

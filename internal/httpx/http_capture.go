@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"path"
 	"strings"
 	"time"
 
 	"github.com/uvwt/agentdock/internal/observability"
+	"github.com/uvwt/agentdock/internal/runtimeapi"
 )
 
 // captureBody 是一个有上限的旁路缓冲：只留前 limit 字节，超过后继续计数但不再
@@ -139,6 +141,14 @@ func networkAPIPath(path string) bool {
 	return strings.HasPrefix(path, "/internal/runtime/network")
 }
 
+func httpMCPCaptureBodyPolicy(r *http.Request) (hideRequest, hideResponse bool) {
+	target := path.Clean(strings.TrimSpace(r.URL.Path))
+	if subpath, ok := strings.CutPrefix(target, "/dashboard/api/"); ok {
+		target = "/internal/runtime/" + subpath
+	}
+	return runtimeapi.MCPCaptureBodyPolicy(r.Method, target)
+}
+
 // captureHandler 采集入站请求/响应快照写进内存环。store 为 nil 时原样返回 next，
 // 采集关闭必须是零开销，不能给每条请求加一层包装。
 func captureHandler(next http.Handler, store *observability.CaptureStore) http.Handler {
@@ -152,10 +162,17 @@ func captureHandler(next http.Handler, store *observability.CaptureStore) http.H
 		}
 		started := time.Now()
 		requestBody := &captureBody{limit: observability.CaptureBodyBytes}
-		if r.Body != nil {
+		responseBody := &captureBody{limit: observability.CaptureBodyBytes}
+		hideRequest, hideResponse := httpMCPCaptureBodyPolicy(r)
+		if r.Body != nil && hideRequest {
+			requestBody.limit = 0
+			r.Body = &captureRequestBody{src: r.Body, capture: requestBody}
+		} else if r.Body != nil {
 			r.Body = captureRequestBodyStream(r.Body, requestBody)
 		}
-		responseBody := &captureBody{limit: observability.CaptureBodyBytes}
+		if hideResponse {
+			responseBody.limit = 0
+		}
 		recorder := &captureResponseWriter{ResponseWriter: w, body: responseBody}
 		next.ServeHTTP(recorder, r)
 
@@ -165,6 +182,9 @@ func captureHandler(next http.Handler, store *observability.CaptureStore) http.H
 		}
 		requestHeaders, requestHeadersTruncated := observability.CaptureHeaders(r.Header, observability.CaptureHeaderBytes)
 		responseHeaders, responseHeadersTruncated := observability.CaptureHeaders(recorder.Header(), observability.CaptureHeaderBytes)
+		if hideRequest && r.ContentLength > requestBody.total {
+			requestBody.addBytes(r.ContentLength - requestBody.total)
+		}
 		request := requestBody.snapshot()
 		request.Headers = requestHeaders
 		request.Truncated = request.Truncated || requestHeadersTruncated

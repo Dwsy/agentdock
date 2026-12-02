@@ -94,7 +94,11 @@ func TestNullToolAuthorizationDoesNotCrashProcess(t *testing.T) {
 		done := make(chan error, 1)
 		done <- nil
 		close(done)
-		go m.watchAuthorization("review", done)
+		cfg, _, err := m.Inspect("review")
+		if err != nil {
+			t.Fatal(err)
+		}
+		go m.watchAuthorization(cfg, done)
 		deadline := time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) {
 			if m.List()[0].LastErrorCode == "MCP_INVALID_RESPONSE" {

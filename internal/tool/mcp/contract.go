@@ -18,10 +18,10 @@ func InputSchema(name string) (map[string]any, bool) {
 
 	switch name {
 	case ToolManage:
-		props["action"] = map[string]any{"type": "string", "description": "Dynamic MCP server or isolated environment action.", "enum": []string{"list", "inspect", "add", "remove", "enable", "disable", "env_set", "env_unset", "env_list", "refresh", "authorize", "auth_clear"}}
+		props["action"] = map[string]any{"type": "string", "description": "Dynamic MCP server or isolated environment action.", "enum": []string{"list", "inspect", "add", "update", "remove", "enable", "disable", "env_set", "env_unset", "env_list", "refresh", "authorize", "auth_clear"}}
 		props["name"] = stringProp("Dynamic MCP server name. Use a stable short identifier such as figma or github.")
 		props["description"] = stringProp("Short capability description shown in agentdock_context.")
-		props["transport"] = map[string]any{"type": "string", "description": "MCP transport for action=add.", "enum": []string{"streamable_http", "stdio"}}
+		props["transport"] = map[string]any{"type": "string", "description": "MCP transport for add or update. Update replaces the complete standalone configuration.", "enum": []string{"streamable_http", "stdio"}}
 		props["url"] = stringProp("Absolute MCP endpoint URL for transport=streamable_http.")
 		props["command"] = stringProp("Executable name or path for transport=stdio.")
 		props["args"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Command arguments for transport=stdio."}
@@ -30,7 +30,7 @@ func InputSchema(name string) (map[string]any, bool) {
 		props["env_from_env"] = map[string]any{"type": "object", "description": "Child process environment variable name to host environment variable name for stdio. Secret values are never stored in the MCP registry.", "additionalProperties": map[string]any{"type": "string"}}
 		props["key"] = stringProp("Environment variable name for env_set/env_unset.")
 		props["value"] = stringProp("Environment variable value for env_set. Secret values are never returned.")
-		props["enabled"] = boolProp("Enable the server after registration. Defaults to true.")
+		props["enabled"] = boolProp("Enabled state. Defaults to true on add and preserves the current state on update.")
 		props["timeout_ms"] = boundedIntProp("Per-request timeout. Defaults to 30000 and is capped at 300000.", 1, 300000)
 		props["callback_id"] = map[string]any{"type": "string", "description": "Callback route for action=authorize when more than one route is available.", "enum": []string{"local", "agentdock", "nexus"}}
 		required = []string{"action"}

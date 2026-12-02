@@ -48,7 +48,7 @@
 
 - 未启用 Bearer/OAuth 认证时：禁止在配置公网地址（`AGENTDOCK_SERVER_URL`）时放行无凭证请求，且仅允许本机直连——对端和 `Host` 必须是回环地址，不允许代理转发特征、跨站请求（`Sec-Fetch-Site: cross-site`）或非同源 `Origin`。如果服务在配置了 `AGENTDOCK_SERVER_URL` 且未配置 `AGENTDOCK_AUTH_TOKEN` 与 OAuth 的状态下启动，服务端会输出显式安全告警并阻断所有无凭证 Runtime API 请求。
 - 启用 Bearer/OAuth 认证后：未配置公网地址时对本机回环连接仍强制回环 `Host`（防御 DNS rebinding）；浏览器请求携带 `Origin` 或 `Sec-Fetch-Site` 时必须满足同源校验。
-- 携带 JSON 请求体的 `POST` 管理接口要求 `Content-Type: application/json`。范围包括 MCP 管理和 OAuth 回调、evolve、资源库、配置更新、手动推理取消和开关、远程令牌轮换、Nexus 配对、隧道配置、任务写操作和发布物延期。媒体类型不匹配时返回 `415 Unsupported Media Type`。
+- 携带 JSON 请求体的 `POST` 管理接口要求 `Content-Type: application/json`。范围包括插件管理、MCP 管理和 OAuth 回调、evolve、资源库、配置更新、手动推理取消和开关、远程令牌轮换、Nexus 配对、隧道配置、任务写操作和发布物延期。媒体类型不匹配时返回 `415 Unsupported Media Type`。
 
 远程或反向代理访问需要启用并通过 Bearer/OAuth 认证。原生本机客户端可以不发送 Origin。
 
@@ -61,6 +61,25 @@
 - 会话 Cookie 直接打到 `/internal/runtime/*` 无效；会话对 `/internal/runtime/remote*` 与 `/internal/runtime/config/restart` 的写请求返回 403 `SESSION_SCOPE_DENIED`。
 - 未启用时行为与之前完全一致（仅本机直连）。完整设计、配置与部署验证见 `docs/dashboard-remote-access-login.md`。
 
+### Web 配置插件与 MCP 服务器
+
+- 「配置 → 插件」通过 `/dashboard/api/plugins` 列出和管理插件。安装或更新前先审核 Core 工作区内的目录或 ZIP，确认后提交审核收据。候选内容改变时需要重新审核。卸载时可选择保留或清除插件数据与 MCP 环境变量。
+- 「配置 → MCP 服务器」通过 `/dashboard/api/mcp` 新增或编辑独立的 Streamable HTTP / stdio 服务器。保存时保留服务器的启用状态和隔离环境变量。更换 HTTP 端点后需重新授权。插件提供的 MCP 服务器由其插件启停和卸载。
+- 两组操作沿用控制台登录和同源校验。MCP 环境变量的值只在写入时提交。MCP 管理请求和响应正文不进入网络抓包，仍可查询状态和字节数。
+
+### MCP 工具 Profile
+
+配置页通过 `/dashboard/api/config/tool-profiles` 读写当前选择，Core 接口为 `GET /internal/runtime/config/tool-profiles` 和 `POST /internal/runtime/config/tool-profiles`。两条路径沿用配置 API 的鉴权、Host 和 Origin 检查，POST 使用 `application/json`。
+
+- GET 与成功的 POST 均返回 `ok`、`active_profile`、`profiles` 和 `tools`。`profiles` 以 `default` 开头，其余按名称排序。`active_profile` 为空字符串时，当前是未保存为具名 Profile 的自定义选择。
+- `tools` 列出 ToolSpec 注册表中的全部工具，每项含 `name`、`title`、`available` 和 `enabled`。原配置决定 `available`，Profile 决定 `enabled`。两者均为 `true` 时工具才对 MCP 客户端公开。第三方上游服务器及其工具继续由 MCP Server 管理。
+- `{"action":"toggle","name":"bash","enabled":false}` 立即应用。选择改变后，当前组合成为自定义状态。内容相同的请求保留当前 Profile，已保存的快照也会保留。
+- `{"action":"save","name":"只读"}` 将当前选择保存为具名快照并激活。覆盖同名快照须加 `"replace":true`。`{"action":"activate","name":"default"}` 可恢复由原配置决定的工具可用性，传入已保存的名称可切换到对应快照。
+
+状态独立保存在 `AGENTDOCK_HOME/tool-profiles.json`。缺少文件时使用 `default`，后续新增工具会自动进入默认选择。具名快照和自定义组合记录明确的已选工具集合，允许空集合。启动时发现无效状态会报错。运行中发现文件无效时，管理接口返回错误，工具调用沿用当前进程最后读到的有效选择。
+
+切换即时更新 Core 的状态、MCP HTTP 和 stdio 列表，并拦截后续工具调用（含旧命令别名和 `run_code` 子调用）。客户端重新请求 `tools/list` 即可读取最新结果。执行中的工具继续运行。Nexus 远端目录在下一次 `node.hello` 握手时刷新，Core 对新调用即时执行禁用检查。
+
 ### 调用追踪读取
 
 调用追踪默认以 `disk` 模式追加写入 `AGENTDOCK_HOME/traces/`，历史条数不限，已有 JSONL 和旁路文件直接读取。`AGENTDOCK_TRACE_RETENTION_DAYS=0` 表示永久保留，显式配置 1–30 天时会按天清理。`memory` 只保留当前进程的记录，默认不限条数，可通过 `AGENTDOCK_TRACE_MAX_RECORDS` 设置内存上限。`off` 停止采集追踪正文，调用量分析仍会记录元数据。旧安装若已写入 `off`、`memory` 或正数保留天数，升级继续使用已有设置。
@@ -69,7 +88,7 @@
 
 `/internal/runtime/traces` 默认返回完整预览，`view=summary` 只返回列表摘要：去掉 `arguments`/`result` 与命令正文，只留命令摘要、退出状态与字节数。控制面板列表必须走摘要视图，选中记录后再用 `/internal/runtime/traces/detail?id=<id>` 回读单条完整记录（记录已清理或找不到时返回 404 `TRACE_NOT_FOUND`）。预览被截断的记录另有旁路全文副本（脱敏后单侧上限 256 KiB，存于 `<trace root>/full/`），用 `?full=1` 按需回读；副本缺失时 `full_available=false`，UI 降级为预览。
 
-`exec_command`、`session_observe`、`session_act` 额外写入结构化的 `command` 字段（命令、cwd、运行时、超时、stdout/stderr、退出码）。所有正文在写入保留窗口前统一截断：通用 `arguments`/`result` 与命令/stdout/stderr 均为单侧 8 KiB，超过时追加 `…(truncated)` 并置位 `truncated`（结构化字段另有 `*_preview_truncated`）。脱敏正则只扫描保留窗口两倍的文本，避免 MB 级命令输出把工具返回路径拖慢到几十毫秒。
+`bash`、`session_observe`、`session_act` 额外写入结构化的 `command` 字段（命令、cwd、运行时、超时、stdout/stderr、退出码）。所有正文在写入保留窗口前统一截断：通用 `arguments`/`result` 与命令/stdout/stderr 均为单侧 8 KiB，超过时追加 `…(truncated)` 并置位 `truncated`（结构化字段另有 `*_preview_truncated`）。脱敏正则只扫描保留窗口两倍的文本，避免 MB 级命令输出把工具返回路径拖慢到几十毫秒。
 
 `file_edit` 在预览截断前计算增删行数，批量 patch 在 `affected_files[]` 内提供逐文件计数，move 合并源和目标。追踪摘要保留这些计数，Web 调用列表按条汇总。旧记录缺少计数时，已保存的计数可能只覆盖可见分节。
 
@@ -127,7 +146,7 @@ AgentDock 使用本机 CPU 推理，对置信度达到 0.8 的敏感文本进行
 
 ## 命令初始输入
 
-`exec_command` 的初始 `stdin` 在后台按顺序写入，不阻塞 `async` 返回、`auto` 的前台等待预算或请求取消后返回会话。后续会话写入排在初始输入之后；非 TTY 模式在初始输入写完后关闭标准输入，让子进程可以读到 EOF。
+`bash` 的初始 `stdin` 在后台按顺序写入，不阻塞 `async` 返回、`auto` 的前台等待预算或请求取消后返回会话。后续会话写入排在初始输入之后；非 TTY 模式在初始输入写完后关闭标准输入，让子进程可以读到 EOF。
 
 后台命令仍受 `timeout_ms` 与会话终止操作控制，单次请求结束不会终止它。输入写入失败会停止该进程，并通过前台错误或后续会话的 `command_error` 保留原因。
 

@@ -1,11 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   Settings2, Save, RotateCw, AlertTriangle, CheckCircle2, Server,
-  Monitor, Bug, FileClock, Wifi, RefreshCw, Info, Terminal,
+  Monitor, Bug, FileClock, RefreshCw, Info, Terminal, Puzzle, Plug,
 } from 'lucide-react';
 import { api, type AppConfig } from '../api';
 import CodeHighlightSettings from '../components/CodeHighlightSettings';
+import ToolProfiles from '../components/ToolProfiles';
 import { Panel, SectionTitle } from '../ui';
+
+const MCPSettings = lazy(() => import('../components/MCPSettings'));
+const PluginSettings = lazy(() => import('../components/PluginSettings'));
 
 type FieldKind = 'bool' | 'int' | 'enum' | 'text';
 
@@ -37,7 +41,7 @@ const FIELDS: { group: string; icon: any; fields: Field[] }[] = [
   },
   {
     group: '命令执行', icon: Terminal, fields: [
-      { key: 'AGENTDOCK_SHELL', label: 'Shell 解释器', kind: 'text', hint: 'exec_command 使用的 shell，默认 /bin/bash（不继承进程 $SHELL）；如 /bin/zsh' },
+      { key: 'AGENTDOCK_SHELL', label: 'Shell 解释器', kind: 'text', hint: 'bash 工具使用的 Shell，默认 /bin/bash，可指定 /bin/zsh 等路径' },
       { key: 'AGENTDOCK_RTK_ENABLED', label: 'RTK 输出压缩', kind: 'bool', hint: '开启后 git/rg/go test/ls/cat 等白名单命令自动经 rtk 压缩输出（仅 bash/sh，需已安装 rtk）' },
       { key: 'AGENTDOCK_RTK_READ_ENABLED', label: 'RTK 读取压缩', kind: 'bool', hint: '开启后 read_file 返回的内容经 rtk 过滤（默认关闭，需已安装 rtk）。过滤后的内容不是逐字节原文，不要当作精确补丁源' },
       { key: 'AGENTDOCK_RTK_READ_LEVEL', label: 'RTK 读取过滤档位', kind: 'enum', options: [{ value: 'minimal', label: 'minimal（去注释，保留函数体）' }, { value: 'aggressive', label: 'aggressive（只留签名骨架）' }, { value: 'none', label: 'none（不过滤）' }], hint: 'rtk read 的过滤强度，默认 minimal。aggressive 会折叠函数体，改代码前请谨慎使用' },
@@ -107,11 +111,41 @@ function FieldRow({ field, value, onChange }: { field: Field; value: string; onC
   );
 }
 
+const CONFIG_SECTIONS = [
+  { id: 'runtime', label: '运行配置', icon: Settings2 },
+  { id: 'plugins', label: '插件', icon: Puzzle },
+  { id: 'mcp', label: 'MCP 服务器', icon: Plug },
+] as const;
+
 export default function ConfigPage() {
+  const [section, setSection] = useState<(typeof CONFIG_SECTIONS)[number]['id']>('runtime');
+
   return (
     <div className="space-y-5">
-      <CodeHighlightSettings />
-      <RuntimeConfig />
+      <nav aria-label="配置类别" className="flex flex-wrap gap-2">
+        {CONFIG_SECTIONS.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={section === id}
+            onClick={() => setSection(id)}
+            className={`inline-flex min-h-9 items-center gap-2 rounded-lg px-3 text-sm font-medium ${section === id ? 'glass-primary text-primary-foreground' : 'glass-control text-muted-foreground hover:text-foreground'}`}
+          >
+            <Icon size={15} aria-hidden="true" /> {label}
+          </button>
+        ))}
+      </nav>
+      <Suspense fallback={<Panel className="p-5 text-sm text-muted-foreground"><span role="status">正在加载配置…</span></Panel>}>
+        {section === 'plugins' && <PluginSettings />}
+        {section === 'mcp' && <MCPSettings />}
+      </Suspense>
+      {section === 'runtime' && (
+        <>
+          <ToolProfiles />
+          <CodeHighlightSettings />
+          <RuntimeConfig />
+        </>
+      )}
     </div>
   );
 }

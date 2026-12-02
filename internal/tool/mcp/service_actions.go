@@ -26,7 +26,7 @@ func (s *Service) Manage(ctx context.Context, request ManageRequest) (Result, er
 			return nil, dynamicMCPToolError(err)
 		}
 		return Result{"action": action, "server": summary, "config": cfg}, nil
-	case "add":
+	case "add", "update":
 		cfg := mcpclient.ServerConfig{
 			Name:        request.Name,
 			Description: request.Description,
@@ -40,7 +40,13 @@ func (s *Service) Manage(ctx context.Context, request ManageRequest) (Result, er
 			Enabled:     boolValue(request.Enabled, true),
 			TimeoutMS:   intValue(request.TimeoutMS, 30000),
 		}
-		server, err := s.mcpClients.Add(cfg)
+		var server mcpclient.ServerSummary
+		var err error
+		if action == "update" {
+			server, err = s.mcpClients.Update(cfg, request.Enabled)
+		} else {
+			server, err = s.mcpClients.Add(cfg)
+		}
 		if err != nil {
 			return nil, dynamicMCPToolError(err)
 		}
@@ -110,7 +116,7 @@ func (s *Service) Manage(ctx context.Context, request ManageRequest) (Result, er
 			"INVALID_ACTION",
 			"unsupported mcp_manage action",
 			"validation",
-			map[string]any{"action": action, "allowed": []string{"list", "inspect", "add", "remove", "enable", "disable", "env_set", "env_unset", "env_list", "refresh", "authorize", "auth_clear"}},
+			map[string]any{"action": action, "allowed": []string{"list", "inspect", "add", "update", "remove", "enable", "disable", "env_set", "env_unset", "env_list", "refresh", "authorize", "auth_clear"}},
 		)
 	}
 }

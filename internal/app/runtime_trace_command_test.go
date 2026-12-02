@@ -20,20 +20,20 @@ const largeOutputCommand = "yes a | head -c 1048576"
 
 const largeOutputBytes = 1 << 20
 
-func TestRuntimeTraceCapturesExecCommandPayload(t *testing.T) {
+func TestRuntimeTraceCapturesBashPayload(t *testing.T) {
 	if goruntime.GOOS == "windows" {
 		t.Skip("test command uses POSIX shell syntax")
 	}
 	rt := newTraceTestRuntime(t, config.TraceModeMemory)
 
-	if _, err := rt.Call(context.Background(), "exec_command", map[string]any{
+	if _, err := rt.Call(context.Background(), "bash", map[string]any{
 		"cmd":              largeOutputCommand,
 		"workdir":          t.TempDir(),
 		"execution_mode":   "sync",
 		"timeout_ms":       10000,
 		"max_output_bytes": largeOutputBytes,
 	}); err != nil {
-		t.Fatalf("exec_command: %v", err)
+		t.Fatalf("command call: %v", err)
 	}
 
 	payload := mustTraces(t, rt)
@@ -42,8 +42,8 @@ func TestRuntimeTraceCapturesExecCommandPayload(t *testing.T) {
 		t.Fatalf("records = %d", len(records))
 	}
 	record := records[0]
-	if record.Command == nil {
-		t.Fatal("exec_command record has no structured command trace")
+	if record.Tool != "bash" || record.Command == nil {
+		t.Fatalf("expected bash with structured command evidence, got %#v", record)
 	}
 	command := record.Command
 	if command.Command != largeOutputCommand || !strings.Contains(command.Summary, "yes a") {
@@ -115,7 +115,7 @@ func TestRuntimeTraceSummaryAndDetail(t *testing.T) {
 	if _, err := rt.Call(context.Background(), "exec_command", map[string]any{
 		"cmd": "printf 'hello\\n'", "execution_mode": "sync", "timeout_ms": 5000,
 	}); err != nil {
-		t.Fatalf("exec_command: %v", err)
+		t.Fatalf("command call: %v", err)
 	}
 
 	summaryPayload := mustTracesQuery(t, rt, observability.TraceQuery{Limit: 10, Summary: true})
@@ -123,8 +123,8 @@ func TestRuntimeTraceSummaryAndDetail(t *testing.T) {
 		t.Fatalf("view = %#v", summaryPayload["view"])
 	}
 	summary := summaryPayload["records"].([]observability.TraceRecord)[0]
-	if summary.Command == nil {
-		t.Fatal("summary lost the command metadata")
+	if summary.Tool != "bash" || summary.Command == nil {
+		t.Fatalf("legacy Runtime.Call should record bash command evidence: %#v", summary)
 	}
 	if summary.Arguments != "" || summary.Result != "" {
 		t.Fatalf("summary kept payloads: %#v", summary)

@@ -6,7 +6,7 @@ type RuntimeOptions struct {
 	WSLDistribution string `json:"wsl_distribution,omitempty"`
 }
 
-// ExecRequest is the stable exec_command input contract.
+// ExecRequest is the stable bash input contract.
 type ExecRequest struct {
 	RuntimeOptions
 	Cmd            string            `json:"cmd"`

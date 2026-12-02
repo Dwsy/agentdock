@@ -46,9 +46,9 @@ func TestRuntimeCallEnforcesRequiredEnumBoundsAndOneOf(t *testing.T) {
 		tool string
 		args map[string]any
 	}{
-		{name: "required", tool: "exec_command", args: map[string]any{}},
-		{name: "enum", tool: "exec_command", args: map[string]any{"cmd": "true", "execution_mode": "eventually"}},
-		{name: "minimum", tool: "exec_command", args: map[string]any{"cmd": "true", "timeout_ms": 0}},
+		{name: "required", tool: "bash", args: map[string]any{}},
+		{name: "enum", tool: "bash", args: map[string]any{"cmd": "true", "execution_mode": "eventually"}},
+		{name: "minimum", tool: "bash", args: map[string]any{"cmd": "true", "timeout_ms": 0}},
 		{name: "maximum", tool: "mcp_tool_search", args: map[string]any{"query": "x", "limit": 101}},
 		{name: "task_limit", tool: "task_manage", args: map[string]any{"action": "list", "limit": 201}},
 		{name: "image_quality", tool: "view_image", args: map[string]any{"path": "a.png", "quality": 96}},
@@ -114,8 +114,8 @@ func TestRuntimeCallRejectsWrongDeclaredArgumentTypes(t *testing.T) {
 		tool string
 		args map[string]any
 	}{
-		{name: "command integer as string", tool: "exec_command", args: map[string]any{"cmd": "true", "timeout_ms": "12"}},
-		{name: "command env non string value", tool: "exec_command", args: map[string]any{"cmd": "true", "env": map[string]any{"COUNT": 1}}},
+		{name: "command integer as string", tool: "bash", args: map[string]any{"cmd": "true", "timeout_ms": "12"}},
+		{name: "command env non string value", tool: "bash", args: map[string]any{"cmd": "true", "env": map[string]any{"COUNT": 1}}},
 		{name: "file integer as string", tool: "read_file", args: map[string]any{"path": "missing.txt", "max_bytes": "128"}},
 		{name: "file bool as string", tool: "file_edit", args: map[string]any{"action": "replace", "path": "missing.txt", "replace_all": "true"}},
 	}
@@ -128,7 +128,7 @@ func TestRuntimeCallRejectsWrongDeclaredArgumentTypes(t *testing.T) {
 
 func TestRuntimeCallRejectsDeclaredNullArguments(t *testing.T) {
 	runtime := newRuntimeValidationTestRuntime(t)
-	assertInvalidToolArguments(t, runtime, "exec_command", map[string]any{"cmd": "true", "timeout_ms": nil})
+	assertInvalidToolArguments(t, runtime, "bash", map[string]any{"cmd": "true", "timeout_ms": nil})
 }
 
 func TestRuntimeValidationAllowsNullInsideDynamicMCPArguments(t *testing.T) {

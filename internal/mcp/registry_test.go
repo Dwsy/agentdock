@@ -312,8 +312,8 @@ func TestFileEditUnifiedSchema(t *testing.T) {
 }
 
 func TestExecCommandSchemaOmitsUnsupportedRedaction(t *testing.T) {
-	if _, ok := schemaProperties(t, "exec_command")["redact_patterns"]; ok {
-		t.Fatal("exec_command should not expose unsupported redact_patterns")
+	if _, ok := schemaProperties(t, "bash")["redact_patterns"]; ok {
+		t.Fatal("bash should not expose unsupported redact_patterns")
 	}
 }
 

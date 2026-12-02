@@ -10,7 +10,7 @@
 → 模型选择一个精确候选
 → read_file 读取宿主返回的 file
 → 模型理解流程和约束
-→ exec_command 等真实工具使用同一 skill_ref
+→ bash 等真实工具使用同一 skill_ref
 ```
 
 Skill 负责说明“应该怎样做”；工具负责真实执行。
@@ -55,7 +55,7 @@ license: Apache-2.0
 compatibility: Requires Python 3.11 or later.
 metadata:
   owner: example-team
-allowed-tools: exec_command
+allowed-tools: bash
 ```
 
 AgentDock Core 只对自己真正依赖的字段做约束：
@@ -101,7 +101,7 @@ AgentDock managed Skill 的事实目录：
 
 - `~/.agentdock/skills/<name>`；
 - `AGENTDOCK_HOME` 或其他私有目录；
-- `skill_ref`、`exec_command`、`skill://`；
+- `skill_ref`、AgentDock 的 `bash` 工具、`skill://`；
 - 固定用户绝对路径；
 - 主动读取宿主私有环境文件。
 
@@ -131,7 +131,7 @@ Plugin-owned Skill 另外可获得 Plugin 共享兼容目录：
 PLUGIN_DATA_DIR=~/.agentdock/data/plugins/<plugin>/
 ```
 
-standalone managed 与 Plugin-owned Skill 通过 `exec_command` 运行时，AgentDock 都把各自独立组件目录作为保留变量 `SKILL_DATA_DIR` 注入子进程。Plugin-owned Skill 另外注入 `PLUGIN_DATA_DIR`。目录按私有权限创建；Windows 原生命令得到 Host 路径，WSL 得到转换后的 Linux 路径。这两个运行时变量都不能由 Skill 环境、宿主变量映射或请求级 `env` 覆盖。
+standalone managed 与 Plugin-owned Skill 通过 `bash` 运行时，AgentDock 都把各自独立组件目录作为保留变量 `SKILL_DATA_DIR` 注入子进程。Plugin-owned Skill 另外注入 `PLUGIN_DATA_DIR`。目录按私有权限创建；Windows 原生命令得到 Host 路径，WSL 得到转换后的 Linux 路径。这两个运行时变量都不能由 Skill 环境、宿主变量映射或请求级 `env` 覆盖。
 
 shared/workspace 候选不会得到 `SKILL_DATA_DIR` 或 `PLUGIN_DATA_DIR`。
 
@@ -228,5 +228,5 @@ skill_manage action=remove skill=<name> purge=true
 - 修改内容重装 `changed=true`；
 - `agentdock_context` 暴露正确 provenance；
 - `read_file` 使用宿主返回的 `file`；
-- `exec_command` 使用同一候选 `skill_ref`；
+- `bash` 使用同一候选 `skill_ref`；
 - 更新/移除不误删环境和数据。

@@ -61,7 +61,7 @@ func TestRuntimeCatalogReportsConfiguredToolSet(t *testing.T) {
 	for _, tool := range tools {
 		seen[tool.Name] = true
 	}
-	for _, required := range []string{"agentdock_context", "workspace_context", "exec_command", "task_create"} {
+	for _, required := range []string{"agentdock_context", "workspace_context", "bash", "task_create"} {
 		if !seen[required] {
 			t.Fatalf("catalog is missing %s", required)
 		}

@@ -70,7 +70,7 @@ const (
 const (
 	// TracePreviewBytes 是通用 Arguments/Result 单侧预览上限。
 	TracePreviewBytes = 8 << 10
-	// TraceCommandTextBytes 是 exec_command 的命令/stdout/stderr 单侧预览上限。
+	// TraceCommandTextBytes 是 bash 的命令/stdout/stderr 单侧预览上限。
 	// 与通用预览同一量级，限制每条命令记录的预览大小。
 	TraceCommandTextBytes = 8 << 10
 	// traceRedactionScanBytes 是脱敏正则的扫描窗口。脱敏对每个字节都要跑一遍
@@ -154,7 +154,7 @@ type TraceRecord struct {
 	Result          string          `json:"result,omitempty"`
 	Error           string          `json:"error,omitempty"`
 	Truncated       bool            `json:"truncated,omitempty"`
-	// Command 只在命令类工具（exec_command 等）非空：它把命令、cwd 与输出
+	// Command 只在命令类工具（bash 等）非空：它把命令、cwd 与输出
 	// 拆成有上限的独立字段，UI 才能分段渲染并标出到底哪一侧被截断。
 	Command *CommandTrace `json:"command,omitempty"`
 	// FileChanges 只在 file_edit 成功时非空；关闭 trace 时不产生。

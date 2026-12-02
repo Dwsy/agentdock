@@ -3,10 +3,19 @@ package command
 import toolcontract "github.com/uvwt/agentdock/internal/tool/contract"
 
 const (
-	ToolExecCommand    = "exec_command"
+	// ToolBash is the public name of the command execution tool.
+	ToolBash           = "bash"
 	ToolSessionObserve = "session_observe"
 	ToolSessionAct     = "session_act"
 )
+
+// CanonicalToolName resolves the legacy command name at invocation boundaries.
+func CanonicalToolName(name string) string {
+	if name == "exec_command" {
+		return ToolBash
+	}
+	return name
+}
 
 func InputSchema(name string) (map[string]any, bool) {
 	stringProp := toolcontract.String
@@ -16,7 +25,7 @@ func InputSchema(name string) (map[string]any, bool) {
 	var required []string
 
 	switch name {
-	case ToolExecCommand:
+	case ToolBash:
 		props["cmd"] = stringProp("Command to run.")
 		props["workdir"] = stringProp(WorkdirDescription())
 		AddRuntimeProperties(props)
@@ -31,11 +40,11 @@ func InputSchema(name string) (map[string]any, bool) {
 		required = []string{"cmd"}
 	case ToolSessionObserve:
 		props["action"] = map[string]any{"type": "string", "description": "Read-only session action.", "enum": []string{"list", "status"}}
-		props["session_id"] = stringProp("Session id returned by exec_command, required for status.")
+		props["session_id"] = stringProp("Session id returned by bash, required for status.")
 		props["max_output_bytes"] = boundedIntProp("Maximum output bytes. Defaults to 51200 (50KB) and is capped at 4194304.", 1, MaxOutputBytes)
 	case ToolSessionAct:
 		props["action"] = map[string]any{"type": "string", "description": "Mutating session action.", "enum": []string{"write", "kill", "kill_all"}}
-		props["session_id"] = stringProp("Session id returned by exec_command, required for write/kill.")
+		props["session_id"] = stringProp("Session id returned by bash, required for write/kill.")
 		props["chars"] = stringProp("Characters to write when action=write.")
 		props["max_output_bytes"] = boundedIntProp("Maximum output bytes. Defaults to 51200 (50KB) and is capped at 4194304.", 1, MaxOutputBytes)
 	default:
@@ -66,8 +75,8 @@ func OutputSchema(name string) (map[string]any, bool) {
 		"timed_out":        boolProp("Whether the command timed out."),
 	}
 	switch name {
-	case ToolExecCommand:
-		props["session_reason"] = stringProp("Why exec_command returned a session instead of a completed result.")
+	case ToolBash:
+		props["session_reason"] = stringProp("Why bash returned a session instead of a completed result.")
 		props["observe_after_ms"] = intProp("Suggested delay before inspecting the returned session.")
 	case ToolSessionObserve, ToolSessionAct:
 	default:

@@ -166,7 +166,7 @@ description: Demo.
 ---
 
 通用执行：`python3 run.py`。
-AgentDock 可用 exec_command、skill_ref、SKILL_DATA_DIR 和 skill://managed/demo-skill/references/api.md 验证。
+AgentDock 可用 tools.bash(...)、skill_ref、SKILL_DATA_DIR 和 skill://managed/demo-skill/references/api.md 验证。
 """)
         self.addCleanup(temp.cleanup)
 

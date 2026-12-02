@@ -87,8 +87,8 @@ RULES = (
     Rule(
         "AGENTDOCK_EXEC_COMMAND_USAGE",
         "warning",
-        re.compile(r"\bexec_command\b"),
-        "SKILL.md 出现 AgentDock 专属 `exec_command`。",
+        re.compile(r"\b(?:exec_command\b|tools\.bash\s*\(|bash[ 	]+skill_ref\s*=)"),
+        "SKILL.md 调用了 AgentDock 的命令工具 `bash`。",
         "核心流程使用相对命令；宿主工具调用只放在独立适配说明中。",
         skill_md_only=True,
     ),

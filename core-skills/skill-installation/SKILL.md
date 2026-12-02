@@ -163,7 +163,7 @@ skill_manage
 4. 使用该候选返回的 `file` 读取 `SKILL.md`；
 5. 有引用时读取至少一份引用；
 6. `skill_manage env_list` 显示必填变量状态完整；
-7. 有辅助脚本时用候选的 `skill_ref` 调用 `exec_command` 做只读 `status`；
+7. 有辅助脚本时用候选的 `skill_ref` 调用 `bash` 做只读 `status`；
 8. 日志和结果不含 secret；
 9. managed 环境只在 managed 候选执行时注入，不借给同名 shared/workspace Skill；
 10. 若 Skill 有持久状态，managed 只读验证中确认 `SKILL_DATA_DIR` 存在且指向私有数据目录；shared/workspace 验证中确认该变量未被借用。

@@ -84,13 +84,13 @@ func (svc *Service) Exec(ctx context.Context, request ExecRequest) (Result, erro
 	}()
 
 	// 这里故意不用请求 ctx 派生子进程生命周期。
-	// 背景：exec_command 可能先返回 running，让模型后续通过 session_observe action=status 继续取结果；
+	// 背景：bash 可能先返回 running，让模型后续通过 session_observe action=status 继续取结果；
 	// 如果子进程绑定到单次 MCP 请求 ctx，请求结束时 git push / npm install 等长任务会被杀掉。
 	// 因此长任务只受 timeout_ms 和 session_act action=kill/kill_all 控制。
 	startStartedAt := time.Now()
 	s, sandboxStatus, err := invocation.start(commandCtx, timeout, tty, func(command *exec.Cmd) (func(), session.PreparationStatus) {
 		// AgentDock 不额外过滤命令，实际权限边界由所选运行环境决定。
-		privilegeWarning := "exec_command runs with the AgentDock process OS user privileges"
+		privilegeWarning := ToolBash + " runs with the AgentDock process OS user privileges"
 		if invocation.execution.Runtime == "wsl" {
 			privilegeWarning = "runtime=wsl executes with the selected distribution's default Linux user privileges"
 		}
@@ -213,10 +213,6 @@ func (svc *Service) snapshotResult(snapshot session.Snapshot) Result {
 		"session_id": snapshot.SessionID, "status": snapshot.Status,
 		"stdout": snapshot.Stdout, "stderr": snapshot.Stderr,
 		"elapsed_ms": snapshot.ElapsedMS, "timed_out": snapshot.TimedOut, "terminal": snapshot.Terminal,
-		"stdout_output_bytes": snapshot.StdoutOutputBytes, "stderr_output_bytes": snapshot.StderrOutputBytes,
-		"stdout_total_bytes": snapshot.StdoutTotalBytes, "stderr_total_bytes": snapshot.StderrTotalBytes,
-		"stdout_dropped_bytes": snapshot.StdoutDroppedBytes, "stderr_dropped_bytes": snapshot.StderrDroppedBytes,
-		"stdout_omitted_bytes": snapshot.StdoutOmittedBytes, "stderr_omitted_bytes": snapshot.StderrOmittedBytes,
 		"stdout_output_lines": snapshot.StdoutOutputLines, "stderr_output_lines": snapshot.StderrOutputLines,
 		"stdout_truncated": snapshot.StdoutTruncated, "stderr_truncated": snapshot.StderrTruncated,
 	}

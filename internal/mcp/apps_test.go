@@ -362,7 +362,7 @@ func TestMCPAppsBindResourcesDirectlyToBusinessTools(t *testing.T) {
 	if taskManageTool.Annotations == nil || taskManageTool.Annotations.ReadOnlyHint {
 		t.Fatalf("task_manage annotations = %#v", taskManageTool.Annotations)
 	}
-	for _, name := range []string{"exec_command", "session_observe", "session_act"} {
+	for _, name := range []string{"bash", "session_observe", "session_act"} {
 		tool := tools[name]
 		if tool == nil {
 			t.Fatalf("tools/list did not expose %s", name)

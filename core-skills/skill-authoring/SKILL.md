@@ -61,7 +61,7 @@ license: Apache-2.0
 compatibility: Requires Python 3.11 or later.
 metadata:
   owner: example-team
-allowed-tools: exec_command
+allowed-tools: bash
 ---
 
 # Example Skill
@@ -104,7 +104,7 @@ printf '%s' '{"skill_action":"status"}' | python3 run.py
 
 - `~/.agentdock/skills/<name>`；
 - `AGENTDOCK_HOME`、`AGENTDOCK_SKILL_DIR` 等 AgentDock 私有路径变量；
-- `skill_ref`、`exec_command` 或 `skill://`；
+- `skill_ref`、AgentDock 的 `bash` 工具或 `skill://`；
 - 固定用户绝对路径；
 - 主动读取或 source AgentDock 私有环境文件。
 
@@ -130,11 +130,11 @@ AgentDock 本地验证时：
 - `skill_manage env_list` 查看变量名称与配置状态；
 - `skill_manage env_set` 写入用户明确提供的值；
 - `skill_manage env_unset` 删除指定变量；
-- `exec_command skill_ref=<host-issued-ref>` 运行时只把 managed Skill 环境注入对应子进程。
+- `bash skill_ref=<host-issued-ref>` 运行时只把 managed Skill 环境注入对应子进程。
 
 环境值不写入 AgentDock 主进程或系统全局环境。
 
-需要持久可变状态时，不要写 Skill 包目录。AgentDock 对 **standalone managed** 与 **Plugin-owned** Skill 的 `exec_command` 都会提供独立运行时保留变量 `SKILL_DATA_DIR`：
+需要持久可变状态时，不要写 Skill 包目录。AgentDock 对 **standalone managed** 与 **Plugin-owned** Skill 的 `bash` 都会提供独立运行时保留变量 `SKILL_DATA_DIR`：
 
 - standalone managed 指向 `~/.agentdock/data/skills/<name>/`；
 - Plugin-owned 指向 `~/.agentdock/data/skills/.plugin/<plugin>/<skill>/`，并额外获得 Plugin 共享兼容目录 `PLUGIN_DATA_DIR=~/.agentdock/data/plugins/<plugin>/`；
@@ -191,7 +191,7 @@ references/api.md
 - 主动读取 AgentDock 环境文件；
 - 固定用户绝对路径。
 
-AgentDock 专属 `skill_ref`、`exec_command`、`skill://` 出现在目标 `SKILL.md` 中会作为 warning，要求确认它们只存在于可选宿主适配说明。
+在目标 `SKILL.md` 中使用 `skill_ref`、`tools.bash(...)` 或 `skill://` 会触发 warning，要求确认它们只存在于可选宿主适配说明。
 
 ## 安全与质量检查
 
@@ -226,7 +226,7 @@ AgentDock 的 managed Skill 当前布局是：
 6. 记录返回的 `content_digest`；相同内容重复安装应为 no-op；
 7. 通过 `agentdock_context` 找到该候选，并保存它返回的 `skill_ref` 与 `file`；
 8. 用 `read_file` 读取宿主返回的 `file`，不要自己按名称重建 URI；
-9. 有辅助脚本时，用同一候选的 `skill_ref` 调用 `exec_command` 做只读检查；
+9. 有辅助脚本时，用同一候选的 `skill_ref` 调用 `bash` 做只读检查；
 10. 修改内容后再次安装，确认当前内容被原子替换且环境/数据未被清空。
 
 managed、shared、workspace 中同名 Skill 是不同候选。验证时始终使用宿主返回的精确 `skill_ref`，不得靠裸名称重新解析。

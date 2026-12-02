@@ -52,7 +52,7 @@ func TestSkillEnvironmentActionsDoNotReturnValuesAndExecCommandUsesPriority(t *t
 	if goruntime.GOOS == "windows" {
 		loadedCommand = `if ($env:DEMO_SECRET -ne "skill-secret-value") { exit 1 }; [Console]::Write("loaded")`
 	}
-	loaded, err := runtime.Call(context.Background(), "exec_command", map[string]any{
+	loaded, err := runtime.Call(context.Background(), "bash", map[string]any{
 		"cmd":            loadedCommand,
 		"skill_ref":      "skill://managed/demo-skill",
 		"execution_mode": "sync",
@@ -68,7 +68,7 @@ func TestSkillEnvironmentActionsDoNotReturnValuesAndExecCommandUsesPriority(t *t
 	if goruntime.GOOS == "windows" {
 		overrideCommand = `[Console]::Write($env:DEMO_SECRET)`
 	}
-	overridden, err := runtime.Call(context.Background(), "exec_command", map[string]any{
+	overridden, err := runtime.Call(context.Background(), "bash", map[string]any{
 		"cmd":            overrideCommand,
 		"skill_ref":      "skill://managed/demo-skill",
 		"env":            map[string]any{"DEMO_SECRET": "request-override"},
@@ -165,13 +165,13 @@ func newScopedEnvTestRuntime(t *testing.T) *Runtime {
 }
 
 func TestExecCommandSchemaUsesExactSkillRefOnly(t *testing.T) {
-	properties := testInputSchema("exec_command")["properties"].(map[string]any)
+	properties := testInputSchema("bash")["properties"].(map[string]any)
 	if _, ok := properties["skill_ref"]; !ok {
-		t.Fatalf("exec_command schema is missing skill_ref: %#v", properties)
+		t.Fatalf("bash schema is missing skill_ref: %#v", properties)
 	}
 	for _, removed := range []string{"skill", "skill_env"} {
 		if _, ok := properties[removed]; ok {
-			t.Fatalf("exec_command schema still exposes removed %s compatibility field: %#v", removed, properties)
+			t.Fatalf("bash schema still exposes removed %s compatibility field: %#v", removed, properties)
 		}
 	}
 }
@@ -195,7 +195,7 @@ func TestExecCommandSkillRefBindsManagedRootAndEnvironment(t *testing.T) {
 	if goruntime.GOOS == "windows" {
 		inspectCommand = `[Console]::Write((Get-Location).Path + "` + "`n" + `" + $env:DEMO_SECRET)`
 	}
-	invocation, err := runtime.Call(context.Background(), "exec_command", map[string]any{
+	invocation, err := runtime.Call(context.Background(), "bash", map[string]any{
 		"cmd": inspectCommand, "skill_ref": "skill://managed/demo-skill", "execution_mode": "sync",
 	})
 	if err != nil {
@@ -210,7 +210,7 @@ func TestExecCommandSkillRefBindsManagedRootAndEnvironment(t *testing.T) {
 	}
 
 	overrideDir := t.TempDir()
-	overridden, err := runtime.Call(context.Background(), "exec_command", map[string]any{
+	overridden, err := runtime.Call(context.Background(), "bash", map[string]any{
 		"cmd":            inspectCommand,
 		"skill_ref":      "skill://managed/demo-skill",
 		"workdir":        overrideDir,
@@ -245,7 +245,7 @@ func TestManagedExecInjectsPrivateSkillDataDirAndRejectsOverrides(t *testing.T) 
 	if goruntime.GOOS == "windows" {
 		command = `[Console]::Write($env:SKILL_DATA_DIR)`
 	}
-	result, err := runtime.Call(context.Background(), "exec_command", map[string]any{
+	result, err := runtime.Call(context.Background(), "bash", map[string]any{
 		"cmd": command, "skill_ref": "skill://managed/demo-skill", "execution_mode": "sync",
 	})
 	if err != nil {
@@ -265,7 +265,7 @@ func TestManagedExecInjectsPrivateSkillDataDirAndRejectsOverrides(t *testing.T) 
 		t.Fatalf("SKILL_DATA_DIR mode = %o, want 700", info.Mode().Perm())
 	}
 
-	if _, err := runtime.Call(context.Background(), "exec_command", map[string]any{
+	if _, err := runtime.Call(context.Background(), "bash", map[string]any{
 		"cmd": command, "skill_ref": "skill://managed/demo-skill",
 		"env": map[string]any{"SKILL_DATA_DIR": t.TempDir()}, "execution_mode": "sync",
 	}); err == nil || !strings.Contains(err.Error(), "reserved") {
@@ -286,7 +286,7 @@ func TestExecCommandRejectsUnavailableExactSkillRef(t *testing.T) {
 		{"cmd": commandNoopForTest(), "skill_ref": "skill://managed/missing-skill"},
 		{"cmd": commandNoopForTest(), "skill_ref": "skill://managed/missing-skill", "workdir": t.TempDir()},
 	} {
-		_, err := runtime.Call(context.Background(), "exec_command", args)
+		_, err := runtime.Call(context.Background(), "bash", args)
 		if err == nil || !strings.Contains(err.Error(), "managed Skill is not installed") {
 			t.Fatalf("expected exact missing Skill reference error, got %v", err)
 		}
@@ -322,7 +322,7 @@ func TestSharedSkillWithSameNameDoesNotReceiveManagedEnvironment(t *testing.T) {
 	if goruntime.GOOS == "windows" {
 		command = `if ($null -eq $env:DEMO_SECRET) { [Console]::Write("unset") } else { [Console]::Write($env:DEMO_SECRET) }`
 	}
-	result, err := runtime.Call(context.Background(), "exec_command", map[string]any{
+	result, err := runtime.Call(context.Background(), "bash", map[string]any{
 		"cmd": command, "skill_ref": "skill://shared/demo-skill", "execution_mode": "sync",
 	})
 	if err != nil {
@@ -336,7 +336,7 @@ func TestSharedSkillWithSameNameDoesNotReceiveManagedEnvironment(t *testing.T) {
 	if goruntime.GOOS == "windows" {
 		dataCommand = `if ($null -eq $env:SKILL_DATA_DIR) { [Console]::Write("unset") } else { [Console]::Write($env:SKILL_DATA_DIR) }`
 	}
-	dataResult, err := runtime.Call(context.Background(), "exec_command", map[string]any{
+	dataResult, err := runtime.Call(context.Background(), "bash", map[string]any{
 		"cmd": dataCommand, "skill_ref": "skill://shared/demo-skill", "execution_mode": "sync",
 	})
 	if err != nil {
@@ -379,7 +379,7 @@ func TestWorkspaceSkillDoesNotReceiveManagedDataDir(t *testing.T) {
 	if goruntime.GOOS == "windows" {
 		command = `if ($null -eq $env:SKILL_DATA_DIR) { [Console]::Write("unset") } else { [Console]::Write($env:SKILL_DATA_DIR) }`
 	}
-	result, err := runtime.Call(context.Background(), "exec_command", map[string]any{
+	result, err := runtime.Call(context.Background(), "bash", map[string]any{
 		"cmd": command, "skill_ref": skillRef, "execution_mode": "sync",
 	})
 	if err != nil {
@@ -401,7 +401,7 @@ func TestExecCommandRejectsRemovedBareSkillFields(t *testing.T) {
 	runtime := newScopedEnvTestRuntime(t)
 	defer runtime.Close()
 	for _, field := range []string{"skill", "skill_env"} {
-		_, err := runtime.Call(context.Background(), "exec_command", map[string]any{
+		_, err := runtime.Call(context.Background(), "bash", map[string]any{
 			"cmd": commandNoopForTest(), field: "demo-skill",
 		})
 		if err == nil || !strings.Contains(err.Error(), "declared input schema") {

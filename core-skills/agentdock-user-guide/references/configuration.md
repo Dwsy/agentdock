@@ -17,7 +17,7 @@
 | `AGENTDOCK_BROWSER_EXECUTABLE_PATH` | 显式浏览器可执行文件 | Docker/服务器/高级运行环境 |
 | `AGENTDOCK_BROWSER_CDP_URL` | 复用已有 Chromium 的 CDP 地址 | Desktop 设置或启动环境 |
 | `AGENTDOCK_BROWSER_REUSE_EXISTING_CDP` | 自动复用唯一已发现 CDP | Desktop 设置或启动环境 |
-| `AGENTDOCK_COMMAND_ENV_FROM_ENV_JSON` | 显式允许 `exec_command` 从 Core 宿主环境复制的变量映射 | Linux/Docker/直接启动的高级配置 |
+| `AGENTDOCK_COMMAND_ENV_FROM_ENV_JSON` | 显式允许 `bash` 从 Core 宿主环境复制的变量映射 | Linux/Docker/直接启动的高级配置 |
 | `AGENTDOCK_ACP_ENABLED` | 是否启用 ACP Client | Desktop 设置或启动环境 |
 | `AGENTDOCK_ACP_PROFILES_JSON` | 多 ACP Profile JSON 数组；每项包含 `id/kind/command/args/env_from_env/enabled` | Desktop 设置或高级启动环境 |
 | `AGENTDOCK_ACP_DEFAULT_PROFILE` | 未显式传 `profile_id` 时使用的默认 ACP Profile ID | Desktop 设置或高级启动环境 |
@@ -46,7 +46,7 @@ Coding Agent 的发现、Codex / Claude Adapter 安装、Grok stdio 模式、平
 - Linux 官方安装器默认把环境文件按 root:root、0600 写入，并通过 systemd/OpenRC 注入服务进程；不要为了方便把权限放宽。
 - Docker 的环境变量属于容器创建配置。Compose 文件或 env file 修改后，如果容器没有被重新创建，新进程可能仍使用旧的容器配置。
 - MCP Apps 启用时，多步骤任务通过 `task_create` 唯一挂载一张 live Task 卡片；后续 `task_manage` checkpoint / final_review / complete 只更新持久化 Task，卡片使用现有 `task_manage action=get` 原地读取权威状态，不再重复挂载 Task UI。该行为在 `full` 和 `compact` 模式下保持一致；旧的 `task_manage action=create` 只保留创建兼容，不再承担 live Task UI 入口。
-- `AGENTDOCK_COMMAND_ENV_FROM_ENV_JSON` 只允许显式映射；它不会自动把登录 Shell 的全部环境传给 `exec_command`。
+- `AGENTDOCK_COMMAND_ENV_FROM_ENV_JSON` 只允许显式映射；它不会自动把登录 Shell 的全部环境传给 `bash`。
 
 ## 判断“配置没生效”时
 

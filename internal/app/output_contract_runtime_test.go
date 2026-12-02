@@ -66,7 +66,7 @@ func TestRuntimeOutputContractDefaultToolSuccessPaths(t *testing.T) {
 		{name: "list_dir", args: map[string]any{"path": "."}},
 		{name: "search_text", args: map[string]any{"path": ".", "query": "contract-marker"}},
 		{name: "file_edit", args: map[string]any{"action": "replace", "path": "contract.txt", "old": "contract-marker", "new": "updated-marker", "dry_run": true}},
-		{name: "exec_command", args: map[string]any{"cmd": "printf contract-marker", "execution_mode": "sync"}},
+		{name: "bash", args: map[string]any{"cmd": "printf contract-marker", "execution_mode": "sync"}},
 		{name: "session_observe", args: map[string]any{"action": "list"}},
 		{name: "session_act", args: map[string]any{"action": "kill_all"}},
 		{name: "task_create", args: map[string]any{"title": "Contract task", "goal": "verify task_create output", "completion_conditions": []string{"created"}}},

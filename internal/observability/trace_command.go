@@ -11,7 +11,8 @@ import (
 // traceCommandTools 是写入结构化命令证据的工具集合。它们共享 stdout/stderr/
 // 退出码这套输出契约，控制面板可以复用同一份渲染逻辑。
 var traceCommandTools = map[string]struct{}{
-	"exec_command":    {},
+	"bash":            {},
+	"exec_command":    {}, // Historical command traces retain their original tool name.
 	"session_observe": {},
 	"session_act":     {},
 }

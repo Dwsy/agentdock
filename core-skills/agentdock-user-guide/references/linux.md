@@ -80,7 +80,7 @@ systemd/OpenRC 部署时，修改服务实际加载的环境文件，而不是�
 
 官方安装器默认以 root:root、0600 保存环境文件。修改时保持现有 owner/mode，不要把认证配置暴露给其他用户。
 
-如果需要给 `exec_command` 透传宿主环境变量，必须同时满足：
+如果需要给 `bash` 透传宿主环境变量，必须同时满足：
 
 1. 源变量真实存在于 AgentDock **服务进程**的环境中；
 2. `AGENTDOCK_COMMAND_ENV_FROM_ENV_JSON` 显式声明子进程变量到宿主变量的映射。

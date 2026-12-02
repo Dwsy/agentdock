@@ -71,9 +71,9 @@ func TestInputSchemaPublishesRuntimeBounds(t *testing.T) {
 		{tool: "list_dir", property: "max_entries", minimum: 1, maximum: 5000},
 		{tool: "search_text", property: "context_lines", minimum: 0, maximum: 20},
 		{tool: "search_text", property: "max_results", minimum: 1, maximum: 1000},
-		{tool: "exec_command", property: "timeout_ms", minimum: 1, maximum: 86400000},
-		{tool: "exec_command", property: "yield_time_ms", minimum: 0, maximum: 30000},
-		{tool: "exec_command", property: "max_output_bytes", minimum: 1, maximum: toolcommand.MaxOutputBytes},
+		{tool: "bash", property: "timeout_ms", minimum: 1, maximum: 86400000},
+		{tool: "bash", property: "yield_time_ms", minimum: 0, maximum: 30000},
+		{tool: "bash", property: "max_output_bytes", minimum: 1, maximum: toolcommand.MaxOutputBytes},
 		{tool: "session_observe", property: "max_output_bytes", minimum: 1, maximum: toolcommand.MaxOutputBytes},
 		{tool: "session_act", property: "max_output_bytes", minimum: 1, maximum: toolcommand.MaxOutputBytes},
 		{tool: "task_manage", property: "limit", minimum: 1, maximum: 200},
@@ -106,7 +106,7 @@ func TestInputSchemaPublishesRuntimeBounds(t *testing.T) {
 }
 
 func TestExecCommandInputSchemaPublishesExecutionModes(t *testing.T) {
-	schema := testInputSchema("exec_command")
+	schema := testInputSchema("bash")
 	properties := schema["properties"].(map[string]any)
 	mode, ok := properties["execution_mode"].(map[string]any)
 	if !ok {
@@ -117,23 +117,23 @@ func TestExecCommandInputSchemaPublishesExecutionModes(t *testing.T) {
 		t.Fatalf("execution_mode enum = %#v", mode["enum"])
 	}
 	if _, exists := properties["wait_until_exit"]; exists {
-		t.Fatal("exec_command schema still exposes wait_until_exit")
+		t.Fatal("bash schema still exposes wait_until_exit")
 	}
 	if schema["additionalProperties"] != false {
-		t.Fatalf("exec_command additionalProperties = %#v, want false", schema["additionalProperties"])
+		t.Fatalf("bash additionalProperties = %#v, want false", schema["additionalProperties"])
 	}
 }
 
 func TestExecCommandOutputSchemaPublishesSessionGuidance(t *testing.T) {
-	properties := testOutputSchema("exec_command")["properties"].(map[string]any)
+	properties := testOutputSchema("bash")["properties"].(map[string]any)
 	for _, property := range []string{"session_reason", "observe_after_ms"} {
 		if _, exists := properties[property]; !exists {
-			t.Fatalf("exec_command output schema missing %s", property)
+			t.Fatalf("bash output schema missing %s", property)
 		}
 	}
 	sessionProperties := testOutputSchema("session_observe")["properties"].(map[string]any)
 	if _, exists := sessionProperties["session_reason"]; exists {
-		t.Fatal("session_observe output schema unexpectedly exposes exec_command session guidance")
+		t.Fatal("session_observe output schema unexpectedly exposes bash session guidance")
 	}
 }
 

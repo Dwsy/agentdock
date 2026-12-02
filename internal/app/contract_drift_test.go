@@ -9,6 +9,7 @@ import (
 	"github.com/uvwt/agentdock/internal/config"
 	"github.com/uvwt/agentdock/internal/evolution"
 	toolacp "github.com/uvwt/agentdock/internal/tool/acp"
+	"github.com/uvwt/agentdock/internal/tool/coderun"
 	toolcommand "github.com/uvwt/agentdock/internal/tool/command"
 	toolcontract "github.com/uvwt/agentdock/internal/tool/contract"
 	toolfile "github.com/uvwt/agentdock/internal/tool/file"
@@ -75,7 +76,7 @@ func TestTypedToolRequestFieldsMatchPublishedSchemas(t *testing.T) {
 		{name: toolfile.ToolListDir, request: toolfile.ListRequest{}, exact: true, allowExtra: []string{"runtime", "wsl_distribution"}},
 		{name: toolfile.ToolSearchText, request: toolfile.SearchRequest{}, exact: true, allowExtra: []string{"runtime", "wsl_distribution"}},
 		{name: toolfile.ToolFileEdit, request: toolfile.EditRequest{}, exact: true, allowExtra: []string{"runtime", "wsl_distribution"}},
-		{name: toolcommand.ToolExecCommand, request: toolcommand.ExecRequest{}, exact: true, allowExtra: []string{"runtime", "wsl_distribution"}},
+		{name: toolcommand.ToolBash, request: toolcommand.ExecRequest{}, exact: true, allowExtra: []string{"runtime", "wsl_distribution"}},
 		{name: toolcommand.ToolSessionObserve, request: toolcommand.SessionObserveRequest{}, exact: true},
 		{name: toolcommand.ToolSessionAct, request: toolcommand.SessionActRequest{}, exact: true},
 		{name: tooltask.ToolTaskManage, request: tooltask.ManageRequest{}, exact: true},
@@ -89,6 +90,7 @@ func TestTypedToolRequestFieldsMatchPublishedSchemas(t *testing.T) {
 		{name: toolmcp.ToolSearch, request: toolmcp.SearchRequest{}, exact: true},
 		{name: toolmcp.ToolInspect, request: toolmcp.InspectRequest{}, exact: true},
 		{name: toolmcp.ToolCall, request: toolmcp.CallRequest{}, exact: true},
+		{name: coderun.ToolName, request: coderun.Request{}, exact: true},
 		{name: toolmedia.ToolViewImage, request: toolmedia.ViewImageRequest{}, exact: true},
 		{name: toolmedia.ToolFilePublish, request: toolmedia.FilePublishRequest{}, exact: true},
 		{name: "recall_search", request: toolrecall.SearchRequest{}},

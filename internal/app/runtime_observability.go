@@ -200,7 +200,7 @@ func tracePayload(value any) string {
 }
 
 // traceResultText 在命令类工具上用结构化摘要替代完整 Result 的 JSON 序列化。
-// exec_command 的 Result 含最多 max_output_bytes（上限 4 MiB）的 stdout/stderr，
+// bash 的 Result 含最多 max_output_bytes（上限 4 MiB）的 stdout/stderr，
 // 整份序列化再脱敏会让工具返回路径多花几十到几百毫秒；正文已经由
 // CommandTrace 分字段保存，所以这里只留规模与退出状态。
 //

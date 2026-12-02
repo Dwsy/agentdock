@@ -22,6 +22,7 @@ func registerRuntimeAPI(mux *http.ServeMux, runtime runtimeapi.Runtime, cfg conf
 	mux.HandleFunc("/internal/runtime/status", h)
 	mux.HandleFunc("/internal/runtime/config", h)
 	mux.HandleFunc("/internal/runtime/config/restart", h)
+	mux.HandleFunc(runtimeapi.ToolProfilesPath, h)
 	mux.HandleFunc("/internal/runtime/analytics", h)
 	mux.HandleFunc(runtimeapi.CallAnalyticsPath, h)
 	mux.HandleFunc("/internal/runtime/events", h)
@@ -131,6 +132,23 @@ func runtimeAPIHandler(runtime runtimeapi.Runtime, cfg config.Config, oauthStore
 			timeout = 2 * time.Minute
 		} else if runtimeapi.IsArtifactPublishPath(r.Method, r.URL.Path) {
 			timeout = 30 * time.Second
+		} else if r.Method == http.MethodPost {
+			// Plugin staging and MCP discovery can outlast the regular control-plane deadline.
+			// Leave time for the development proxy to relay the response before its 30s deadline.
+			switch strings.TrimSuffix(r.URL.Path, "/") {
+			case "/internal/runtime/plugins":
+				timeout = 25 * time.Second
+			case "/internal/runtime/mcp":
+				var request struct {
+					Action string `json:"action"`
+				}
+				if json.Unmarshal(body, &request) == nil {
+					switch strings.ToLower(strings.TrimSpace(request.Action)) {
+					case "refresh", "authorize":
+						timeout = 25 * time.Second
+					}
+				}
+			}
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
@@ -144,6 +162,9 @@ func runtimeAPIHandler(runtime runtimeapi.Runtime, cfg config.Config, oauthStore
 			writeRuntimeAPIHandlerError(w, err)
 			return
 		}
+		if r.Method == http.MethodPost && strings.TrimSuffix(r.URL.Path, "/") == "/internal/runtime/mcp" && result["authorization_url"] != nil {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		writeJSON(w, result)
 	}
 }
@@ -153,9 +174,11 @@ func runtimeAPIHandler(runtime runtimeapi.Runtime, cfg config.Config, oauthStore
 // them as CORS "simple requests" (text/plain, form-urlencoded, multipart).
 var jsonBodyPostEndpoints = map[string]struct{}{
 	"/internal/runtime/mcp":                {},
+	"/internal/runtime/plugins":            {},
 	"/internal/runtime/mcp/oauth/callback": {},
 	"/internal/runtime/evolve":             {},
 	"/internal/runtime/config":             {},
+	runtimeapi.ToolProfilesPath:            {},
 	"/internal/runtime/manual-llm/cancel":  {},
 	"/internal/runtime/manual-llm/toggle":  {},
 	// 隐私设置会改变此后所有出站调用的脱敏行为，预览与轮换同样只接受

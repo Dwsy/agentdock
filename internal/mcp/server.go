@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/uvwt/agentdock/internal/buildinfo"
 	"github.com/uvwt/agentdock/internal/config"
 	"github.com/uvwt/agentdock/internal/observability"
+	toolcommand "github.com/uvwt/agentdock/internal/tool/command"
 )
 
 type Server struct {
@@ -26,7 +28,7 @@ type Server struct {
 	cfg          config.Config
 	sdk          *mcpsdk.Server
 	httpHandler  http.Handler
-	descriptors  []map[string]any
+	descriptors  map[string]map[string]any
 	contractHash string
 }
 
@@ -41,14 +43,17 @@ func NewServer(runtime *app.Runtime, cfg config.Config) *Server {
 		serverOptions,
 	)
 	if runtime != nil {
+		server.sdk.AddReceivingMiddleware(resolveLegacyCommandName, server.filterToolList)
 		server.registerAppResources()
-		definitions := runtime.ToolDefinitions()
+		definitions := runtime.AvailableToolDefinitions()
 		for _, definition := range definitions {
 			server.registerTool(definition)
 		}
-		server.descriptors = toolDescriptors(definitions, cfg.MCPAppsMode)
-		if encoded, err := json.Marshal(server.descriptors); err == nil {
-			server.contractHash = fmt.Sprintf("sha256:%x", sha256.Sum256(encoded))
+		descriptors := toolDescriptors(definitions, cfg.MCPAppsMode)
+		server.contractHash = hashToolDescriptors(descriptors)
+		server.descriptors = make(map[string]map[string]any, len(descriptors))
+		for i, def := range definitions {
+			server.descriptors[def.Name] = descriptors[i]
 		}
 	}
 	server.httpHandler = mcpsdk.NewStreamableHTTPHandler(
@@ -64,6 +69,32 @@ func NewServer(runtime *app.Runtime, cfg config.Config) *Server {
 		},
 	)
 	return server
+}
+
+// Resolve old calls before the SDK looks up the public descriptor. Dynamic MCP
+// names live inside mcp_tool_call arguments and pass through unchanged.
+func resolveLegacyCommandName(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
+	return func(ctx context.Context, method string, request mcpsdk.Request) (mcpsdk.Result, error) {
+		if method == "tools/call" {
+			if call, ok := request.(*mcpsdk.CallToolRequest); ok && call.Params != nil {
+				call.Params.Name = toolcommand.CanonicalToolName(call.Params.Name)
+			}
+		}
+		return next(ctx, method, request)
+	}
+}
+
+func (s *Server) filterToolList(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
+	return func(ctx context.Context, method string, request mcpsdk.Request) (mcpsdk.Result, error) {
+		result, err := next(ctx, method, request)
+		if list, ok := result.(*mcpsdk.ListToolsResult); ok && err == nil {
+			names := s.ToolNames()
+			list.Tools = slices.DeleteFunc(list.Tools, func(tool *mcpsdk.Tool) bool {
+				return !slices.Contains(names, tool.Name)
+			})
+		}
+		return result, err
+	}
 }
 
 func (s *Server) AgentDockContext(ctx context.Context) (app.Result, error) {
@@ -88,17 +119,45 @@ func (s *Server) ToolNames() []string {
 }
 
 func (s *Server) ToolContractHash() string {
-	if s == nil || s.runtime == nil {
-		return ""
-	}
-	return s.contractHash
+	_, _, hash := s.ToolContract()
+	return hash
 }
 
 func (s *Server) ToolDescriptors() []map[string]any {
 	if s == nil || s.runtime == nil {
 		return nil
 	}
-	return slices.Clone(s.descriptors)
+	return s.toolDescriptors(s.ToolNames())
+}
+
+// ToolContract returns a single snapshot for the Nexus handshake.
+func (s *Server) ToolContract() ([]string, []map[string]any, string) {
+	if s == nil || s.runtime == nil {
+		return nil, nil, ""
+	}
+	names := s.ToolNames()
+	descriptors := s.toolDescriptors(names)
+	hash := s.contractHash
+	if len(names) != len(s.descriptors) {
+		hash = hashToolDescriptors(descriptors)
+	}
+	return names, descriptors, hash
+}
+
+func (s *Server) toolDescriptors(names []string) []map[string]any {
+	descriptors := make([]map[string]any, 0, len(names))
+	for _, name := range names {
+		descriptors = append(descriptors, maps.Clone(s.descriptors[name]))
+	}
+	return descriptors
+}
+
+func hashToolDescriptors(descriptors []map[string]any) string {
+	encoded, err := json.Marshal(descriptors)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(encoded))
 }
 
 func (s *Server) Invoke(ctx context.Context, name string, arguments map[string]any) (map[string]any, error) {

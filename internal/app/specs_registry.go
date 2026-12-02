@@ -14,6 +14,7 @@ func buildToolSpecs() []ToolSpec {
 	specs = append(specs, skillToolSpecs()...)
 	specs = append(specs, pluginToolSpecs()...)
 	specs = append(specs, dynamicMCPToolSpecs()...)
+	specs = append(specs, codeRunToolSpecs()...)
 	specs = append(specs, imageToolSpecs()...)
 	specs = append(specs, recallToolSpecs()...)
 	specs = append(specs, browserToolSpecs()...)
@@ -22,9 +23,15 @@ func buildToolSpecs() []ToolSpec {
 }
 
 var (
-	toolSpecs     = buildToolSpecs()
-	toolSpecIndex = indexToolSpecs(toolSpecs)
+	toolSpecs     []ToolSpec
+	toolSpecIndex map[string]ToolSpec
 )
+
+func init() {
+	// Composing handlers call back into Runtime.Call, which uses this index.
+	toolSpecs = buildToolSpecs()
+	toolSpecIndex = indexToolSpecs(toolSpecs)
+}
 
 func indexToolSpecs(specs []ToolSpec) map[string]ToolSpec {
 	index := make(map[string]ToolSpec, len(specs))

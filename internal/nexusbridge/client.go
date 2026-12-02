@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -44,10 +45,8 @@ type connectionOutcome struct {
 
 // NodeAPI 由 Nexus Bridge 消费方定义，只包含握手和远程 operation 真正需要的节点能力。
 type NodeAPI interface {
-	ToolNames() []string
-	ToolDescriptors() []map[string]any
+	ToolContract() ([]string, []map[string]any, string)
 	UIResources() []protocol.UIResourceCapability
-	ToolContractHash() string
 	AgentDockLocalContext(context.Context) (map[string]any, error)
 	Invoke(context.Context, string, map[string]any) (map[string]any, error)
 	ReadAppResource(string) (map[string]any, error)
@@ -350,7 +349,7 @@ func bridgeHello(identity Identity, tools []string, descriptors []protocol.ToolD
 		ProtocolVersion: protocol.ConnectionProtocolVersion,
 		OS:              runtime.GOOS,
 		Arch:            runtime.GOARCH,
-		Capabilities:    append([]string(nil), tools...),
+		Capabilities:    slices.Clone(tools),
 		BridgeCapabilities: []string{
 			protocol.CapabilitiesNegotiationCapability,
 			protocol.ContextLocalCapability,
@@ -470,7 +469,7 @@ func (c *Client) invoke(parent context.Context, socket *websocket.Conn, incoming
 
 // captureNodeOperation 把 Nexus 桥接的节点操作写进网络抓包环。这条链路走
 // WebSocket 长连接，不经本地 HTTP 端口，HTTP 中间件看不到它，必须在桥接侧记。
-// 只存内存、不脱敏，与 HTTP 通道同一套取舍。
+// 与 HTTP 通道一样只存内存，敏感 Runtime 路径只记正文长度。
 func (c *Client) captureNodeOperation(incoming protocol.Message, started time.Time, result map[string]any, callErr error, bridgeUA string) {
 	source, ok := c.runtime.(runtimeapi.CaptureSource)
 	if !ok {
@@ -481,15 +480,24 @@ func (c *Client) captureNodeOperation(incoming protocol.Message, started time.Ti
 		return
 	}
 
-	arguments := string(incoming.Arguments)
-	requestBody, requestTruncated := observability.CaptureText(arguments, observability.CaptureBodyBytes)
+	name, runtimeMethod := nodeOperationRoute(incoming)
+	hideRequest, hideResponse := runtimeapi.MCPCaptureBodyPolicy(runtimeMethod, name)
+	requestBytes := len(incoming.Arguments)
+	requestBody, requestTruncated := "", requestBytes > 0
+	if !hideRequest {
+		requestBody, requestTruncated = observability.CaptureText(string(incoming.Arguments), observability.CaptureBodyBytes)
+	}
 	responseBody, responseTruncated := "", false
 	responseBytes := int64(0)
 	if result != nil {
 		// 结果已经整份在内存里，再编一次只为给面板看；留存上限由 CaptureText 控制。
 		if encoded, encodeErr := json.Marshal(result); encodeErr == nil {
 			responseBytes = int64(len(encoded))
-			responseBody, responseTruncated = observability.CaptureText(string(encoded), observability.CaptureBodyBytes)
+			if hideResponse {
+				responseTruncated = responseBytes > 0
+			} else {
+				responseBody, responseTruncated = observability.CaptureText(string(encoded), observability.CaptureBodyBytes)
+			}
 		}
 	}
 	outcome := observability.CaptureOutcomeOK
@@ -502,7 +510,6 @@ func (c *Client) captureNodeOperation(incoming protocol.Message, started time.Ti
 			errorCode = toolErr.Code
 		}
 	}
-	name := nodeOperationName(incoming)
 	store.Record(observability.CaptureRecord{
 		Channel:    observability.CaptureChannelNexus,
 		StartedAt:  started.UTC(),
@@ -516,7 +523,7 @@ func (c *Client) captureNodeOperation(incoming protocol.Message, started time.Ti
 		RequestID:  incoming.RequestID,
 		Outcome:    outcome,
 		ErrorCode:  errorCode,
-		Request:    observability.CaptureMessage{Bytes: int64(len(arguments)), Body: requestBody, Truncated: requestTruncated},
+		Request:    observability.CaptureMessage{Bytes: int64(requestBytes), Body: requestBody, Truncated: requestTruncated},
 		Response:   observability.CaptureMessage{Bytes: responseBytes, Body: responseBody, Truncated: responseTruncated},
 	})
 }
@@ -553,26 +560,26 @@ func formatBridgeUserAgent(info ServerInfo) string {
 	return prefix + " (" + strings.Join(parts, "; ") + ")"
 }
 
-// nodeOperationName 给列表一个可读的名字：工具调用用工具名，其他操作用
-// Runtime 路径或操作名。只取一个字符串字段，不重复整份参数解析。
-func nodeOperationName(incoming protocol.Message) string {
+// nodeOperationRoute 返回抓包列表中的工具名或 Runtime 路径，以及 Runtime 请求使用的 HTTP 方法。
+func nodeOperationRoute(incoming protocol.Message) (name string, runtimeMethod string) {
 	switch incoming.Operation {
 	case protocol.OperationToolCall:
 		var request struct {
 			Tool string `json:"tool"`
 		}
 		if json.Unmarshal(incoming.Arguments, &request) == nil && request.Tool != "" {
-			return request.Tool
+			return request.Tool, ""
 		}
 	case protocol.OperationRuntimeRequest:
 		var request struct {
-			Path string `json:"path"`
+			Path   string `json:"path"`
+			Method string `json:"method"`
 		}
 		if json.Unmarshal(incoming.Arguments, &request) == nil && request.Path != "" {
-			return request.Path
+			return request.Path, request.Method
 		}
 	}
-	return string(incoming.Operation)
+	return string(incoming.Operation), ""
 }
 
 func (c *Client) dispatchRuntimeRequest(ctx context.Context, request runtimeapi.Request) (map[string]any, error) {
@@ -595,15 +602,14 @@ func isManualBridgeTool(name string) bool {
 }
 
 func (c *Client) bridgeContract() ([]string, []protocol.ToolDescriptor, string, error) {
-	baseTools := c.node.ToolNames()
-	rawDescriptors := c.node.ToolDescriptors()
+	baseTools, rawDescriptors, baseHash := c.node.ToolContract()
 	broker := c.manualLLMBroker()
 	if broker == nil {
 		descriptors, err := bridgeToolDescriptors(rawDescriptors)
 		if err != nil {
 			return nil, nil, "", err
 		}
-		return baseTools, descriptors, c.node.ToolContractHash(), nil
+		return baseTools, descriptors, baseHash, nil
 	}
 
 	tools := append(append([]string(nil), baseTools...), manualllm.BridgeToolNames()...)

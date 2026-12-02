@@ -69,7 +69,7 @@ func MethodAllowed(method, path string) bool {
 	if cleanPath == "/internal/runtime/alerts" {
 		return method == http.MethodGet
 	}
-	// config 有两个子路由，方法语义不同，先按路径收紧再走通用兜底。
+	// 重启只接受 POST，避免走通用的 GET 兜底。
 	if cleanPath == "/internal/runtime/config/restart" {
 		return method == http.MethodPost
 	}
@@ -103,13 +103,13 @@ func MethodAllowed(method, path string) bool {
 		cleanPath == "/internal/runtime/remote/tunnel" {
 		return method == http.MethodPost
 	}
-	if cleanPath == "/internal/runtime/config" {
+	if cleanPath == "/internal/runtime/config" || cleanPath == ToolProfilesPath {
 		return method == http.MethodGet || method == http.MethodPost
 	}
 	if method == http.MethodGet {
 		return true
 	}
-	return method == http.MethodPost && (cleanPath == "/internal/runtime/capabilities" || cleanPath == "/internal/runtime/mcp" || cleanPath == "/internal/runtime/mcp/oauth/callback" || cleanPath == "/internal/runtime/evolve" || cleanPath == "/internal/runtime/artifacts" || cleanPath == ResourceLibraryPath)
+	return method == http.MethodPost && (cleanPath == "/internal/runtime/capabilities" || cleanPath == "/internal/runtime/mcp" || cleanPath == "/internal/runtime/plugins" || cleanPath == "/internal/runtime/mcp/oauth/callback" || cleanPath == "/internal/runtime/evolve" || cleanPath == "/internal/runtime/artifacts" || cleanPath == ResourceLibraryPath)
 }
 
 func AllowHeader(path string) string {
@@ -146,7 +146,7 @@ func AllowHeader(path string) string {
 	if cleanPath == "/internal/runtime/events" || cleanPath == "/internal/runtime/alerts" {
 		return "GET"
 	}
-	if cleanPath == "/internal/runtime/capabilities" || cleanPath == "/internal/runtime/mcp" {
+	if cleanPath == "/internal/runtime/capabilities" || cleanPath == "/internal/runtime/mcp" || cleanPath == "/internal/runtime/plugins" {
 		return "GET, POST"
 	}
 	if cleanPath == "/internal/runtime/evolve" || cleanPath == "/internal/runtime/mcp/oauth/callback" || cleanPath == "/internal/runtime/config/restart" || cleanPath == "/internal/runtime/manual-llm/cancel" || cleanPath == "/internal/runtime/manual-llm/toggle" {
@@ -172,7 +172,7 @@ func AllowHeader(path string) string {
 		cleanPath == "/internal/runtime/remote/tunnel" {
 		return "POST"
 	}
-	if cleanPath == "/internal/runtime/config" {
+	if cleanPath == "/internal/runtime/config" || cleanPath == ToolProfilesPath {
 		return "GET, POST"
 	}
 	if cleanPath == ResourceLibraryPath {
@@ -564,6 +564,8 @@ func Dispatch(ctx context.Context, runtime Runtime, request Request) (map[string
 		default:
 			return nil, &app.ToolError{Code: "NOT_FOUND", Message: "runtime Skill API route not found", Category: "not_found"}
 		}
+	case path == "/internal/runtime/plugins" && method == http.MethodPost:
+		return dispatchRuntimePluginManage(ctx, runtime, request.Body)
 	case path == "/internal/runtime/plugins":
 		result, err := runtime.RuntimePlugins(ctx)
 		return map[string]any(result), err
@@ -720,6 +722,13 @@ func Dispatch(ctx context.Context, runtime Runtime, request Request) (map[string
 			return nil, &app.ToolError{Code: "PRIVACY_UNSUPPORTED", Message: "runtime does not support privacy masking", Category: "not_found"}
 		}
 		result, err := privacyRuntime.RuntimePrivacyClearRecords()
+		return map[string]any(result), err
+	case path == ToolProfilesPath:
+		profilesRuntime, ok := runtime.(ToolProfilesRuntime)
+		if !ok {
+			return nil, &app.ToolError{Code: "TOOL_PROFILES_UNSUPPORTED", Message: "runtime does not support tool profiles", Category: "not_found"}
+		}
+		result, err := profilesRuntime.RuntimeToolProfiles(ctx, request.Body, method == http.MethodPost)
 		return map[string]any(result), err
 	case path == "/internal/runtime/config/restart" && method == http.MethodPost:
 		configRuntime, ok := runtime.(ConfigRuntime)
@@ -928,14 +937,14 @@ type runtimeMCPRequest struct {
 	HeaderEnv   map[string]string `json:"header_env"`
 	EnvFromEnv  map[string]string `json:"env_from_env"`
 	Enabled     *bool             `json:"enabled"`
-	TimeoutMS   int               `json:"timeout_ms"`
+	TimeoutMS   *int              `json:"timeout_ms"`
 	Key         string            `json:"key"`
 	Value       *string           `json:"value"`
 	CallbackID  string            `json:"callback_id"`
 }
 
 var runtimeMCPManageActions = map[string]bool{
-	"add": true, "remove": true, "enable": true, "disable": true,
+	"add": true, "update": true, "remove": true, "enable": true, "disable": true,
 	"env_set": true, "env_unset": true, "env_list": true, "refresh": true,
 	"authorize": true, "auth_clear": true,
 }
@@ -1000,8 +1009,8 @@ func decodeRuntimeMCPRequest(body []byte) (map[string]any, error) {
 	if request.Enabled != nil {
 		args["enabled"] = *request.Enabled
 	}
-	if request.TimeoutMS > 0 {
-		args["timeout_ms"] = request.TimeoutMS
+	if request.TimeoutMS != nil && (action == "update" || *request.TimeoutMS > 0) {
+		args["timeout_ms"] = *request.TimeoutMS
 	}
 	if request.CallbackID != "" {
 		args["callback_id"] = request.CallbackID

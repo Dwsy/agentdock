@@ -363,7 +363,7 @@ func bytesRepeat(size int) []byte {
 	return []byte(strings.Repeat("x", size))
 }
 
-func TestDispatchPluginRoutesAreReadOnly(t *testing.T) {
+func TestDispatchPluginRoutes(t *testing.T) {
 	runtime := &runtimeStub{}
 	result, err := Dispatch(context.Background(), runtime, Request{Method: "GET", Path: "/internal/runtime/plugins/demo.plugin"})
 	if err != nil {
@@ -372,8 +372,16 @@ func TestDispatchPluginRoutesAreReadOnly(t *testing.T) {
 	if runtime.pluginName != "demo.plugin" || result["name"] != "demo.plugin" {
 		t.Fatalf("Plugin detail route = name %q result %#v", runtime.pluginName, result)
 	}
-	if MethodAllowed("POST", "/internal/runtime/plugins") {
-		t.Fatal("Plugin Runtime API must remain read-only")
+	if !MethodAllowed("POST", "/internal/runtime/plugins") || AllowHeader("/internal/runtime/plugins") != "GET, POST" {
+		t.Fatal("Plugin collection must allow GET and POST")
+	}
+	if MethodAllowed("POST", "/internal/runtime/plugins/demo.plugin") {
+		t.Fatal("Plugin detail must remain read-only")
+	}
+	_, err = Dispatch(context.Background(), runtime, Request{Method: "POST", Path: "/internal/runtime/plugins", Body: []byte(`{"action":"enable","name":"demo.plugin"}`)})
+	var toolErr *app.ToolError
+	if !errors.As(err, &toolErr) || toolErr.Code != "PLUGIN_MANAGE_UNSUPPORTED" {
+		t.Fatalf("POST without optional capability = %v", err)
 	}
 }
 

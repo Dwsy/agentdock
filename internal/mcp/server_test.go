@@ -456,6 +456,18 @@ func TestServerCachesDescriptorsAndContractHash(t *testing.T) {
 	if len(first) == 0 {
 		t.Fatal("expected non-empty descriptors")
 	}
+	commandDescriptors := 0
+	for _, descriptor := range first {
+		switch descriptor["name"] {
+		case "exec_command":
+			t.Error("legacy name leaked into ToolDescriptors")
+		case "bash":
+			commandDescriptors++
+		}
+	}
+	if commandDescriptors != 1 {
+		t.Fatalf("ToolDescriptors contains %d bash entries, want 1", commandDescriptors)
+	}
 	hash1 := server.ToolContractHash()
 	if !strings.HasPrefix(hash1, "sha256:") {
 		t.Fatalf("unexpected contract hash %q", hash1)

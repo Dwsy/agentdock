@@ -19,6 +19,7 @@ import (
 	"github.com/uvwt/agentdock/internal/nexusstate"
 	"github.com/uvwt/agentdock/internal/observability"
 	"github.com/uvwt/agentdock/internal/publicartifacts"
+	"github.com/uvwt/agentdock/internal/runtimeapi"
 )
 
 func TestBridgeToolDescriptorsPreservePresentationBinding(t *testing.T) {
@@ -435,6 +436,24 @@ func TestBridgeToolInvokeRecordsNetworkCapture(t *testing.T) {
 	if record.Response.Body == "" || record.Response.Bytes == 0 {
 		t.Fatalf("response = %+v, want the marshaled tool result", record.Response)
 	}
+
+	const mcpPath = "/internal/runtime/mcp"
+	mcpRequest, err := json.Marshal(runtimeapi.Request{Method: http.MethodPost, Path: mcpPath, Body: json.RawMessage(`{"action":"env_set","value":"fixture-value"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.captureNodeOperation(protocol.Message{Operation: protocol.OperationRuntimeRequest, Arguments: mcpRequest}, time.Now(), map[string]any{"ok": true}, nil, "")
+	for _, captured := range store.Query(observability.CaptureQuery{Channel: string(observability.CaptureChannelNexus)}) {
+		if captured.Path != mcpPath {
+			continue
+		}
+		if captured.Request.Body != "" || captured.Request.Bytes != int64(len(mcpRequest)) ||
+			captured.Response.Body != "" || captured.Response.Bytes == 0 {
+			t.Fatalf("MCP management capture should only retain body sizes: %+v", captured)
+		}
+		return
+	}
+	t.Fatal("MCP management capture missing")
 }
 
 func TestConnectionEndpointsPreferDedicatedWebSocketEndpoint(t *testing.T) {

@@ -41,6 +41,7 @@ type Runtime struct {
 	cfg               config.Config
 	toolNames         []string
 	toolValidators    map[string]*toolcontract.InputValidator
+	toolProfiles      *toolProfileStore
 	ws                *workspace.Workspace
 	skills            *toolskill.Service
 	command           *toolcommand.Service
@@ -83,6 +84,10 @@ func NewRuntime(cfg config.Config) (*Runtime, error) {
 	if err != nil {
 		return nil, fmt.Errorf("initialize tool contracts: %w", err)
 	}
+	toolProfiles, err := newToolProfileStore(cfg.AgentDockHome)
+	if err != nil {
+		return nil, err
+	}
 	ws, err := workspace.New(cfg.AgentDockDefaultDir)
 	if err != nil {
 		return nil, err
@@ -111,7 +116,7 @@ func NewRuntime(cfg config.Config) (*Runtime, error) {
 	commandCtx, commandCancel := context.WithCancel(context.Background())
 	runtime := &Runtime{
 		cfg: cfg, ws: ws, skills: skills,
-		toolNames: toolNames, toolValidators: toolValidators,
+		toolNames: toolNames, toolValidators: toolValidators, toolProfiles: toolProfiles,
 		observer:   observability.NewRecorder(observability.DefaultRecentCapacity, filepath.Join(cfg.AgentDockHome, "analytics-state.json")),
 		events:     observability.NewEventBus(),
 		commandCtx: commandCtx, commandCancel: commandCancel,
@@ -405,12 +410,29 @@ func (r *Runtime) commandExecutionContext() (context.Context, error) {
 }
 
 func (r *Runtime) ToolNames() []string {
-	return append([]string(nil), r.toolNames...)
+	state, _ := r.toolProfiles.snapshot()
+	names := make([]string, 0, len(r.toolNames))
+	for _, name := range r.toolNames {
+		if state.enabled(name) {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func (r *Runtime) ToolDefinitions() []ToolDefinition {
-	definitions := make([]ToolDefinition, 0, len(r.toolNames))
-	for _, name := range r.toolNames {
+	return r.toolDefinitions(r.ToolNames())
+}
+
+// AvailableToolDefinitions returns the config-available contracts for MCP SDK
+// registration. Live profile visibility is applied when serving the list.
+func (r *Runtime) AvailableToolDefinitions() []ToolDefinition {
+	return r.toolDefinitions(r.toolNames)
+}
+
+func (r *Runtime) toolDefinitions(names []string) []ToolDefinition {
+	definitions := make([]ToolDefinition, 0, len(names))
+	for _, name := range names {
 		definition, _ := toolDefinitionForConfig(name, r.cfg)
 		definitions = append(definitions, definition)
 	}
@@ -421,10 +443,15 @@ func (r *Runtime) ToolDefinition(name string) (ToolDefinition, bool) {
 	if _, available := r.toolValidators[name]; !available {
 		return ToolDefinition{}, false
 	}
+	state, _ := r.toolProfiles.snapshot()
+	if !state.enabled(name) {
+		return ToolDefinition{}, false
+	}
 	return toolDefinitionForConfig(name, r.cfg)
 }
 
 func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (result Result, err error) {
+	name = toolcommand.CanonicalToolName(name)
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -441,7 +468,7 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (r
 	defer span.End()
 	ctx = observability.WithExecution(ctx, startedAt)
 	var fileDiff string
-	if name == "file_edit" && r.traces.Mode() == observability.TraceModeDisk {
+	if name == "file_edit" && r.traces.Mode() != observability.TraceModeOff {
 		ctx = toolfile.WithEditDiffCapture(ctx, func(diff string) { fileDiff = diff })
 	}
 	// observeToolCall 先拿到完整结果（含 UI 文件历史需要的 diff），
@@ -449,6 +476,13 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (r
 	defer r.compactToolResult(name, &result)
 	defer r.observeToolCall(parentCtx, ctx, name, startedAt, args, &result, &err, &fileDiff)
 
+	if _, available := r.toolValidators[name]; available {
+		state, _ := r.toolProfiles.snapshot()
+		if !state.enabled(name) {
+			err = toolErrorDetails("TOOL_DISABLED", "tool is disabled by the active tool selection", "validation", map[string]any{"tool": name})
+			return nil, err
+		}
+	}
 	if err = r.validateToolArguments(name, args); err != nil {
 		return nil, err
 	}

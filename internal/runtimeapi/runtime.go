@@ -204,6 +204,19 @@ type ResourceLibraryRuntime interface {
 
 const ResourceLibraryPath = "/internal/runtime/resource-library"
 
+// PluginManageRuntime is the optional Plugin management capability.
+type PluginManageRuntime interface {
+	RuntimePluginManage(context.Context, map[string]any) (app.Result, error)
+}
+
+// ToolProfilesPath is the configuration endpoint for built-in MCP tool selection.
+const ToolProfilesPath = "/internal/runtime/config/tool-profiles"
+
+// ToolProfilesRuntime is the optional built-in tool profile management capability.
+type ToolProfilesRuntime interface {
+	RuntimeToolProfiles(ctx context.Context, body []byte, update bool) (app.Result, error)
+}
+
 // ConfigRuntime 是可选的只读 Web 控制台配置能力。独立于 Runtime 主接口，
 // 避免所有测试替身被迫实现配置读写（含重启这种副作用操作）。
 type ConfigRuntime interface {

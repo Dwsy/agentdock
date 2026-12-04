@@ -19,7 +19,9 @@ import (
 	"github.com/uvwt/agentdock/internal/app"
 	"github.com/uvwt/agentdock/internal/buildinfo"
 	"github.com/uvwt/agentdock/internal/config"
+	"github.com/uvwt/agentdock/internal/manualllm"
 	"github.com/uvwt/agentdock/internal/observability"
+	"github.com/uvwt/agentdock/internal/tool/coderun"
 	toolcommand "github.com/uvwt/agentdock/internal/tool/command"
 )
 
@@ -223,7 +225,19 @@ func (s *Server) callTool(ctx context.Context, def ToolDefinition, request *mcps
 		}
 	}
 	ctx = observability.WithSource(ctx, observability.SourceMCP)
+	// 只在 /mcp 这条边界上挂脱敏，不放进 runtime.Call：run_code 内部的嵌套
+	// 工具调用必须看到明文，脚本「读 → 算 → 写」的组合语义才能成立；只有整条
+	// 脚本返回给客户端时才是出站边界。
+	bridge := s.privacyBridge()
+	if bridge != nil {
+		// 客户端上一轮从结果里抄走的占位符可能回到这一轮参数里（file_edit 的
+		// content、bash 的 cmd）。不先还原，占位符就会被当成真实内容写进文件。
+		arguments = bridge.RestoreServerArgs(ctx, name, arguments)
+	}
 	result, err := s.runtime.Call(ctx, name, arguments)
+	if bridge != nil {
+		result, err = s.maskToolOutcome(ctx, bridge, name, result, err)
+	}
 
 	response, buildErr := buildCallToolResult(name, result, err)
 	if buildErr != nil {
@@ -247,6 +261,111 @@ func (s *Server) callTool(ctx context.Context, def ToolDefinition, request *mcps
 		}
 	}
 	return response, nil
+}
+
+// privacyBridge 返回当前 broker 的 /mcp 边界保护器。broker 随手动 LLM 桥接的
+// 开关而重建，所以每次都从 runtime 现取，不缓存实例；隐私未配置时返回 nil，
+// 等于不脱敏。
+func (s *Server) privacyBridge() *manualllm.PrivacyBridge {
+	if s == nil || s.runtime == nil {
+		return nil
+	}
+	if broker := s.runtime.ManualLLM(); broker != nil {
+		return broker.PrivacyBridge()
+	}
+	return nil
+}
+
+// maskToolOutcome 在结果进入协议层之前遮蔽敏感值：成功结果遮 result，失败调用
+// 遮 error 消息与 ToolError.Details（命令输出和文件内容常原样嵌在错误里）。
+//
+// 遮蔽失败时的语义和 NexusBridge 不同，这里故意不照抄 fail-closed：
+//
+//   - 普通工具降级：换成一个不含原文的固定结果。MCP 服务器是无状态、可能被
+//     整条工具链反复调用的边界，一次 read_file 遮蔽失败就打断整轮会话，代价
+//     远大于收益，客户端可以按更小的范围重试。
+//   - run_code 失败关闭：它的 result 是一个完整脚本返回值，降级就等于把整份
+//     结果丢掉，比单次 read_file 失败严重得多，所以返回 MCP_PRIVACY_FAILED 让
+//     调用方明确知道这次执行的结果不可用。
+//
+// 两种情况都不产生 JSON-RPC 协议错误：会话保持可用。
+func (s *Server) maskToolOutcome(ctx context.Context, bridge *manualllm.PrivacyBridge, name string, result app.Result, callErr error) (app.Result, error) {
+	withheld := func() (app.Result, error) {
+		if name == coderun.ToolName {
+			return nil, &app.ToolError{
+				Code:     "MCP_PRIVACY_FAILED",
+				Message:  "run_code result could not be protected by privacy masking",
+				Category: "privacy",
+				Details:  map[string]any{"reason": "privacy masking failed"},
+			}
+		}
+		return nil, &app.ToolError{
+			Code:      "PRIVACY_MASK_FAILED",
+			Message:   "tool result withheld because privacy masking failed",
+			Category:  "privacy",
+			Retryable: true,
+			Details:   map[string]any{"reason": "privacy masking failed"},
+		}
+	}
+	if callErr != nil {
+		message := callErr.Error()
+		var details map[string]any
+		var toolErr *app.ToolError
+		if errors.As(callErr, &toolErr) {
+			details = toolErr.Details
+		}
+		maskedMessage, maskedDetails, maskErr := bridge.MaskServerErrorFields(ctx, name, message, details)
+		if maskErr != nil {
+			slog.Error("mcp tool error could not be masked", "tool", name, "code", "PRIVACY_MASK_FAILED")
+			return withheld()
+		}
+		return result, withMaskedMessage(callErr, maskedMessage, maskedDetails)
+	}
+	if result == nil {
+		return result, nil
+	}
+	payload, imageInternals := splitImageInternals(result)
+	masked, maskErr := bridge.MaskServerResult(ctx, name, payload)
+	if maskErr != nil {
+		slog.Error("mcp tool result could not be masked", "tool", name, "code", "PRIVACY_MASK_FAILED")
+		return withheld()
+	}
+	for key, value := range imageInternals {
+		masked[key] = value
+	}
+	return app.Result(masked), nil
+}
+
+// splitImageInternals 把 view_image 的图片字节与 MIME 拆出去。base64 不是文本：
+// 占位符会把它改写成解不出来的字符串，图就烂了。这两个字段本来也会在
+// buildCallToolResult 里被移出协议字段，只是原样带回。
+func splitImageInternals(result app.Result) (app.Result, map[string]any) {
+	internals := map[string]any{}
+	payload := make(app.Result, len(result))
+	for key, value := range result {
+		if key == "_mcp_image_base64" || key == "_mcp_image_mime_type" {
+			internals[key] = value
+			continue
+		}
+		payload[key] = value
+	}
+	return payload, internals
+}
+
+// withMaskedMessage 用遮蔽后的消息和 details 重建错误，保留 code、category 与
+// retryable，让客户端的错误分类不受脱敏影响。
+func withMaskedMessage(cause error, message string, details map[string]any) error {
+	var toolErr *app.ToolError
+	if errors.As(cause, &toolErr) {
+		masked := *toolErr
+		masked.Message = message
+		masked.Details = details
+		return &masked
+	}
+	if message == cause.Error() {
+		return cause
+	}
+	return errors.New(message)
 }
 
 func toolMetadata(def ToolDefinition, mode config.MCPAppsMode) map[string]any {

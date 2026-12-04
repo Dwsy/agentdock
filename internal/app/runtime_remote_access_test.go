@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -191,10 +192,8 @@ func TestRuntimeRemoteAccessReturnsNexusListFromRegistry(t *testing.T) {
 
 	// 只把第二条标记为已连接：注册表是进程级单例，用例结束必须复位。
 	registry := nexusstate.DefaultRegistry()
-	registry.SetConnected("nx_second000002", "https://b.example.com", true)
-	t.Cleanup(func() {
-		registry.SetConnected("nx_second000002", "https://b.example.com", false)
-	})
+	registry.SetConnectedServer("nx_second000002", "https://b.example.com", "dev-b", nexusstate.ServerInfo{})
+	t.Cleanup(func() { registry.Remove("nx_second000002", "https://b.example.com") })
 
 	result := runtime.RuntimeRemoteAccess(t.Context())
 	list, ok := result["nexus_list"].([]map[string]any)
@@ -236,6 +235,12 @@ func TestRuntimeRemoteAccessReturnsNexusListFromRegistry(t *testing.T) {
 	}
 	if connected, _ := nexus["connected"].(bool); connected {
 		t.Fatalf("active nexus must not be connected: %#v", nexus)
+	}
+
+	registry.SetConnectedServer("nx_second000002", "https://b.example.com", "old-device", nexusstate.ServerInfo{})
+	list = runtime.RuntimeRemoteAccess(t.Context())["nexus_list"].([]map[string]any)
+	if list[1]["connected"] != false {
+		t.Fatalf("re-paired device inherited its old connection: %#v", list[1])
 	}
 }
 
@@ -292,6 +297,12 @@ func TestRuntimeNexusPairReturnsIdentityAndList(t *testing.T) {
 	}
 	if active, _ := result["active"].(string); active != "nx_active000001" {
 		t.Fatalf("pair active = %#v", result["active"])
+	}
+	if result["endpoint"] != "https://b.example.com" || result["node_id"] != "node-b" {
+		t.Fatalf("pair must return the newly paired node: %#v", result)
+	}
+	if _, ok := result["restart_hint"]; ok || !slices.Contains(captured, "--no-restart") {
+		t.Fatal("pairing through the running Core must not request a restart")
 	}
 	joined := strings.Join(captured, " ")
 	if !strings.Contains(joined, "--alias 内网") || !strings.Contains(joined, "--name 我的设备") {

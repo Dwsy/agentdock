@@ -32,7 +32,7 @@ func TestRegistryTracksEachNexusIndependently(t *testing.T) {
 
 func TestRegistryDisconnectClearsServerInfo(t *testing.T) {
 	registry := NewRegistry()
-	registry.SetConnectedServer("nx_1", "https://a.example.com", ServerInfo{
+	registry.SetConnectedServer("nx_1", "https://a.example.com", "dev-a", ServerInfo{
 		Edition:         "workers",
 		Version:         "0.1.0-workers",
 		ProtocolVersion: "2",

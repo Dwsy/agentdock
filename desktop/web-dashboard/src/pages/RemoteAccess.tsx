@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   KeyRound, Link2, Cloud, RefreshCw, Save, RotateCw, CheckCircle2,
   AlertTriangle, Shuffle, Copy, Server, Star, Trash2,
@@ -154,19 +154,51 @@ export default function RemoteAccessPage() {
   const [tunnelMode, setTunnelMode] = useState('none');
   const [serverUrl, setServerUrl] = useState('');
   const [tunnelToken, setTunnelToken] = useState('');
+  const statusRequest = useRef<AbortController | null>(null);
+  const links = nexusLinks(state);
+  const hasPendingConnection = links.some((entry) => entry.id && entry.device_token_stored && !entry.connected);
 
-  const load = () => {
-    setLoading(true);
-    return api.remoteAccess()
-      .then((s) => {
-        setState(s);
-        setTunnelMode(s.tunnel?.mode ?? 'none');
-        if (s.tunnel?.mode === 'named' && !serverUrl && s.tunnel.public_url) setServerUrl(s.tunnel.public_url);
-      })
-      .catch((e) => setMsg({ type: 'err', text: `加载远程访问状态失败：${e?.message || e}` }))
-      .finally(() => setLoading(false));
-  };
-  useEffect(() => { load(); }, []);
+  const load = useCallback(async (background = false) => {
+    if (background && statusRequest.current) return;
+    statusRequest.current?.abort();
+    const request = new AbortController();
+    statusRequest.current = request;
+    if (!background) setLoading(true);
+    try {
+      const remote = await api.remoteAccess(request.signal);
+      if (request.signal.aborted) return;
+      setState(remote);
+      if (!background) {
+        setTunnelMode(remote.tunnel?.mode ?? 'none');
+        if (remote.tunnel?.mode === 'named') {
+          const publicURL = remote.tunnel.public_url;
+          if (publicURL) setServerUrl((draft) => draft || publicURL);
+        }
+      }
+    } catch (e: any) {
+      if (!background && !request.signal.aborted) {
+        setMsg({ type: 'err', text: `加载远程访问状态失败：${e?.message || e}` });
+      }
+    } finally {
+      if (statusRequest.current === request) {
+        statusRequest.current = null;
+        if (!background) setLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    return () => statusRequest.current?.abort();
+  }, [load]);
+
+  useEffect(() => {
+    if (!hasPendingConnection) return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void load(true);
+    }, 2_000);
+    return () => window.clearInterval(timer);
+  }, [hasPendingConnection, load]);
 
   const saveToken = async () => {
     if (!tokenDraft.trim()) return;
@@ -196,7 +228,7 @@ export default function RemoteAccessPage() {
       );
       setMsg({ type: 'ok', text: `已配对到 ${r.endpoint || pairEndpoint}。${r.restart_hint || ''}` });
       setPairCode('');
-      load();
+      await load();
     } catch (e: any) {
       setMsg({ type: 'err', text: `配对失败：${e?.message || e}` });
     } finally {
@@ -274,13 +306,12 @@ export default function RemoteAccessPage() {
       <Panel className="p-8 text-center">
         <AlertTriangle size={28} className="mx-auto text-red-500" />
         <div className="mt-3 text-sm">{msg?.text || '远程访问状态不可用'}</div>
-        <button onClick={load} className="glass-control mt-4 rounded-lg px-4 py-2 text-sm">重试</button>
+        <button onClick={() => void load()} className="glass-control mt-4 rounded-lg px-4 py-2 text-sm">重试</button>
       </Panel>
     );
   }
 
   const nexus = state.nexus;
-  const links = nexusLinks(state);
   const tunnel = state.tunnel;
   const copyText = async (text: string) => { try { await navigator.clipboard.writeText(text); } catch { /* 剪贴板被拒绝时静默 */ } };
 
@@ -299,7 +330,7 @@ export default function RemoteAccessPage() {
             {state.agentdock_home && <p className="mt-1 font-mono text-[11px] text-muted-foreground/70">{state.agentdock_home}</p>}
           </div>
           <div className="flex gap-2">
-            <button onClick={load} className="glass-control flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs text-muted-foreground hover:text-foreground">
+            <button onClick={() => void load()} className="glass-control flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs text-muted-foreground hover:text-foreground">
               <RefreshCw size={13} /> 重新加载
             </button>
             <button onClick={restart} disabled={restarting} className="glass-control flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs text-amber-500 disabled:opacity-40">
@@ -375,7 +406,7 @@ export default function RemoteAccessPage() {
               <Link2 size={13} /> {pairing ? '配对中…' : '配对'}
             </button>
             <p className="text-[11px] text-muted-foreground">
-              配对凭据保存在本机，重启 Core 后建立连接；同一地址再次配对会覆盖原条目并成为默认。
+              Core 会在配对后自动连接。再次配对同一地址会更新原条目并设为默认。
             </p>
           </div>
         </Panel>

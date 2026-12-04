@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"net/url"
 	"runtime"
@@ -207,6 +208,23 @@ func (c *Client) drainInvocations() {
 	}
 }
 
+func dialWebSocket(ctx context.Context, endpoint string, header http.Header) (*websocket.Conn, *http.Response, error) {
+	dialer := *websocket.DefaultDialer
+	var tcpDialer net.Dialer
+	stop := func() bool { return false }
+	dialer.NetDialContext = func(dialCtx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := tcpDialer.DialContext(dialCtx, network, addr)
+		if err == nil {
+			// Gorilla uses the context deadline for the upgrade but does not interrupt
+			// the HTTP response read when the caller cancels before that deadline.
+			stop = context.AfterFunc(ctx, func() { _ = conn.Close() })
+		}
+		return conn, err
+	}
+	defer func() { stop() }()
+	return dialer.DialContext(ctx, endpoint, header)
+}
+
 func (c *Client) connect(ctx context.Context, rawEndpoint string) connectionOutcome {
 	c.registry.SetConnected(c.identity.ID, c.identity.Endpoint, false)
 	endpoint, err := url.Parse(rawEndpoint)
@@ -220,7 +238,7 @@ func (c *Client) connect(ctx context.Context, rawEndpoint string) connectionOutc
 	}
 	endpoint.Path = strings.TrimRight(endpoint.Path, "/") + protocol.ConnectPath
 	header := http.Header{"Authorization": []string{"Bearer " + c.identity.DeviceToken}}
-	socket, response, err := websocket.DefaultDialer.DialContext(ctx, endpoint.String(), header)
+	socket, response, err := dialWebSocket(ctx, endpoint.String(), header)
 	if err != nil {
 		if response != nil {
 			return connectionOutcome{
@@ -289,7 +307,7 @@ func (c *Client) connect(ctx context.Context, rawEndpoint string) connectionOutc
 	socket.SetPongHandler(func(string) error {
 		return socket.SetReadDeadline(time.Now().Add(c.readTimeout))
 	})
-	c.registry.SetConnectedServer(c.identity.ID, c.identity.Endpoint, serverInfo)
+	c.registry.SetConnectedServer(c.identity.ID, c.identity.Endpoint, c.identity.DeviceID, serverInfo)
 	defer c.registry.SetConnected(c.identity.ID, c.identity.Endpoint, false)
 	if source, ok := c.runtime.(runtimeapi.ManualLLMSource); ok {
 		source.SetManualLLMChangeHook(func() {

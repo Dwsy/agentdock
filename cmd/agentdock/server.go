@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/uvwt/agentdock/cmd/agentdock/internal/logx"
@@ -113,7 +112,8 @@ func runServer(ctx context.Context, args []string, stderr io.Writer) error {
 	if err := cfg.ValidateAuth(); err != nil {
 		return err
 	}
-	store, identityErr := nexusidentity.Load(nexusidentity.Path(cfg.AgentDockHome))
+	identityPath := nexusidentity.Path(cfg.AgentDockHome)
+	store, identityErr := nexusidentity.Load(identityPath)
 	if identityErr == nil {
 		// Nexus 地址和 Device Token 只来自默认身份，避免环境变量、控制面板与
 		// 配对文件形成多套凭据来源和不明确的优先级。其它已配对的 nexus 各自
@@ -164,24 +164,17 @@ func runServer(ctx context.Context, args []string, stderr io.Writer) error {
 		return nexusConnections(nexusRegistry)
 	})
 	serviceCtx, cancelServices := context.WithCancel(ctx)
-	var bridgeWG sync.WaitGroup
+	bridgeDone := make(chan struct{})
 	defer func() {
 		// Bridge 必须先停止接收远程请求并完成 drain，再允许外层 defer 关闭 Runtime。
 		cancelServices()
-		bridgeWG.Wait()
+		<-bridgeDone
 	}()
-	if identityErr == nil && len(store.Identities) > 0 {
-		// 每条已配对的 nexus 各起一条桥接连接，互不影响；
-		// 连接状态统一汇入进程级注册表，供 Runtime API 与桌面控制端读取。
-		artifactStore := publicartifacts.New(cfg.AgentDockHome, cfg.OAuthServerURL, cfg.Port)
-		for _, identity := range store.Identities {
-			bridgeWG.Add(1)
-			go func(identity nexusidentity.Identity) {
-				defer bridgeWG.Done()
-				nexusbridge.NewClient(identity, server, runtime, artifactStore, nexusRegistry).Run(serviceCtx)
-			}(identity)
-		}
-	}
+	artifactStore := publicartifacts.New(cfg.AgentDockHome, cfg.OAuthServerURL, cfg.Port)
+	go func() {
+		defer close(bridgeDone)
+		nexusbridge.RunStore(serviceCtx, identityPath, server, runtime, artifactStore, nexusRegistry)
+	}()
 	runtimeRoot := strings.TrimSpace(os.Getenv("AGENTDOCK_RUNTIME_ROOT"))
 	if runtimeRoot == "" {
 		return httpx.Serve(serviceCtx, server, runtime, cfg)

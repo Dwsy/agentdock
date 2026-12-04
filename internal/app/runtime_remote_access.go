@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -106,7 +107,7 @@ func (r *Runtime) RuntimeRemoteAccess(ctx context.Context) Result {
 }
 
 // nexusMap 映射默认那条 nexus 的单对象视图。旧的单条消费者继续读这个字段。
-func nexusMap(status nexusStatusOutput, err error, connected map[string]bool) map[string]any {
+func nexusMap(status nexusStatusOutput, err error, connected map[string]string) map[string]any {
 	if err != nil {
 		return map[string]any{"paired": false, "error": err.Error()}
 	}
@@ -132,7 +133,7 @@ func nexusMap(status nexusStatusOutput, err error, connected map[string]bool) ma
 
 // nexusListMap 把 CLI 状态里的 nexus 数组映射成 runtime API 的列表。
 // 连接状态来自进程级注册表：CLI 子进程看不到 Core 进程里的连接，必须在这里覆盖。
-func nexusListMap(status nexusStatusOutput, statusErr error, connected map[string]bool) []map[string]any {
+func nexusListMap(status nexusStatusOutput, statusErr error, connected map[string]string) []map[string]any {
 	list := make([]map[string]any, 0, len(status.Nexus))
 	if statusErr != nil {
 		return list
@@ -144,7 +145,7 @@ func nexusListMap(status nexusStatusOutput, statusErr error, connected map[strin
 }
 
 // nexusEntryMap 映射单条 nexus 条目。
-func nexusEntryMap(entry NexusStatusOutput, connected map[string]bool) map[string]any {
+func nexusEntryMap(entry NexusStatusOutput, connected map[string]string) map[string]any {
 	return map[string]any{
 		"id":                  entry.ID,
 		"alias":               entry.Alias,
@@ -162,30 +163,28 @@ func nexusEntryMap(entry NexusStatusOutput, connected map[string]bool) map[strin
 	}
 }
 
-// nexusConnectedIndex 建立「已连接」索引：身份 ID 优先，endpoint 兜底。
-// bridge 侧写入注册表时用身份 ID 作键；缺少 ID 的条目退回 endpoint。
-func nexusConnectedIndex() map[string]bool {
-	index := map[string]bool{}
+// nexusConnectedIndex 按身份 ID 和 endpoint 索引已完成握手的设备。
+func nexusConnectedIndex() map[string]string {
+	index := map[string]string{}
 	for _, entry := range nexusstate.DefaultRegistry().Snapshot() {
 		if !entry.Connected {
 			continue
 		}
 		if id := strings.TrimSpace(entry.ID); id != "" {
-			index[id] = true
+			index[id] = entry.DeviceID
 		}
 		if endpoint := strings.TrimSpace(entry.Endpoint); endpoint != "" {
-			index[endpoint] = true
+			index[endpoint] = entry.DeviceID
 		}
 	}
 	return index
 }
 
-// nexusEntryConnected 判断某条 nexus 当前是否已连接。
-func nexusEntryConnected(entry NexusStatusOutput, connected map[string]bool) bool {
-	if id := strings.TrimSpace(entry.ID); id != "" && connected[id] {
-		return true
-	}
-	return connected[strings.TrimSpace(entry.Endpoint)]
+func nexusEntryConnected(entry NexusStatusOutput, connected map[string]string) bool {
+	// 同一地址重配会保留本地 ID，设备 ID 用来排除上一条还在收尾的连接。
+	key := cmp.Or(strings.TrimSpace(entry.ID), strings.TrimSpace(entry.Endpoint))
+	deviceID, ok := connected[key]
+	return ok && deviceID == entry.DeviceID
 }
 
 // activeNexusEntry 返回默认那条 nexus 条目：优先 active 标记，
@@ -327,10 +326,8 @@ func (r *Runtime) RuntimeRemoteTokenUpdate(token string) (Result, error) {
 	}, nil
 }
 
-// RuntimeNexusPair 与桌面端同一条路径：CLI 子进程执行 `agentdock nexus pair`
-// （内部即 nexusbridge.Pair），一次性配对码换设备凭据，写入
-// AGENTDOCK_HOME/nexus/device.json。与桌面端一致，配对后需重启 Core 建立连接。
-// alias 是本地昵称，可为空；新配对的 nexus 同时成为默认那条。
+// RuntimeNexusPair 通过 CLI 用一次性配对码换取设备凭据并保存为默认身份。
+// Core 在运行中加载凭据，握手完成后再更新连接状态。
 func (r *Runtime) RuntimeNexusPair(ctx context.Context, endpoint, code, name, alias string) (Result, error) {
 	if strings.TrimSpace(endpoint) == "" {
 		return nil, errors.New("Nexus 地址不能为空")
@@ -347,7 +344,7 @@ func (r *Runtime) RuntimeNexusPair(ctx context.Context, endpoint, code, name, al
 		"--endpoint", strings.TrimSpace(endpoint),
 		"--code", strings.TrimSpace(code),
 		"--agentdock-home", r.cfg.AgentDockHome,
-		"--json",
+		"--no-restart", "--json",
 	}
 	if deviceName := strings.TrimSpace(name); deviceName != "" {
 		args = append(args, "--name", deviceName)
@@ -376,16 +373,15 @@ func (r *Runtime) RuntimeNexusPair(ctx context.Context, endpoint, code, name, al
 		}
 	}
 	return Result{
-		"ok":           true,
-		"source":       runtimeAPISource,
-		"paired":       true,
-		"id":           identityID,
-		"alias":        identityAlias,
-		"endpoint":     status.Endpoint,
-		"node_id":      status.NodeID,
-		"active":       status.Active,
-		"nexus_list":   nexusListMap(status, nil, connected),
-		"restart_hint": "配对凭据已保存，重启 Core 后建立连接。",
+		"ok":         true,
+		"source":     runtimeAPISource,
+		"paired":     true,
+		"id":         identityID,
+		"alias":      identityAlias,
+		"endpoint":   cmp.Or(paired.Endpoint, status.Endpoint),
+		"node_id":    cmp.Or(paired.NodeID, status.NodeID),
+		"active":     status.Active,
+		"nexus_list": nexusListMap(status, nil, connected),
 	}, nil
 }
 

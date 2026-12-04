@@ -1147,7 +1147,7 @@ export const api = {
   privacyRecords: (limit = 200, signal?: AbortSignal) =>
     get<PrivacyRecordsResult>(`/privacy/records?limit=${limit}`, signal),
   privacyClearRecords: () => post<{ ok: boolean; source: string; action: string; cleared: boolean }>('/privacy/records/clear', {}),
-  remoteAccess: () => get<RemoteAccess>('/remote'),
+  remoteAccess: (signal?: AbortSignal) => get<RemoteAccess>('/remote', signal),
   remoteTokenUpdate: (token: string) => post<RemoteMutationResult>('/remote/token', { token }),
   // Nexus 可配对多个：pair 新增或覆盖同地址条目并自动成为默认，
   // unpair 解绑指定条目，use 把指定条目设为默认。

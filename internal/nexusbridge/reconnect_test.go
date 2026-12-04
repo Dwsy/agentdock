@@ -12,14 +12,77 @@ import (
 	protocol "github.com/uvwt/agentdock-protocol"
 	"github.com/uvwt/agentdock/internal/config"
 	"github.com/uvwt/agentdock/internal/mcp"
+	"github.com/uvwt/agentdock/internal/nexusstate"
 	"github.com/uvwt/agentdock/internal/publicartifacts"
 )
 
 func newRecoveryTestClient(endpoint string) *Client {
-	client := NewClient(Identity{Endpoint: endpoint}, mcp.NewServer(nil, config.Config{}), nil, publicartifacts.Store{}, nil)
+	client := NewClient(Identity{Endpoint: endpoint}, mcp.NewServer(nil, config.Config{}), nil, publicartifacts.Store{}, nexusstate.NewRegistry())
 	client.handshakeTimeout = 100 * time.Millisecond
 	client.readTimeout = 150 * time.Millisecond
 	return client
+}
+
+func TestBridgeStopsOnCancellationDuringUpgrade(t *testing.T) {
+	request := make(chan struct{})
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(request)
+		<-release
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	defer close(release)
+	client := newRecoveryTestClient(server.URL)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { client.Run(ctx); close(done) }()
+	select {
+	case <-request:
+	case <-time.After(3 * time.Second):
+		t.Fatal("no upgrade request")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("bridge did not stop while waiting for the HTTP upgrade response")
+	}
+}
+
+func TestBridgeStopsOnCancellationWhileWaitingForReady(t *testing.T) {
+	hello := make(chan struct{})
+	upgrader := websocket.Upgrader{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		socket, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer socket.Close()
+		if _, _, err := socket.ReadMessage(); err != nil {
+			return
+		}
+		close(hello)
+		_, _, _ = socket.ReadMessage()
+	}))
+	defer server.Close()
+	client := NewClient(Identity{Endpoint: server.URL}, mcp.NewServer(nil, config.Config{}), nil, publicartifacts.Store{}, nexusstate.NewRegistry())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { client.Run(ctx); close(done) }()
+	select {
+	case <-hello:
+	case <-time.After(3 * time.Second):
+		t.Fatal("no node.hello")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("bridge did not stop while waiting for node.ready")
+	}
 }
 
 func TestBridgeHandshakeTimeout(t *testing.T) {

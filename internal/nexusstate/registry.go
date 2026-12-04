@@ -19,6 +19,7 @@ type ServerInfo = nexusidentity.ServerInfo
 type Entry struct {
 	ID              string
 	Endpoint        string
+	DeviceID        string
 	Connected       bool
 	ServerEdition   string
 	ServerVersion   string
@@ -61,6 +62,7 @@ func (r *Registry) SetConnected(id, endpoint string, connected bool) {
 	entry.Endpoint = endpoint
 	entry.Connected = connected
 	if !connected {
+		entry.DeviceID = ""
 		entry.ServerEdition = ""
 		entry.ServerVersion = ""
 		entry.ProtocolVersion = ""
@@ -69,8 +71,8 @@ func (r *Registry) SetConnected(id, endpoint string, connected bool) {
 	r.entries[key] = entry
 }
 
-// SetConnectedServer 在握手完成后记录已连接的服务端版本标识。
-func (r *Registry) SetConnectedServer(id, endpoint string, info ServerInfo) {
+// SetConnectedServer 记录已完成握手的设备与服务端版本。
+func (r *Registry) SetConnectedServer(id, endpoint, deviceID string, info ServerInfo) {
 	if r == nil {
 		return
 	}
@@ -84,12 +86,23 @@ func (r *Registry) SetConnectedServer(id, endpoint string, info ServerInfo) {
 	entry := r.entryLocked(key)
 	entry.ID = strings.TrimSpace(id)
 	entry.Endpoint = endpoint
+	entry.DeviceID = deviceID
 	entry.Connected = true
 	entry.ServerEdition = normalized.Edition
 	entry.ServerVersion = normalized.Version
 	entry.ProtocolVersion = normalized.ProtocolVersion
 	entry.ContractVersion = normalized.ContractVersion
 	r.entries[key] = entry
+}
+
+// Remove 移除已经停止的客户端对应的状态条目。
+func (r *Registry) Remove(id, endpoint string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.entries, registryKey(id, endpoint))
 }
 
 // Snapshot 返回全部 nexus 的连接状态，按身份 ID 排序保证输出稳定。

@@ -219,6 +219,58 @@ func TestRuntimePrivacyRotateRecordsAndPreview(t *testing.T) {
 	}
 }
 
+// TestRuntimePrivacyAvailableWithBridgeSeedOff 断言隐私引擎随桥接构造：环境变量
+// 只给 settings.json 的初始开关，关着它不该让控制台 unavailable。
+func TestRuntimePrivacyAvailableWithBridgeSeedOff(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("AGENTDOCK_HOME", filepath.Join(home, ".agentdock"))
+	t.Setenv("AGENTDOCK_MANUAL_LLM_ENABLED", "true")
+	t.Setenv("AGENTDOCK_MANUAL_LLM_PRIVACY_ENABLED", "false")
+
+	cfg := config.Config{
+		AgentDockDefaultDir: home,
+		AgentDockHome:       filepath.Join(home, ".agentdock"),
+		LogLevel:            "info",
+		MCPAppsMode:         config.MCPAppsModeFull,
+		ManualLLMEnabled:    true,
+	}
+	if err := cfg.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	rt, err := NewRuntime(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.Close() })
+
+	ctx := t.Context()
+	status := rt.RuntimePrivacy(ctx)
+	if status["ok"] != true || status["available"] != true {
+		t.Fatalf("bridge on but privacy reported unavailable: %#v", status)
+	}
+	if enabled, _ := status["enabled"].(bool); enabled {
+		t.Fatalf("privacy seed off must leave the console switch off: %#v", status)
+	}
+	broker := rt.ManualLLM()
+	if broker == nil || broker.PrivacyConsole() == nil {
+		t.Fatal("expected a privacy console whenever the manual LLM bridge is on")
+	}
+
+	// 控制台自己开一次：设置落盘后下一次总览仍是 available，且开关才打开。
+	on := true
+	if _, err := rt.RuntimePrivacyUpdate(ctx, PrivacyUpdateRequest{Enabled: &on}); err != nil {
+		t.Fatalf("enable via console: %v", err)
+	}
+	status = rt.RuntimePrivacy(ctx)
+	if status["available"] != true {
+		t.Fatalf("console enable must keep privacy available: %#v", status)
+	}
+	if enabled, _ := status["enabled"].(bool); !enabled {
+		t.Fatalf("console enable must turn the switch on: %#v", status)
+	}
+}
+
 // TestRuntimePrivacyUnavailableWithoutManualLLM 断言手动推理未启用时控制台拿到
 // available=false 的只读总览，写操作明确报错。
 func TestRuntimePrivacyUnavailableWithoutManualLLM(t *testing.T) {

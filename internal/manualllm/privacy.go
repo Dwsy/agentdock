@@ -23,18 +23,20 @@ import (
 )
 
 const (
-	privacyLifetime = 30 * 24 * time.Hour
-	privacyPrefix   = "{{AD_PRIVATE_"
-	// Tokens carry the global key's ID so a rotated key can still restore what
-	// it minted: {{AD_PRIVATE_<8 hex key id>_<32 hex HMAC>}}. Tokens written
-	// before key IDs existed ({{AD_PRIVATE_<32 hex HMAC>}}) stay restorable.
-	privacyTokenLen = len(privacyPrefix) + privacyKeyIDBytes*2 + 1 + 32 + 2
+	privacyLifetime  = 30 * 24 * time.Hour
+	privacyPrefix    = "{{AD_PRIVATE_"
+	privacySuffix    = "}}"
+	privacyTokenBody = 6
+	// 6 位 base62：数字 + 小写 + 大写，大小写敏感。占位符短到能直接读，
+	// 恢复只靠本机加密映射，token 本身不带 key id。
+	privacyBase62   = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	privacyTokenLen = len(privacyPrefix) + privacyTokenBody + len(privacySuffix)
 )
 
 var (
 	errPrivacy   = errors.New("manual LLM privacy could not protect this request")
 	errDisabled  = errors.New("privacy masking is disabled")
-	privacyToken = regexp.MustCompile(`\{\{AD_PRIVATE_(?:[a-f0-9]{8}_)?[a-f0-9]{32}\}\}`)
+	privacyToken = regexp.MustCompile(`\{\{AD_PRIVATE_[0-9a-zA-Z]{6}\}\}`)
 )
 
 // PrivacyOptions enables local reversible masking for the manual responder
@@ -369,7 +371,7 @@ func (p *privacyService) maskFieldsWithSpans(ctx context.Context, settings Priva
 				}
 			}
 			if i == 0 {
-				found = append(found, privacyPreviewSpan{Kind: privacyKindForLabel(span.label), Placeholder: token})
+				found = append(found, privacyPreviewSpan{Kind: privacyKindForLabel(span.label), Placeholder: token, Original: original})
 			}
 			masked.WriteString((*field)[last:span.start])
 			masked.WriteString(token)
@@ -421,11 +423,19 @@ func (p *privacyService) detectorFor(settings PrivacySettings) privacyDetector {
 	return layeredDetector{model: model}
 }
 
-// privacyTokenFor mints a placeholder bound to one key of the global ring.
+// privacyTokenFor mints a short placeholder bound to one key of the global ring.
+// Six base62 characters come from the HMAC digest, so the same original under
+// the same key always produces the same token. Restoration uses the encrypted
+// session mapping, not the token itself, so no key id is embedded here.
 func privacyTokenFor(key privacyKey, original string) string {
 	mac := hmac.New(sha256.New, key.Key)
 	_, _ = mac.Write([]byte(original))
-	return privacyPrefix + key.ID + "_" + hex.EncodeToString(mac.Sum(nil)[:16]) + "}}"
+	sum := mac.Sum(nil)
+	var body [privacyTokenBody]byte
+	for i := range body {
+		body[i] = privacyBase62[int(sum[i])%len(privacyBase62)]
+	}
+	return privacyPrefix + string(body[:]) + privacySuffix
 }
 
 func (p *privacyService) loadSession(path string, wrapping cipher.AEAD) (privacySession, bool, error) {
@@ -572,7 +582,7 @@ func (p *privacyService) maskPreview(ctx context.Context, text string) (string, 
 		out.WriteString(text[last:span.start])
 		out.WriteString(token)
 		preview = append(preview, privacyPreviewSpan{
-			Kind: privacyKindForLabel(span.label), Placeholder: token,
+			Kind: privacyKindForLabel(span.label), Placeholder: token, Original: original,
 			Start: span.start, End: span.end,
 		})
 		last = span.end
@@ -663,26 +673,12 @@ func collectPrivacyJSON(fields []*string, value *any) []*string {
 }
 
 func privacyKindForLabel(label string) string {
-	for _, kind := range privacyKindCatalog {
-		for _, candidate := range kind.Labels {
-			if candidate == label {
-				return kind.Name
-			}
-		}
-	}
 	if label == "" {
 		return "OTHER"
 	}
-	return strings.ToUpper(label)
+	return normalizePrivacyLabel(label)
 }
 
 func privacyPlaceholderHead(token string) string {
-	body := strings.TrimSuffix(strings.TrimPrefix(token, privacyPrefix), "}}")
-	if i := strings.IndexByte(body, '_'); i > 0 {
-		body = body[i+1:]
-	}
-	if len(body) > 8 {
-		body = body[:8]
-	}
-	return body
+	return strings.TrimSuffix(strings.TrimPrefix(token, privacyPrefix), privacySuffix)
 }

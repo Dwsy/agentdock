@@ -64,8 +64,9 @@ func (p *privacyTurn) restoreJSON(value any) any {
 }
 
 // partialPrivacyToken reports whether text is the start of a marker that could
-// still complete into one: either the legacy {{AD_PRIVATE_<32 hex>}} shape or
-// the keyed {{AD_PRIVATE_<8 hex key id>_<32 hex>}} shape.
+// still complete into a {{AD_PRIVATE_<6 base62>}} token. The streamer holds
+// such a tail back until the next chunk, so a token split across chunks is
+// still assembled before restoration.
 func partialPrivacyToken(text string) bool {
 	if len(text) <= len(privacyPrefix) {
 		return strings.HasPrefix(privacyPrefix, text)
@@ -81,24 +82,13 @@ func partialPrivacyToken(text string) bool {
 		return false
 	}
 	rest := text[len(privacyPrefix):]
-	hexLen := func(b byte) bool { return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') }
-	// Try the keyed shape first if the first block is 8 hex + '_'.
 	for i := 0; i < len(rest); i++ {
 		c := rest[i]
-		if c == '_' && i == privacyKeyIDBytes*2 {
-			tail := rest[i+1:]
-			for j := 0; j < len(tail); j++ {
-				if j < 32 {
-					if !hexLen(tail[j]) {
-						return false
-					}
-				} else if tail[j] != '}' {
-					return false
-				}
+		if i < privacyTokenBody {
+			if !strings.ContainsRune(privacyBase62, rune(c)) {
+				return false
 			}
-			return true
-		}
-		if !hexLen(c) {
+		} else if c != privacySuffix[i-privacyTokenBody] {
 			return false
 		}
 	}

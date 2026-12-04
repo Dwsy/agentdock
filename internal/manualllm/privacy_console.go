@@ -79,25 +79,29 @@ type PrivacyState struct {
 	Download PrivacyDownloadState `json:"download"`
 }
 
-// PrivacyPreviewSpan 是预览里一段被遮掉的范围。
+// PrivacyPreviewSpan 是预览里一段被遮掉的范围。Original 只在用户主动预览
+// 时返回，用于展示原文和「加入白名单」，不写进明文台账。
 type PrivacyPreviewSpan struct {
 	Kind        string `json:"kind"`
 	Placeholder string `json:"placeholder"`
+	Original    string `json:"original,omitempty"`
 	Head        string `json:"head"`
 	Start       int    `json:"start"`
 	End         int    `json:"end"`
 }
 
-// PrivacyRecord 是一条脱敏记录：只有种类计数和占位符前缀，永不含原文。
+// PrivacyRecord 是一条脱敏记录：台账只存种类计数和占位符前缀，不含原文。
+// Originals 在读取时从本机加密会话映射按占位符查得，查不到的不填。
 type PrivacyRecord struct {
-	At           time.Time      `json:"at"`
-	Agent        string         `json:"agent"`
-	Session      string         `json:"session,omitempty"`
-	Server       string         `json:"server,omitempty"`
-	Tool         string         `json:"tool,omitempty"`
-	Kinds        map[string]int `json:"kinds"`
-	Placeholders []string       `json:"placeholders,omitempty"`
-	Total        int            `json:"total"`
+	At           time.Time         `json:"at"`
+	Agent        string            `json:"agent"`
+	Session      string            `json:"session,omitempty"`
+	Server       string            `json:"server,omitempty"`
+	Tool         string            `json:"tool,omitempty"`
+	Kinds        map[string]int    `json:"kinds"`
+	Placeholders []string          `json:"placeholders,omitempty"`
+	Originals    map[string]string `json:"originals,omitempty"`
+	Total        int               `json:"total"`
 }
 
 // Status 汇总开关、密钥环、设置、模型与记录数。密钥环读取失败（例如主密钥
@@ -144,7 +148,7 @@ func (c *PrivacyConsole) PreviewMask(ctx context.Context, text string, persist b
 		out := make([]PrivacyPreviewSpan, 0, len(spans))
 		for _, span := range spans {
 			out = append(out, PrivacyPreviewSpan{
-				Kind: span.Kind, Placeholder: span.Placeholder,
+				Kind: span.Kind, Placeholder: span.Placeholder, Original: span.Original,
 				Head: privacyPlaceholderHead(span.Placeholder), Start: span.Start, End: span.End,
 			})
 		}
@@ -157,7 +161,7 @@ func (c *PrivacyConsole) PreviewMask(ctx context.Context, text string, persist b
 	out := make([]PrivacyPreviewSpan, 0, len(spans))
 	for _, span := range spans {
 		out = append(out, PrivacyPreviewSpan{
-			Kind: span.Kind, Placeholder: span.Placeholder,
+			Kind: span.Kind, Placeholder: span.Placeholder, Original: span.Original,
 			Head: privacyPlaceholderHead(span.Placeholder), Start: span.Start, End: span.End,
 		})
 	}
@@ -183,12 +187,26 @@ func (c *PrivacyConsole) Records(limit int) ([]PrivacyRecord, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 台账里没有原文；原文从本机加密会话映射按占位符查得。密钥环读不到时
+	// lookupOriginals 返回 nil，此时只展示占位符，原文降级为「—」。
+	originals := c.service.lookupOriginals(context.Background())
 	out := make([]PrivacyRecord, 0, len(records))
 	for _, record := range records {
+		found := make(map[string]string, len(record.Placeholders))
+		for _, head := range record.Placeholders {
+			// 台账存的是占位符 body（6 位 base62），映射的 key 是完整 token。
+			token := head
+			if !privacyToken.MatchString(token) {
+				token = privacyPrefix + head + privacySuffix
+			}
+			if original, ok := originals[token]; ok {
+				found[head] = original
+			}
+		}
 		out = append(out, PrivacyRecord{
 			At: record.At, Agent: record.Agent, Session: record.Session,
 			Server: record.Server, Tool: record.Tool, Kinds: record.Kinds,
-			Placeholders: record.Placeholders, Total: record.Total,
+			Placeholders: record.Placeholders, Originals: found, Total: record.Total,
 		})
 	}
 	return out, nil

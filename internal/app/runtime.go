@@ -266,16 +266,13 @@ func (r *Runtime) manualLLMOptions() manualllm.Options {
 		return manualllm.DefaultOptions()
 	}
 	cfg := r.cfg
-	var privacy *manualllm.PrivacyOptions
-	if cfg.ManualLLMPrivacyEnabled {
-		privacy = &manualllm.PrivacyOptions{
-			StateDir: filepath.Join(cfg.AgentDockHome, "manual-llm-privacy"),
-
-			ModelDir: cfg.ManualLLMPrivacyModelDir,
-			// 环境变量只决定初始状态；settings.json 一旦存在就以它为准，
-			// 所以控制台的开关改动在下一次请求上立刻生效。
-			Enabled: cfg.ManualLLMPrivacyEnabled,
-		}
+	// 隐私引擎随手动推理桥接一起构造：环境变量只给 settings.json 尚未
+	// 存在时的初始开关，不能当成引擎是否可用的门槛，否则桥接开着也无法
+	// 从控制台开启脱敏。settings.json 一旦存在就以它为准，下一次请求生效。
+	privacy := &manualllm.PrivacyOptions{
+		StateDir: filepath.Join(cfg.AgentDockHome, "manual-llm-privacy"),
+		ModelDir: cfg.ManualLLMPrivacyModelDir,
+		Enabled:  cfg.ManualLLMPrivacyEnabled,
 	}
 	return (manualllm.Options{
 		Privacy:               privacy,

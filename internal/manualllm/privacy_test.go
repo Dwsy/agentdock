@@ -155,8 +155,8 @@ func TestPrivacyGlobalKeyring(t *testing.T) {
 		t.Fatal("session file contains plaintext mapping data")
 	}
 	initialID := activeID(p)
-	if !strings.HasPrefix(originalToken, privacyPrefix+initialID+"_") {
-		t.Fatalf("placeholder must carry the global key id: %q", originalToken)
+	if !privacyToken.MatchString(originalToken) || len(originalToken) != privacyTokenLen {
+		t.Fatalf("placeholder must be a short base62 token: %q", originalToken)
 	}
 	masterPath := filepath.Join(opts.StateDir, privacyMasterKeyName)
 	master, err := os.ReadFile(masterPath)
@@ -288,37 +288,42 @@ func TestPrivacyKeyRotationKeepsRetiredKeys(t *testing.T) {
 	}
 }
 
-// TestPrivacyLegacyTokensStillRestore 覆盖迁移前的占位符形状：没有密钥 ID 的
-// {{AD_PRIVATE_<32 hex>}} 仍被识别并还原。
-func TestPrivacyLegacyTokensStillRestore(t *testing.T) {
+// TestPrivacyTokenShapeAndRestore 覆盖新的短占位符形状：6 位 base62，大小写
+// 敏感，按加密映射还原；旧的长 hex 形状不再被识别。
+func TestPrivacyTokenShapeAndRestore(t *testing.T) {
 	opts := PrivacyOptions{StateDir: t.TempDir(), Enabled: true}
 	p := newPrivacyService(opts)
 	p.detector = fixturePrivacyDetector{}
 	t.Cleanup(p.close)
 
-	legacy := privacyPrefix + strings.Repeat("ab", 16) + "}}"
-	if !privacyToken.MatchString(legacy) {
-		t.Fatalf("legacy placeholder shape no longer matches: %q", legacy)
+	first := privacyPrefix + "aB3xY9" + privacySuffix
+	second := privacyPrefix + "Z0kLm2" + privacySuffix
+	for _, token := range []string{first, second} {
+		if !privacyToken.MatchString(token) {
+			t.Fatalf("short placeholder shape does not match: %q", token)
+		}
+		if len(token) != privacyTokenLen {
+			t.Fatalf("privacyTokenLen must match the short token: %d vs %d", privacyTokenLen, len(token))
+		}
 	}
-	keyed := privacyPrefix + "0011aabb_" + strings.Repeat("cd", 16) + "}}"
-	if !privacyToken.MatchString(keyed) {
-		t.Fatalf("keyed placeholder shape does not match: %q", keyed)
+	// 旧格式不再匹配。
+	legacy := privacyPrefix + strings.Repeat("ab", 16) + privacySuffix
+	keyed := privacyPrefix + "0011aabb_" + strings.Repeat("cd", 16) + privacySuffix
+	if privacyToken.MatchString(legacy) || privacyToken.MatchString(keyed) {
+		t.Fatal("legacy hex placeholders must no longer match")
 	}
-	if privacyTokenLen != len(keyed) {
-		t.Fatalf("privacyTokenLen must be the keyed length: %d vs %d", privacyTokenLen, len(keyed))
-	}
-	// 两种形状在同一个映射下都能还原。
-	originals := map[string]string{legacy: privacyFixtureEmail, keyed: privacyFixtureValue}
-	restored, count := p.unmaskPreview(t.Context(), legacy+" and "+keyed, originals)
+	// 两个形状在同一个映射下都能还原。
+	originals := map[string]string{first: privacyFixtureEmail, second: privacyFixtureValue}
+	restored, count := p.unmaskPreview(t.Context(), first+" and "+second, originals)
 	if count != 2 || restored != privacyFixtureEmail+" and "+privacyFixtureValue {
-		t.Fatalf("legacy restore failed: %q %d", restored, count)
+		t.Fatalf("short token restore failed: %q %d", restored, count)
 	}
 	// 部分输入不会被误判成完整占位符。
-	if partialPrivacyToken(legacy) || partialPrivacyToken(keyed) {
+	if partialPrivacyToken(first) || partialPrivacyToken(second) {
 		t.Fatal("a complete placeholder must not report as partial")
 	}
-	if !partialPrivacyToken(legacy[:len(legacy)-4]) {
-		t.Fatal("truncated legacy placeholder must report as partial")
+	if !partialPrivacyToken(first[:len(first)-2]) {
+		t.Fatal("truncated short placeholder must report as partial")
 	}
 }
 
@@ -494,4 +499,36 @@ type privacyDetectorFunc func(context.Context, []string) ([][]privacySpan, error
 
 func (f privacyDetectorFunc) find(ctx context.Context, texts []string) ([][]privacySpan, error) {
 	return f(ctx, texts)
+}
+
+// TestPrivacyTokenBase62 锁定短占位符的格式契约：6 位 base62、大小写敏感、
+// 同原文同密钥确定性一致，不同原文得到不同 body。
+func TestPrivacyTokenBase62(t *testing.T) {
+	key := privacyKey{ID: "00112233", Key: []byte("0123456789abcdef0123456789abcdef")}
+	first := privacyTokenFor(key, privacyFixtureEmail)
+	again := privacyTokenFor(key, privacyFixtureEmail)
+	other := privacyTokenFor(key, privacyFixtureValue)
+
+	if first != again {
+		t.Fatalf("same original under same key must be deterministic: %q vs %q", first, again)
+	}
+	if first == other {
+		t.Fatalf("different originals must not collide: %q", first)
+	}
+	if len(first) != privacyTokenLen {
+		t.Fatalf("token length = %d, want %d: %q", len(first), privacyTokenLen, first)
+	}
+	body := strings.TrimSuffix(strings.TrimPrefix(first, privacyPrefix), privacySuffix)
+	if len(body) != privacyTokenBody {
+		t.Fatalf("token body length = %d, want %d: %q", len(body), privacyTokenBody, body)
+	}
+	for _, c := range body {
+		if !strings.ContainsRune(privacyBase62, c) {
+			t.Fatalf("token body has a non-base62 character %q: %q", c, first)
+		}
+	}
+	// 大小写敏感：小写与大写是不同的 base62 字符。
+	if privacyBase62[10] == privacyBase62[36] {
+		t.Fatal("base62 alphabet must be case-sensitive")
+	}
 }

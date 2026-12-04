@@ -120,6 +120,63 @@ func (s PrivacySettings) kindEnabled(name string) bool {
 	return false
 }
 
+// privacyLabelKinds folds a detector label into the console's category names.
+// The two detectors speak different dialects: the model emits AstrLink Guard
+// BIO tags (PRIVATE_PERSON, COMMON_SECRET) and the rule layer emits Magpie rule
+// kinds (ID_CARD, API_KEY). Neither matches the console's 10 categories, so
+// without this map a switch shown as "on" would let the detector find a value
+// and then silently not mask it. Both coversLabel and privacyKindForLabel go
+// through here so the switch, the record ledger and the preview agree.
+var privacyLabelKinds = map[string]string{
+	// model layer: AstrLink Guard BIO tags, uppercased by privacyModel.find
+	"PRIVATE_PERSON":  "PERSON",
+	"PRIVATE_ADDRESS": "ADDRESS",
+	"PRIVATE_DATE":    "DATE",
+	"COMMON_SECRET":   "SECRET",
+
+	// rule layer: Magpie rule kinds from internal/redact
+	"NAME":           "PERSON",
+	"ID_CARD":        "ACCOUNT",
+	"PASSPORT":       "ACCOUNT",
+	"SSN":            "ACCOUNT",
+	"IBAN":           "ACCOUNT",
+	"SERIAL":         "ACCOUNT",
+	"USERNAME":       "ACCOUNT",
+	"BANK_CARD":      "PAYMENT_CARD",
+	"BIRTHDAY":       "DATE",
+	"IP":             "IP_ADDRESS",
+	"MAC":            "IP_ADDRESS",
+	"HOSTNAME":       "IP_ADDRESS",
+	"BUCKET":         "IP_ADDRESS",
+	"API_KEY":        "SECRET",
+	"PASSWORD":       "SECRET",
+	"TOKEN":          "SECRET",
+	"PRIVATE_KEY":    "SECRET",
+	"SEED_PHRASE":    "SECRET",
+	"WIF_KEY":        "SECRET",
+	"WALLET_KEY":     "SECRET",
+	"AGE_KEY":        "SECRET",
+	"APTOS_KEY":      "SECRET",
+	"NEAR_KEY":       "SECRET",
+	"NOSTR_KEY":      "SECRET",
+	"SOLANA_KEY":     "SECRET",
+	"SOLANA_KEYPAIR": "SECRET",
+	"STELLAR_KEY":    "SECRET",
+	"SUI_KEY":        "SECRET",
+	"ZCASH_KEY":      "SECRET",
+}
+
+// normalizePrivacyLabel returns the console category for a detector label,
+// uppercasing it first. A label with no mapping keeps its own name so no
+// finding is hidden.
+func normalizePrivacyLabel(label string) string {
+	upper := strings.ToUpper(label)
+	if kind, ok := privacyLabelKinds[upper]; ok {
+		return kind
+	}
+	return upper
+}
+
 // coversLabel reports whether the detector label belongs to an enabled kind.
 // An empty label is a value the detection fixture or a caller asserted as
 // private; those are always masked.
@@ -127,11 +184,12 @@ func (s PrivacySettings) coversLabel(label string) bool {
 	if label == "" {
 		return true
 	}
+	category := normalizePrivacyLabel(label)
 	for _, kind := range privacyKindCatalog {
 		if !s.kindEnabled(kind.Name) {
 			continue
 		}
-		if slices.Contains(kind.Labels, label) {
+		if category == kind.Name || slices.Contains(kind.Labels, label) {
 			return true
 		}
 	}

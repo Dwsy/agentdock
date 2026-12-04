@@ -46,6 +46,7 @@ type privacyRecord struct {
 type privacyPreviewSpan struct {
 	Kind        string `json:"kind"`
 	Placeholder string `json:"placeholder"`
+	Original    string `json:"original"`
 	Start       int    `json:"start"`
 	End         int    `json:"end"`
 }

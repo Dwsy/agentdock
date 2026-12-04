@@ -1,9 +1,11 @@
 package manualllm
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"path/filepath"
 )
 
@@ -49,7 +51,10 @@ func (p *PrivacyProtector) MaskArgs(ctx context.Context, server, tool string, ar
 	var fields []*string
 	// 先复制出一棵只把字符串叶子包起来的树：maskFields 就地改写这些叶子，
 	// 原始参数保持不变。
-	staged := mcpStageStrings(args, &fields)
+	staged, err := mcpStageStrings(args, &fields)
+	if err != nil {
+		return nil, nil, err
+	}
 	if len(fields) == 0 {
 		// 没有字符串可遮，就不必为这次调用落一份空映射。
 		return args, passThrough, nil
@@ -88,28 +93,71 @@ func mcpPrivacySessionID(server, tool string) string {
 
 // mcpStageStrings 递归复制参数，把每个字符串叶子换成一层 *string 包装交给
 // maskFields 改写；fields 收集这些叶子的指针。JSON 键不是值，不参与。
-func mcpStageStrings(value any, fields *[]*string) any {
+//
+// json.RawMessage 必须单独处理：它是 []byte 的别名，落进 default 一个字节都遮不住。
+// run_code 的返回就是 {"result": <脚本返回的任意 JSON>, "logs": "..."}，result 正是
+// json.RawMessage（internal/tool/coderun/script.go），一句
+// `return await tools.read_file({path:"/etc/secrets"})` 就能把整个文件原样带出去。
+// 所以这里先解码再递归 staging，并记住原始字节供 mcpUnstageStrings 重新编码；解码
+// 失败直接返回错误——看不懂的内容不能当成「没有敏感值」放过（fail closed）。
+func mcpStageStrings(value any, fields *[]*string) (any, error) {
 	switch v := value.(type) {
 	case string:
 		leaf := v
 		*fields = append(*fields, &leaf)
-		return &leaf
+		return &leaf, nil
+	case json.RawMessage:
+		// 空 RawMessage（没有 result 字段）不是 JSON，按原样保留。
+		if len(bytes.TrimSpace(v)) == 0 {
+			return v, nil
+		}
+		var decoded any
+		// 用 json.Number 解码：脚本身份 ID 这类长整数不能因为过一遍 float64
+		// 就被改写精度。
+		if err := decodePrivacyJSON(v, &decoded); err != nil {
+			return nil, errPrivacy
+		}
+		before := len(*fields)
+		staged, err := mcpStageStrings(decoded, fields)
+		if err != nil {
+			return nil, err
+		}
+		if len(*fields) == before {
+			// 里面没有字符串叶子（裸数字、布尔、null，或只有键）：没有可遮的内容，
+			// 原样保留字节，避免无谓地重排一遍 JSON。
+			return v, nil
+		}
+		return &stagedRaw{value: staged}, nil
 	case []any:
 		items := make([]any, len(v))
 		for i, item := range v {
-			items[i] = mcpStageStrings(item, fields)
+			staged, err := mcpStageStrings(item, fields)
+			if err != nil {
+				return nil, err
+			}
+			items[i] = staged
 		}
-		return items
+		return items, nil
 	case map[string]any:
 		items := make(map[string]any, len(v))
 		for key, item := range v {
 			// 键原样保留：脱敏只处理值。
-			items[key] = mcpStageStrings(item, fields)
+			staged, err := mcpStageStrings(item, fields)
+			if err != nil {
+				return nil, err
+			}
+			items[key] = staged
 		}
-		return items
+		return items, nil
 	default:
-		return value
+		return value, nil
 	}
+}
+
+// stagedRaw 保留一个 json.RawMessage 解码后的树，让 mcpUnstageStrings 能把遮罩后
+// 的值重新编回 JSON 文本。
+type stagedRaw struct {
+	value any
 }
 
 // mcpUnstageStrings 把 mcpStageStrings 的包装换回普通字符串，装回可发送的参数树。
@@ -117,6 +165,15 @@ func mcpUnstageStrings(value any) any {
 	switch v := value.(type) {
 	case *string:
 		return *v
+	case *stagedRaw:
+		unstaged := mcpUnstageStrings(v.value)
+		encoded, err := json.Marshal(unstaged)
+		if err != nil {
+			// 编码失败不能退回原字节：那可能正是要被遮罩的内容。交给调用方的
+			// 类型断言失败处理（返回 errPrivacy），保持 fail closed。
+			return unstaged
+		}
+		return json.RawMessage(encoded)
 	case []any:
 		for i := range v {
 			v[i] = mcpUnstageStrings(v[i])
@@ -133,11 +190,27 @@ func mcpUnstageStrings(value any) any {
 }
 
 // mcpRestoreStrings 就地还原每个字符串叶子里的占位符，包括嵌套对象与
-// structuredContent 里的值；键不参与。
+// structuredContent 里的值；键不参与。json.RawMessage 里的内容同样要能还原：
+// 客户端把上一轮从 run_code 结果里抄走的占位符写回 args 时走的就是这条路。
 func mcpRestoreStrings(value any, originals map[string]string) any {
 	switch v := value.(type) {
 	case string:
 		return restorePrivacyText(originals, v)
+	case json.RawMessage:
+		if len(bytes.TrimSpace(v)) == 0 {
+			return v
+		}
+		var decoded any
+		if err := json.Unmarshal(v, &decoded); err != nil {
+			// 还原是尽力而为：解不开的原文原样返回，让下游自然报错，
+			// 不能因为一段不是 JSON 的内容挡住整次调用。
+			return v
+		}
+		encoded, err := json.Marshal(mcpRestoreStrings(decoded, originals))
+		if err != nil {
+			return v
+		}
+		return json.RawMessage(encoded)
 	case []any:
 		for i := range v {
 			v[i] = mcpRestoreStrings(v[i], originals)

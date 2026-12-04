@@ -388,6 +388,9 @@ func (c *Client) invoke(parent context.Context, socket *websocket.Conn, incoming
 	// 声明先于 defer：闭包要在 panic 与正常路径都拿到最终的 result/err。
 	var result map[string]any
 	var err error
+	// 只有普通工具调用的结果会回传敏感数据；手动桥接工具（llm_wait/
+	// llm_submit）本身就在隐私链路上，其余 operation 不涉及工具结果。
+	var privacyTool string
 	defer func() {
 		recovered := recover()
 		// 旧调用可能在重连之后才退出。这里只能注销本连接的项。
@@ -438,6 +441,12 @@ func (c *Client) invoke(parent context.Context, socket *websocket.Conn, incoming
 					result, err = manualllm.InvokeBridgeTool(toolCtx, broker, request.Tool, request.Arguments)
 				}
 			} else {
+				// 云端下一轮可能把上次遮蔽的占位符带回参数里：先按本工具的
+				// 加密映射还原，否则 read_file 会把占位符当成真实路径。
+				if bridge := c.privacyBridge(); bridge != nil {
+					request.Arguments = bridge.RestoreArgs(toolCtx, request.Tool, request.Arguments)
+				}
+				privacyTool = request.Tool
 				result, err = c.node.Invoke(toolCtx, request.Tool, request.Arguments)
 			}
 		}
@@ -473,8 +482,38 @@ func (c *Client) invoke(parent context.Context, socket *websocket.Conn, incoming
 				slog.Warn("Resource library remote operation failed", "error_code", remote.Code, "error_category", remote.Category)
 			}
 		}
-		_ = c.write(socket, protocol.Message{Type: protocol.MessageToolError, RequestID: incoming.RequestID, Error: bridgeError(err)})
+		remote := bridgeError(err)
+		// 失败的工具调用同样会把命令输出/文件内容塞进错误里回传云端；
+		// 和结果一样先遮蔽。遮蔽失败则换成不含原文的通用错误。
+		if privacyTool != "" {
+			if bridge := c.privacyBridge(); bridge != nil {
+				msg, details, maskErr := bridge.MaskErrorFields(ctx, privacyTool, remote.Message, remote.Details)
+				if maskErr != nil {
+					remote = &protocol.RemoteError{Code: "NEXUS_PRIVACY_FAILED", Message: "tool error could not be protected by privacy masking", Category: "internal"}
+				} else {
+					remote.Message, remote.Details = msg, details
+				}
+			}
+		}
+		_ = c.write(socket, protocol.Message{Type: protocol.MessageToolError, RequestID: incoming.RequestID, Error: remote})
 		return
+	}
+	// 工具结果在写回云端之前脱敏：read_file 内容、bash 输出、search_text
+	// 命中都可能带密钥或个人信息。失败必须 fail-closed——用不带原文的错误
+	// 替换结果，绝不把未受保护的结果发到远端。
+	if privacyTool != "" {
+		if bridge := c.privacyBridge(); bridge != nil {
+			masked, maskErr := bridge.MaskResult(ctx, privacyTool, result)
+			if maskErr != nil {
+				// 替换 result，让 defer 里的抓包也只记录安全错误而非原文。
+				result = nil
+				_ = c.write(socket, protocol.Message{Type: protocol.MessageToolError, RequestID: incoming.RequestID, Error: &protocol.RemoteError{
+					Code: "NEXUS_PRIVACY_FAILED", Message: "tool result could not be protected by privacy masking", Category: "internal",
+				}})
+				return
+			}
+			result = masked
+		}
 	}
 	encoded, encodeErr := json.Marshal(result)
 	if encodeErr != nil {
@@ -611,6 +650,15 @@ func (c *Client) dispatchRuntimeRequest(ctx context.Context, request runtimeapi.
 func (c *Client) manualLLMBroker() *manualllm.Broker {
 	if source, ok := c.runtime.(runtimeapi.ManualLLMSource); ok {
 		return source.ManualLLM()
+	}
+	return nil
+}
+
+// privacyBridge 返回当前 broker 的 NexusBridge 隐私保护器。broker 随手动
+// LLM 桥接动态开关而重建，所以每次调用都从 runtime 取当前实例，不缓存。
+func (c *Client) privacyBridge() *manualllm.PrivacyBridge {
+	if broker := c.manualLLMBroker(); broker != nil {
+		return broker.PrivacyBridge()
 	}
 	return nil
 }

@@ -1010,6 +1010,8 @@ export type PrivacyDownloadResult = {
 export type PrivacyPreviewSpan = {
   kind: string;
   placeholder: string;
+  /** 命中的原文，仅用户主动预览时返回，用于展示与加入白名单。 */
+  original?: string;
   head: string;
   start: number;
   end: number;
@@ -1031,7 +1033,8 @@ export type PrivacyUnmaskResult = {
   restored: number;
 };
 
-/** 一条脱敏记录：只有种类计数与占位符前缀，永远没有原文。 */
+/** 一条脱敏记录：台账本身只有种类计数与占位符前缀；originals 在读取时
+ * 从本机加密会话映射按占位符查得，查不到的占位符不会出现在里面。 */
 export type PrivacyRecord = {
   at: string;
   agent: string;
@@ -1040,6 +1043,7 @@ export type PrivacyRecord = {
   tool?: string;
   kinds: Record<string, number>;
   placeholders?: string[];
+  originals?: Record<string, string>;
   total: number;
 };
 

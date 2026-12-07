@@ -66,6 +66,7 @@ func InputSchema(name string) (map[string]any, bool) {
 		required = []string{"query"}
 	case ToolFileEdit:
 		props["action"] = map[string]any{"type": "string", "description": "File edit action.", "enum": []string{"replace", "patch", "add", "delete", "move"}}
+		props["intent"] = toolcontract.BoundedString("Optional one-sentence reason you are editing this file. Shown to humans in the AgentDock control panel trace list.", toolcontract.IntentMaxLength)
 		props["path"] = stringProp(PathDescription("Host path for replace, add, delete, or move. Relative paths resolve from ~/AgentDock."))
 		AddRuntimeProperties(props)
 		props["old"] = stringProp("Exact UTF-8 text to replace.")

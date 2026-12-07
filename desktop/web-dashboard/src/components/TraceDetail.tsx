@@ -109,6 +109,12 @@ function TraceDetailBody({ record }: { record: TraceRecord }) {
             <ChevronDown size={11} aria-hidden="true" className={argumentsOpen ? 'rotate-180' : ''} />
           </button>
         </div>
+        {r.intent && (
+          <p className="mt-1.5 flex items-start gap-1.5 rounded-lg bg-muted/30 px-2 py-1.5 text-[11px] leading-snug text-foreground/80">
+            <Info size={12} aria-hidden="true" className="mt-0.5 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 whitespace-pre-wrap break-words">{r.intent}</span>
+          </p>
+        )}
         {r.error_code && <p className="mt-1 flex items-center gap-1 break-all text-[11px] text-red-500"><AlertCircle size={12} aria-hidden="true" className="shrink-0" /> <span>{r.error_code} {r.error_category && `(${r.error_category})`}</span></p>}
         {notice && <p role="status" className="mt-1 text-[11px] text-muted-foreground">{notice}</p>}
         <div id={argumentsId} hidden={!argumentsOpen} className="relative">

@@ -21,6 +21,30 @@ var traceCommandTools = map[string]struct{}{
 // 避免把中文命令切成半个 UTF-8 序列。
 const traceSummaryChars = 160
 
+// IntentMaxChars 是调用动机在 trace 里保留的字符上限，与 schema 侧
+// toolcontract.IntentMaxLength 对齐。schema 校验挡不住已经落盘的旧记录，
+// 这里再按 rune 兜一次，保证列表行永远只有一行。
+const IntentMaxChars = 280
+
+// IntentFromArgs 从工具入参里取出模型写的调用动机。只有公开了 intent 字段的
+// 工具才会带它；入参里没有该字段时返回空串，trace 记录上就不出现这个键。
+// 它不是命令正文，但同样是自由文本：先脱敏，再按 rune 截断。
+func IntentFromArgs(args map[string]any) string {
+	value, ok := traceString(args, "intent")
+	if !ok {
+		return ""
+	}
+	value = strings.TrimSpace(redactCommandPayload(value))
+	if value == "" {
+		return ""
+	}
+	runes := []rune(value)
+	if len(runes) > IntentMaxChars {
+		return string(runes[:IntentMaxChars]) + "…"
+	}
+	return value
+}
+
 // CommandTrace 是命令类工具的结构化证据：入参（命令、cwd、超时、执行模式）
 // 与出参（stdout/stderr/退出码）分字段保存，每侧独立截断并带标记。
 // 之所以不塞进 Arguments/Result 的 JSON 文本：预览截断会破坏 JSON 合法性，

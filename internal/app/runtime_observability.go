@@ -143,6 +143,7 @@ func (r *Runtime) observeToolCall(parentCtx, ctx context.Context, name string, s
 			UserAgent:            userAgent,
 			UpstreamHeaders:      upstreamHeaders,
 			TaskID:               taskID,
+			Intent:               observability.IntentFromArgs(args),
 			StartedAt:            startedAt.UTC(),
 			DurationMS:           float64(duration) / float64(time.Millisecond),
 			Success:              success,

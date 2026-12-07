@@ -328,6 +328,11 @@ export type TraceRecord = {
   error_category?: string;
   /** 记录级截断标记：任一侧预览被截到 8 KiB 时为 true（summary 视图保留）。 */
   truncated?: boolean;
+  /**
+   * 模型为本次调用写的一句话说明（为什么调这个工具）。只有 bash / file_edit /
+   * run_code 支持，且字段始终可选；老版本 Core 完全不下发。
+   */
+  intent?: string;
   arguments?: string;
   result?: string;
   command?: {

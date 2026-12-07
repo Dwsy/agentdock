@@ -49,6 +49,7 @@ type SearchRequest struct {
 type EditRequest struct {
 	RuntimeOptions
 	Action          string `json:"action"`
+	Intent          string `json:"intent,omitempty"`
 	Path            string `json:"path,omitempty"`
 	Old             string `json:"old,omitempty"`
 	New             string `json:"new,omitempty"`

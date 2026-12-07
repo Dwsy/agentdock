@@ -27,6 +27,7 @@ func InputSchema(name string) (map[string]any, bool) {
 	switch name {
 	case ToolBash:
 		props["cmd"] = stringProp("Command to run.")
+		props["intent"] = toolcontract.BoundedString("Optional one-sentence reason you are running this command. Shown to humans in the AgentDock control panel trace list.", toolcontract.IntentMaxLength)
 		props["workdir"] = stringProp(WorkdirDescription())
 		AddRuntimeProperties(props)
 		props["skill_ref"] = stringProp("Optional exact Skill reference returned by AgentDock context. When workdir is omitted, the command runs from that resolved Skill root and keeps its content read-locked for the command lifetime. Managed Skills also receive a private persistent SKILL_DATA_DIR.")

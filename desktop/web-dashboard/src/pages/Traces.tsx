@@ -74,6 +74,11 @@ function TraceRow({ record, project, fileNames, selected, onSelect }: {
             {record.command && <span title="命令"><Terminal size={11} className="shrink-0 text-amber-500" /></span>}
             {record.file_changes && record.file_changes.length > 0 && <span title="文件变更"><FilePenLine size={11} className="shrink-0 text-violet-500" /></span>}
           </div>
+          {record.intent && (
+            <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-foreground/70" title={record.intent}>
+              {record.intent}
+            </p>
+          )}
           <div className="mt-0.5 flex items-center gap-2 text-[10px] text-muted-foreground">
             <span className="flex shrink-0 items-center gap-0.5"><Clock3 size={10} /> {ms(record.duration_ms)}</span>
             <span className="shrink-0">{relTime(record.started_at)}</span>

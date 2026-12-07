@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); dates u
 
 ## [Unreleased]
 
+### Added / 新增
+
+- **`bash` / `file_edit` / `run_code` 新增可选入参 `intent`，让模型说明「为什么调这个工具」**：schema 上限 280 字符（`toolcontract.IntentMaxLength`），只在这三个会被人审阅的高价值工具上公开；不传完全不影响调用，传了则按通用脱敏规则清洗后存入 trace 记录的新字段 `intent`（记录时按 rune 再兜一次 `IntentMaxChars`，兼容已落盘的旧数据）。`intent` 属索引信息而不属正文，因此 `Summary()` 投影保留它，列表接口不拉详情也能显示；同时参与 trace 自由文本搜索，并作为 CSV 导出的末尾追加列。Web 控制台调用追踪的列表行以两行限高渲染、详情页顶部单独成条，**只在 Web 控制台呈现**，macOS / Windows 原生界面不改。改动覆盖三处请求结构（`command.ExecRequest` / `file.EditRequest` / `coderun.Request`）与契约测试，新增 `internal/observability/trace_intent_test.go`、`internal/app/runtime_trace_intent_test.go`。
+
 ### Fixed / 修复
 
 - **macOS Core 的 launchd `ProcessType` 由 `Background` 改为 `Interactive`，修复经 AgentDock 跑的本地构建比终端慢一个数量级**：`ProcessType=Background` 会让 launchd 给 job 及其整棵子进程树打上 `PRIO_DARWIN_BG`（`PRI=4`），只会被调度到 E-core 且磁盘 I/O 走 `IOPOL_THROTTLE`。在 M3 Max 上同一份纯 CPU 负载从 101ms 劣化到 575ms（5.7×），64 MiB 落盘从 21ms 劣化到 51ms；连锁后果是 Gradle 的 `KotlinCompileDaemon` 启动过慢、4 次 RMI 重试超时后退回无 daemon 单线程编译，`assembleAppDevDebug` 从 1m03s 变成 10 分钟超时。实测 `Adaptive` 在 CPU 争抢下更差（比 `Interactive` 慢 30×），缺省 Standard（`PRI=20`）也慢 4.7×，因此只有 `Interactive`（`PRI=31`，与终端同级）可用。CLI 安装器（`internal/installer/units.go`）的 Core LaunchAgent 此前缺省为 Standard，同步显式声明 `Interactive`；`com.uvwt.agentdock.tunnel` 只做本地转发、不跑构建，保持 `Background` 不动。

@@ -26,6 +26,8 @@ var traceExportCSVHeader = []string{
 	"image_preview_mime_type", "image_preview_size_bytes",
 	// 上游客户端头（Nexus 转发）追加在末尾：保留既有列位置，旧解析器可忽略。
 	"upstream_headers",
+	// 调用动机同样是末尾追加列：只有 bash / file_edit / run_code 会带值。
+	"intent",
 }
 
 // RuntimeTracesExport 按与 RuntimeTraces 相同的过滤语义导出记录。
@@ -109,6 +111,7 @@ func traceCSVRow(record observability.TraceRecord) []string {
 		record.Error,
 		command, stdout, stderr, exitCode, imagePreviewMimeType, imagePreviewSize,
 		upstreamHeaders,
+		traceCSVSingleLine(record.Intent),
 	}
 }
 

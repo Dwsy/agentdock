@@ -7,8 +7,9 @@ const ToolName = "run_code"
 
 // Request provides an async JavaScript function body and its optional input.
 type Request struct {
-	Code string         `json:"code"`
-	Args map[string]any `json:"args,omitempty"`
+	Code   string         `json:"code"`
+	Args   map[string]any `json:"args,omitempty"`
+	Intent string         `json:"intent,omitempty"`
 }
 
 // InputSchema describes the run_code request.
@@ -17,8 +18,9 @@ func InputSchema() map[string]any {
 	code["minLength"] = 1
 	code["maxLength"] = maxCodeBytes
 	return toolcontract.InputObject(map[string]any{
-		"code": code,
-		"args": toolcontract.OpenObject("Optional JSON object exposed to JavaScript as args. Defaults to {}."),
+		"code":   code,
+		"args":   toolcontract.OpenObject("Optional JSON object exposed to JavaScript as args. Defaults to {}."),
+		"intent": toolcontract.BoundedString("Optional one-sentence reason you are composing this script. Shown to humans in the AgentDock control panel trace list.", toolcontract.IntentMaxLength),
 	}, "code")
 }
 

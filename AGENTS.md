@@ -59,6 +59,7 @@ scripts/        install/ 公开安装入口 · test/ 脚本与 UI 回归 · gove
 - 全文旁路：仅当预览会被截断时，`Record` 同步把脱敏全文（单侧上限 256 KiB，超限打 `full_truncated`）写进 `<trace root>/full/YYYY-MM-DD.jsonl`，保留期与清理跟预览同步。`GET /internal/runtime/traces/detail?id=<id>&full=1` 按需回读；副本缺失时 `full_available=false`，UI 降级为预览。全文不进内存环、不进 summary、不进 CSV 导出。
 - 写入：`Arguments`/`Result`/`command.command`/`stdout`/`stderr` 统一在 `observability.TraceStore.Record` 处先脱敏（16 KiB 扫描窗口）再截断到 8 KiB，超限打 `truncated` 标记。不要在采集侧另开截断点。
 - 改 trace 字段必须同步三处：Swift 解码（`TraceRenderView.swift` / `ServiceController.swift`）、CSV 导出列、`runtime_trace*_test.go` 的字段断言。
+- `intent` 是模型写的「为什么调这个工具」（仅 `bash` / `file_edit` / `run_code`，可选、≤280 字符）。它属索引信息不属正文，所以 `TraceRecord.Summary()` 保留它；写入前在 `observability.IntentFromArgs` 统一脱敏并按 rune 截断。**它只在 Web 控制台渲染**，Swift 侧刻意不声明该字段，原生界面不显示。
 
 ### 只读 Web 仪表盘契约
 

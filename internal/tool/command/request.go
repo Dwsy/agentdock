@@ -10,6 +10,7 @@ type RuntimeOptions struct {
 type ExecRequest struct {
 	RuntimeOptions
 	Cmd            string            `json:"cmd"`
+	Intent         string            `json:"intent,omitempty"`
 	Workdir        string            `json:"workdir,omitempty"`
 	SkillRef       string            `json:"skill_ref,omitempty"`
 	Env            map[string]string `json:"env,omitempty"`

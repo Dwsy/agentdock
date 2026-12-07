@@ -150,10 +150,15 @@ type TraceRecord struct {
 	// 键全小写）。它与 UserAgent 不重叠：UserAgent 是本机看到的传输标识，
 	// 这里是最初发起请求的客户端提供的来源信息。
 	UpstreamHeaders UpstreamHeaders `json:"upstream_headers,omitempty"`
-	Arguments       string          `json:"arguments,omitempty"`
-	Result          string          `json:"result,omitempty"`
-	Error           string          `json:"error,omitempty"`
-	Truncated       bool            `json:"truncated,omitempty"`
+	// Intent 是模型为本次调用写的「为什么调用它」的说明（bash / file_edit /
+	// run_code）。与 Arguments 不同，它是给人看的自由文本而不是工具入参，
+	// 所以单独成字段：summary 投影会保留它，控制面板才能在不拉详情的情况下
+	// 显示调用动机。
+	Intent    string `json:"intent,omitempty"`
+	Arguments string `json:"arguments,omitempty"`
+	Result    string `json:"result,omitempty"`
+	Error     string `json:"error,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
 	// Command 只在命令类工具（bash 等）非空：它把命令、cwd 与输出
 	// 拆成有上限的独立字段，UI 才能分段渲染并标出到底哪一侧被截断。
 	Command *CommandTrace `json:"command,omitempty"`
@@ -781,6 +786,7 @@ func traceMatches(record TraceRecord, needle string) bool {
 		containsFold(record.ErrorCode, needle) ||
 		containsFold(record.TraceID, needle) ||
 		containsFold(record.Error, needle) ||
+		containsFold(record.Intent, needle) ||
 		containsFold(record.Arguments, needle) ||
 		containsFold(record.Result, needle) {
 		return true

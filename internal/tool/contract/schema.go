@@ -75,3 +75,18 @@ func OpenObject(description string) map[string]any {
 		"additionalProperties": true,
 	}
 }
+
+// IntentMaxLength 是「为什么调用这个工具」说明的字符上限。三个会被人工
+// 审阅的高价值工具（bash / file_edit / run_code）共用同一个上限，控制面板
+// 才能用同一套单行渲染，不必按工具切换截断规则。
+const IntentMaxLength = 280
+
+// BoundedString 构造带上限的字符串字段。上限让模型侧说明保持一句话，
+// 也保证 trace 预览不会被一段自由文本挤满。
+func BoundedString(description string, maxLength int) map[string]any {
+	return map[string]any{
+		"type":        "string",
+		"description": description,
+		"maxLength":   maxLength,
+	}
+}

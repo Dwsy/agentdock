@@ -118,10 +118,10 @@ func TestUpstreamHeadersContextCapsEntriesAndValues(t *testing.T) {
 	for i := 0; i < maxUpstreamHeaders+4; i++ {
 		input[fmt.Sprintf("x-header-%02d", i)] = "v"
 	}
-	input["x-long"] = strings.Repeat("a", 600)
+	input["x-long"] = strings.Repeat("a", maxUpstreamHeaderValueBytes+100)
 	ctx := WithUpstreamHeaders(context.Background(), input)
 	got := UpstreamHeadersFromContext(ctx)
-	// 字典序最后保留到 x-header-15；x-long 排在后面被挤掉，条数上限生效。
+	// 字典序靠前的 x-header-NN 保留下来；x-long 排在后面被挤掉，条数上限生效。
 	if len(got) != maxUpstreamHeaders {
 		t.Fatalf("header count = %d, want %d", len(got), maxUpstreamHeaders)
 	}
@@ -131,9 +131,54 @@ func TestUpstreamHeadersContextCapsEntriesAndValues(t *testing.T) {
 	if _, ok := got["x-long"]; ok {
 		t.Fatal("cap should drop later keys deterministically")
 	}
-	only := NormalizeUpstreamHeaders(map[string]string{"x-long": strings.Repeat("a", 600)})
+	only := NormalizeUpstreamHeaders(map[string]string{"x-long": strings.Repeat("a", maxUpstreamHeaderValueBytes+100)})
 	if len(only["x-long"]) != maxUpstreamHeaderValueBytes {
 		t.Fatalf("value length = %d, want %d", len(only["x-long"]), maxUpstreamHeaderValueBytes)
+	}
+}
+
+// TestUpstreamHeadersContextKeepsRealisticBrowserSet 证明记录侧的上限容得下
+// 一次真实浏览器请求：Nexus 自 2026-12-07 起转发完整请求头，条数上限若被
+// 调回 16，这条用例会先失败。
+func TestUpstreamHeadersContextKeepsRealisticBrowserSet(t *testing.T) {
+	input := map[string]string{
+		"accept":                    "*/*",
+		"accept-encoding":           "gzip, deflate, br",
+		"accept-language":           "zh-CN,zh;q=0.9",
+		"cache-control":             "no-cache",
+		"cf-connecting-ip":          "203.0.113.7",
+		"cf-ray":                    "8abc-def",
+		"content-length":            "128",
+		"content-type":              "application/json",
+		"dnt":                       "1",
+		"host":                      "nexusdock.dwsycode.workers.dev",
+		"origin":                    "https://example.com",
+		"pragma":                    "no-cache",
+		"referer":                   "https://example.com/page?q=1",
+		"sec-ch-ua":                 "\"Chromium\";v=\"131\"",
+		"sec-ch-ua-mobile":          "?0",
+		"sec-ch-ua-platform":        "\"macOS\"",
+		"sec-fetch-dest":            "empty",
+		"sec-fetch-mode":            "cors",
+		"sec-fetch-site":            "same-origin",
+		"sec-fetch-user":            "?1",
+		"traceparent":               "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+		"upgrade-insecure-requests": "1",
+		"user-agent":                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
+		"x-forwarded-for":           "198.51.100.9",
+		"x-request-id":              "req-1",
+	}
+	if len(input) <= 16 {
+		t.Fatalf("用例样本必须多于旧上限 16，当前 %d 条", len(input))
+	}
+	got := NormalizeUpstreamHeaders(input)
+	if len(got) != len(input) {
+		t.Fatalf("header count = %d, want %d", len(got), len(input))
+	}
+	for name, value := range input {
+		if got[name] != value {
+			t.Fatalf("header %q = %q, want %q", name, got[name], value)
+		}
 	}
 }
 

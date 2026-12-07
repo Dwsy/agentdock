@@ -13,6 +13,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); dates u
 
 ### Changed / 变更
 
+- **上游客户端头的记录上限放宽到 48 条 / 单值 1024 字节**：Nexus 自 2026-12-07 起转发完整客户端请求头（不再按白名单筛），节点侧记录端仍限 16 条 / 单值 256 字节，导致「放开了但 trace 只记下字典序最前的 16 条」。上限抬到 48 条 / 1024 字节后，一次真实 Chrome 请求（常规 15~30 条）可完整落进 `upstream_headers`。上限本身保留，用于兜住异常客户端用超长头撑爆单条 trace 的情况。
+
 - **`read_file` 输出默认预算对齐 pi read 工具**：由原来只按 256 KiB 字节裁剪，改为「2000 行或 50KB（51200 字节）先到为准」，默认调用一次最多读 2000 行，超出时返回 `truncated_reason=max_lines|max_bytes` 与 `next_start_line` 供续读。两个上限同一趟扫描判定，`truncated_reason` 报告真正先命中的那个（此前宽行文件会被行数上限抢先误报）。首行单独超预算时按 UTF-8 边界截断并保留一行，避免返回空内容。显式放大 `max_bytes` 表示要完整内容，此时停用行数上限、只按字节裁剪，与 `exec_command` 的既有规则一致。入参保持 `path`/`start_line`/`end_line`/`max_bytes` 不变。
 
 - **工具调用历史默认长期保留**：磁盘追踪取消 2,000 条上限，并默认保留到主动清理。调用分析独立持久化调用明细，增加长期查询范围和入参、出参字节数统计。

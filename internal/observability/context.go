@@ -16,11 +16,12 @@ const maxUserAgentBytes = 256
 const maxTaskIDBytes = 128
 
 // maxUpstreamHeaders 与 maxUpstreamHeaderValueBytes 限制上游头进入记录的规模：
-// 上游头的用途是识别来源（UA、请求 ID、链路追踪），不是复刻整份请求头，
-// 因此条数与单值长度都要有上限，避免每条 trace 被头撑大。
+// Nexus 自 2026-12-07 起转发完整客户端请求头，上限要容得下一次真实浏览器
+// 请求（Chrome 常规 15~30 条），否则放行侧放开、记录侧仍在丢头。上限依然
+// 保留：异常客户端可以用超长头把单条 trace 撑爆，兜底必须有。
 const (
-	maxUpstreamHeaders          = 16
-	maxUpstreamHeaderValueBytes = 256
+	maxUpstreamHeaders          = 48
+	maxUpstreamHeaderValueBytes = 1024
 )
 
 // Source 标识一次工具调用进入 Runtime 的传输来源。

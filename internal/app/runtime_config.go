@@ -51,6 +51,7 @@ var editableConfigKeys = []string{
 	"AGENTDOCK_USAGE_COUNT_MODE",
 	"AGENTDOCK_TRACE_MODE",
 	"AGENTDOCK_TRACE_RETENTION_DAYS",
+	"AGENTDOCK_TRACE_ARCHIVE_DAYS",
 	"AGENTDOCK_NETWORK_CAPTURE_ENABLED",
 	"AGENTDOCK_NETWORK_CAPTURE_MAX",
 }
@@ -125,6 +126,7 @@ func (r *Runtime) RuntimeConfig() Result {
 		"AGENTDOCK_USAGE_COUNT_MODE":               string(effectiveUsageCountMode(cfg.UsageCountMode)),
 		"AGENTDOCK_TRACE_MODE":                     string(cfg.TraceMode),
 		"AGENTDOCK_TRACE_RETENTION_DAYS":           strconv.Itoa(cfg.TraceRetentionDays),
+		"AGENTDOCK_TRACE_ARCHIVE_DAYS":             strconv.Itoa(cfg.TraceArchiveDays),
 		"AGENTDOCK_NETWORK_CAPTURE_ENABLED":        strconv.FormatBool(cfg.NetworkCaptureEnabled),
 		"AGENTDOCK_NETWORK_CAPTURE_MAX":            strconv.Itoa(cfg.NetworkCaptureMax),
 	}
@@ -207,6 +209,11 @@ func validateConfigUpdate(key, value string) error {
 		n, err := strconv.Atoi(strings.TrimSpace(value))
 		if err != nil || n < 0 || n > 30 {
 			return errors.New("trace_retention_days 必须是 0–30 的整数，0 表示永久保留")
+		}
+	case "AGENTDOCK_TRACE_ARCHIVE_DAYS":
+		n, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || n < 0 || n > 3650 {
+			return errors.New("trace_archive_days 必须是 0–3650 的整数，0 表示不压缩归档")
 		}
 	case "AGENTDOCK_NETWORK_CAPTURE_MAX":
 		n, err := strconv.Atoi(strings.TrimSpace(value))
@@ -309,6 +316,9 @@ func (r *Runtime) RuntimeConfigUpdate(updates map[string]string) (Result, error)
 	if err := r.validateManualLLMConfigCrossFields(values); err != nil {
 		return nil, err
 	}
+	if err := validateTraceConfigCrossFields(values); err != nil {
+		return nil, err
+	}
 	if err := atomicfile.Write(path, envstore.Marshal(values), 0o600); err != nil {
 		return nil, fmt.Errorf("写入配置失败: %w", err)
 	}
@@ -318,6 +328,27 @@ func (r *Runtime) RuntimeConfigUpdate(updates map[string]string) (Result, error)
 		"updated": len(updates),
 		"hint":    "配置已保存，重启 Core 后生效。",
 	}, nil
+}
+
+// validateTraceConfigCrossFields 拒绝「归档阈值 ≥ 保留阈值」的组合：
+// 单项校验都合法，但组合起来压缩永远不会发生，配置看起来生效了。
+func validateTraceConfigCrossFields(values map[string]string) error {
+	days := func(key string) int {
+		raw := strings.TrimSpace(values[key])
+		if raw == "" {
+			return 0
+		}
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			return 0
+		}
+		return n
+	}
+	archive, retention := days("AGENTDOCK_TRACE_ARCHIVE_DAYS"), days("AGENTDOCK_TRACE_RETENTION_DAYS")
+	if retention > 0 && archive >= retention {
+		return fmt.Errorf("AGENTDOCK_TRACE_ARCHIVE_DAYS (%d) 必须小于 AGENTDOCK_TRACE_RETENTION_DAYS (%d)：否则追踪文件在被压缩前就已被清理", archive, retention)
+	}
+	return nil
 }
 
 func (r *Runtime) validateManualLLMConfigCrossFields(values map[string]string) error {

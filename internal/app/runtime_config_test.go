@@ -1,0 +1,48 @@
+package app
+
+import "testing"
+
+func TestValidateTraceConfigCrossFields(t *testing.T) {
+	tests := []struct {
+		name      string
+		retention string
+		archive   string
+		wantErr   bool
+	}{
+		{name: "both unset", retention: "", archive: ""},
+		{name: "archive only", retention: "", archive: "7"},
+		{name: "retention only", retention: "30", archive: ""},
+		{name: "archive below retention", retention: "30", archive: "7"},
+		{name: "archive equal retention", retention: "7", archive: "7", wantErr: true},
+		{name: "archive above retention", retention: "3", archive: "7", wantErr: true},
+		{name: "non numeric falls back to disabled", retention: "30", archive: "abc"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			err := validateTraceConfigCrossFields(map[string]string{
+				"AGENTDOCK_TRACE_RETENTION_DAYS": test.retention,
+				"AGENTDOCK_TRACE_ARCHIVE_DAYS":   test.archive,
+			})
+			if (err != nil) != test.wantErr {
+				t.Fatalf("validateTraceConfigCrossFields() error = %v, wantErr = %v", err, test.wantErr)
+			}
+		})
+	}
+}
+
+func TestTraceArchiveDaysIsEditableAndValidated(t *testing.T) {
+	if !isEditableConfigKey("AGENTDOCK_TRACE_ARCHIVE_DAYS") {
+		t.Fatal("archive days must be editable from the web dashboard")
+	}
+	if err := validateConfigUpdate("AGENTDOCK_TRACE_ARCHIVE_DAYS", "7"); err != nil {
+		t.Fatalf("valid archive days rejected: %v", err)
+	}
+	if err := validateConfigUpdate("AGENTDOCK_TRACE_ARCHIVE_DAYS", "0"); err != nil {
+		t.Fatalf("archive days 0 (disabled) rejected: %v", err)
+	}
+	for _, invalid := range []string{"-1", "3651", "week"} {
+		if err := validateConfigUpdate("AGENTDOCK_TRACE_ARCHIVE_DAYS", invalid); err == nil {
+			t.Fatalf("archive days %q must be rejected", invalid)
+		}
+	}
+}

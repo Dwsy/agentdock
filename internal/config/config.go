@@ -56,6 +56,10 @@ const (
 	defaultTraceFlushMS       = 1000
 	defaultTraceMaxRecords    = 0
 	maxTraceRetentionDays     = 30
+	// 归档天数只受保留天数约束（归档阈值必须小于保留阈值），
+	// 保留关闭时允许更长的冷数据窗口。
+	defaultTraceArchiveDays = 0
+	maxTraceArchiveDays     = 3650
 
 	// HTTP 抓包是内存环，默认关闭：它保留未脱敏的 header 与 body，
 	// 默认开启会把每次请求的凭据都留在进程内存里。
@@ -204,6 +208,7 @@ type Config struct {
 	TrustedProxyCIDRs            []string
 	TraceMode                    TraceMode
 	TraceRetentionDays           int
+	TraceArchiveDays             int
 	TraceBufferSize              int
 	TraceFlushMS                 int
 	TraceMaxRecords              int
@@ -262,6 +267,10 @@ func FromEnv() (Config, error) {
 		return Config{}, err
 	}
 	traceRetentionDays, err := getenvInt("AGENTDOCK_TRACE_RETENTION_DAYS", defaultTraceRetentionDays)
+	if err != nil {
+		return Config{}, err
+	}
+	traceArchiveDays, err := getenvInt("AGENTDOCK_TRACE_ARCHIVE_DAYS", defaultTraceArchiveDays)
 	if err != nil {
 		return Config{}, err
 	}
@@ -448,6 +457,7 @@ func FromEnv() (Config, error) {
 		TrustedProxyCIDRs:            splitCommaSeparated(os.Getenv("AGENTDOCK_TRUSTED_PROXY_CIDRS")),
 		TraceMode:                    traceMode,
 		TraceRetentionDays:           traceRetentionDays,
+		TraceArchiveDays:             traceArchiveDays,
 		TraceBufferSize:              traceBufferSize,
 		TraceFlushMS:                 traceFlushMS,
 		TraceMaxRecords:              traceMaxRecords,
@@ -530,6 +540,14 @@ func (c *Config) Normalize() error {
 	c.TraceMode = traceMode
 	if c.TraceRetentionDays < 0 || c.TraceRetentionDays > maxTraceRetentionDays {
 		return fmt.Errorf("AGENTDOCK_TRACE_RETENTION_DAYS must be between 0 and %d: %d", maxTraceRetentionDays, c.TraceRetentionDays)
+	}
+	if c.TraceArchiveDays < 0 || c.TraceArchiveDays > maxTraceArchiveDays {
+		return fmt.Errorf("AGENTDOCK_TRACE_ARCHIVE_DAYS must be between 0 and %d: %d", maxTraceArchiveDays, c.TraceArchiveDays)
+	}
+	// 归档阈值必须严格小于保留阈值：否则日文件在被压缩之前就已经被清理，
+	// 配置看似生效却永远不会产生 .jsonl.zst。
+	if c.TraceRetentionDays > 0 && c.TraceArchiveDays >= c.TraceRetentionDays {
+		return fmt.Errorf("AGENTDOCK_TRACE_ARCHIVE_DAYS (%d) must be less than AGENTDOCK_TRACE_RETENTION_DAYS (%d)", c.TraceArchiveDays, c.TraceRetentionDays)
 	}
 	if c.TraceBufferSize < 1 || c.TraceBufferSize > 1024 {
 		return fmt.Errorf("AGENTDOCK_TRACE_BUFFER_SIZE must be between 1 and 1024: %d", c.TraceBufferSize)

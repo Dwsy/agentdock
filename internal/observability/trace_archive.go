@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"time"
 )
 
@@ -69,6 +69,24 @@ func (a *traceArchive) removeBefore(cutoff string) {
 	}
 }
 
+// rename 跟随文件改名。压缩归档只换扩展名，offset/length 仍是解压后的
+// 字节坐标，因此索引条目只需改 name。
+func (a *traceArchive) rename(oldName, newName string) {
+	for _, entries := range [][]*traceArchiveRecord{a.legacy, a.byID} {
+		for _, entry := range entries {
+			if entry.name == oldName {
+				entry.name = newName
+			}
+		}
+	}
+	for id, location := range a.full {
+		if location.name == oldName {
+			location.name = newName
+			a.full[id] = location
+		}
+	}
+}
+
 func (s *TraceStore) loadArchive(cutoff string) error {
 	// Keep timestamps only while rebuilding legacy order after a restart.
 	startedAt := make(map[*traceArchiveRecord]time.Time)
@@ -109,7 +127,7 @@ func scanTraceArchive(dir, cutoff string, visit func(traceArchiveLocation, []byt
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".jsonl") || name < cutoff {
+		if entry.IsDir() || !isTraceArchiveName(name) || name < cutoff {
 			continue
 		}
 		if err := scanTraceFile(dir, name, visit); err != nil {
@@ -120,12 +138,12 @@ func scanTraceArchive(dir, cutoff string, visit func(traceArchiveLocation, []byt
 }
 
 func scanTraceFile(dir, name string, visit func(traceArchiveLocation, []byte)) error {
-	file, err := os.Open(filepath.Join(dir, name))
+	stream, err := openTraceArchive(filepath.Join(dir, name))
 	if err != nil {
 		return err
 	}
-	defer file.Close()
-	reader := bufio.NewReaderSize(file, 64<<10)
+	defer func() { _ = stream.Close() }()
+	reader := bufio.NewReaderSize(stream, 64<<10)
 	var offset int64
 	for {
 		line, err := reader.ReadSlice('\n')
@@ -150,13 +168,25 @@ func scanTraceFile(dir, name string, visit func(traceArchiveLocation, []byte)) e
 
 // Keep one reader and scratch line per query. Rotation can also happen within a
 // query when StartedAt order differs from the order of the archive files.
+// Compressed days are decompressed whole into memory: the index stores
+// decompressed byte offsets, so random access needs the full blob.
 type traceArchiveReader struct {
 	file *os.File
 	name string
 	line []byte
+	// blobs 缓存解压后的日文件；查询会跨天来回切换，重复解压同一份
+	// 高压缩率数据代价远高于留几十 MB 内存。
+	blobs     map[string][]byte
+	blobBytes int
 }
 
 func (r *traceArchiveReader) close() {
+	r.closeFile()
+	r.blobs = nil
+	r.blobBytes = 0
+}
+
+func (r *traceArchiveReader) closeFile() {
 	if r.file != nil {
 		_ = r.file.Close()
 		r.file = nil
@@ -164,20 +194,68 @@ func (r *traceArchiveReader) close() {
 }
 
 func (r *traceArchiveReader) read(dir string, location traceArchiveLocation, record any) bool {
+	line, ok := r.lineAt(dir, location)
+	if !ok {
+		return false
+	}
+	return json.Unmarshal(line, record) == nil
+}
+
+func (r *traceArchiveReader) lineAt(dir string, location traceArchiveLocation) ([]byte, bool) {
+	if isCompressedTraceName(location.name) {
+		blob, ok := r.blob(dir, location.name)
+		if !ok {
+			return nil, false
+		}
+		end := location.offset + int64(location.length)
+		if location.offset < 0 || end > int64(len(blob)) {
+			return nil, false
+		}
+		return blob[location.offset:end], true
+	}
 	if r.name != location.name {
-		r.close()
+		r.closeFile()
 		r.file, _ = os.Open(filepath.Join(dir, location.name))
 		r.name = location.name
 	}
 	if r.file == nil {
-		return false
+		return nil, false
 	}
 	if cap(r.line) < location.length {
 		r.line = make([]byte, location.length)
 	}
 	line := r.line[:location.length]
 	_, err := r.file.ReadAt(line, location.offset)
-	return err == nil && json.Unmarshal(line, record) == nil
+	return line, err == nil
+}
+
+func (r *traceArchiveReader) blob(dir, name string) ([]byte, bool) {
+	if blob, ok := r.blobs[name]; ok {
+		return blob, true
+	}
+	blob, err := decompressTraceArchive(filepath.Join(dir, name), traceArchiveMaxBlobBytes)
+	if err != nil {
+		slog.Warn("read compressed trace archive", "file", name, "error", err)
+		return nil, false
+	}
+	if r.blobs == nil {
+		r.blobs = make(map[string][]byte)
+	}
+	r.blobs[name] = blob
+	r.blobBytes += len(blob)
+	// 淘汰顺序不保证先进先出：这里只需要一个上界，防止单次查询把
+	// 整个保留窗口的解压数据都留在内存里。
+	for r.blobBytes > traceArchiveBlobBytes && len(r.blobs) > 1 {
+		for other := range r.blobs {
+			if other == name {
+				continue
+			}
+			r.blobBytes -= len(r.blobs[other])
+			delete(r.blobs, other)
+			break
+		}
+	}
+	return blob, true
 }
 
 func appendTraceArchive[T any](dir, name string, records []T, index func(T, traceArchiveLocation)) (written int, err error) {
@@ -234,7 +312,7 @@ func removeTraceArchiveFiles(dir, cutoff string) error {
 	var errs []error
 	for _, entry := range entries {
 		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".jsonl") || (cutoff != "" && name >= cutoff) {
+		if entry.IsDir() || !isTraceArchiveName(name) || (cutoff != "" && name >= cutoff) {
 			continue
 		}
 		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {

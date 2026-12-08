@@ -66,6 +66,58 @@ func TestTraceStorageDefaultsAndExplicitSettings(t *testing.T) {
 	}
 }
 
+func TestTraceArchiveDaysValidation(t *testing.T) {
+	setTestUserHome(t, t.TempDir())
+	t.Setenv("AGENTDOCK_TRACE_RETENTION_DAYS", "")
+	t.Setenv("AGENTDOCK_TRACE_ARCHIVE_DAYS", "")
+	cfg, err := FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TraceArchiveDays != 0 {
+		t.Fatalf("default archive days = %d, want 0 (disabled)", cfg.TraceArchiveDays)
+	}
+
+	// 保留关闭时归档可以开很长的窗口。
+	t.Setenv("AGENTDOCK_TRACE_ARCHIVE_DAYS", "180")
+	cfg, err = FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TraceArchiveDays != 180 {
+		t.Fatalf("archive days = %d", cfg.TraceArchiveDays)
+	}
+
+	// 归档阈值必须严格小于保留阈值，否则压缩永远轮不到。
+	t.Setenv("AGENTDOCK_TRACE_RETENTION_DAYS", "7")
+	t.Setenv("AGENTDOCK_TRACE_ARCHIVE_DAYS", "7")
+	cfg, err = FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Normalize(); err == nil {
+		t.Fatal("archive days equal to retention days must be rejected")
+	}
+
+	t.Setenv("AGENTDOCK_TRACE_ARCHIVE_DAYS", "3")
+	cfg, err = FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TraceArchiveDays != 3 || cfg.TraceRetentionDays != 7 {
+		t.Fatalf("trace window = archive %d / retention %d", cfg.TraceArchiveDays, cfg.TraceRetentionDays)
+	}
+}
+
 func TestFromEnvParsesCommandEnvironmentMapping(t *testing.T) {
 	t.Setenv("AGENTDOCK_COMMAND_ENV_FROM_ENV_JSON", `{"NIX_LD":"NIX_LD","CHILD_TOKEN":"HOST_TOKEN"}`)
 

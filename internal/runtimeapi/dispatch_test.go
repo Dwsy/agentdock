@@ -452,9 +452,15 @@ func TestDispatchKeepsRouteSpecificValidationErrors(t *testing.T) {
 	}
 }
 
-	if _, ok := result["tools"]; !ok {
-		t.Fatalf("catalog result = %#v", result)
-	}
+func TestDispatchCatalogAndTraces(t *testing.T) {
+	t.Run("catalog", func(t *testing.T) {
+		result, err := Dispatch(context.Background(), &runtimeStub{}, Request{Method: "GET", Path: "/internal/runtime/catalog"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := result["tools"]; !ok {
+			t.Fatalf("catalog result = %#v", result)
+		}
 	})
 	t.Run("traces pass filters", func(t *testing.T) {
 		stub := &runtimeStub{}

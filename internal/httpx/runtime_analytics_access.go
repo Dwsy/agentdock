@@ -18,7 +18,7 @@ func warnIfUnauthenticatedPublicExposure(cfg config.Config) {
 	if cfg.AuthRequired() || serverURL == "" {
 		return
 	}
-	slog.Warn("配置了公网地址但未启用认证，Runtime API 将拒绝所有请求；/mcp 仍可能收到未认证流量。请设置 AGENTDOCK_AUTH_TOKEN 或启用 OAuth",
+	slog.Warn("配置了公网地址但未启用认证，Runtime API 与 /context 将拒绝所有请求；/mcp 仍可能收到未认证流量。请设置 AGENTDOCK_AUTH_TOKEN 或启用 OAuth",
 		"server_url", serverURL,
 		"host", cfg.Host,
 		"port", cfg.Port,

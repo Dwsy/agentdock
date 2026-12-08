@@ -12,7 +12,6 @@ import (
 	acpruntime "github.com/uvwt/agentdock/internal/acp"
 	"github.com/uvwt/agentdock/internal/config"
 	"github.com/uvwt/agentdock/internal/envstore"
-	"github.com/uvwt/agentdock/internal/evolution"
 	"github.com/uvwt/agentdock/internal/health"
 	"github.com/uvwt/agentdock/internal/manualllm"
 	mcpclient "github.com/uvwt/agentdock/internal/mcp/client"
@@ -52,7 +51,6 @@ type Runtime struct {
 	media             *toolmedia.Service
 	browser           *toolbrowser.Service
 	recall            *toolrecall.Service
-	evolution         *evolution.Service
 	taskTools         *tooltask.Service
 	acp               *toolacp.Service
 	manualLLMMu       sync.RWMutex
@@ -204,8 +202,7 @@ func NewRuntime(cfg config.Config) (*Runtime, error) {
 		runtime.media.PublishBrowserScreenshot,
 	)
 	runtime.recall = toolrecall.New(func() config.Config { return runtime.cfg })
-	runtime.evolution = evolution.New(func() config.Config { return runtime.cfg }, tasks)
-	runtime.taskTools = tooltask.New(func() config.Config { return runtime.cfg }, tasks, runtime.evolution)
+	runtime.taskTools = tooltask.New(func() config.Config { return runtime.cfg }, tasks)
 	// 任务状态迁移到事件总线：checkpoint/complete/delete 成功后发布 task 事件。
 	runtime.taskTools.SetTaskEventPublisher(runtime.publishTaskEvent)
 	runtime.tracing = observability.NewTracing(nil)

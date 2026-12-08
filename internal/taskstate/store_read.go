@@ -218,10 +218,6 @@ func cloneTask(task Task) Task {
 	task.SourceTemplates = slices.Clone(task.SourceTemplates)
 	task.Steps = slices.Clone(task.Steps)
 	task.Events = slices.Clone(task.Events)
-	task.GuidanceContext = cloneEvolutionItems(task.GuidanceContext)
-	task.EvolutionGuidanceSeen = slices.Clone(task.EvolutionGuidanceSeen)
-	task.EvolutionCandidates = cloneEvolutionItems(task.EvolutionCandidates)
-	task.EvolutionBindings = slices.Clone(task.EvolutionBindings)
 	if task.FinalReview != nil {
 		review := *task.FinalReview
 		review.VerifiedFacts = slices.Clone(review.VerifiedFacts)

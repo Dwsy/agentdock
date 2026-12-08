@@ -109,7 +109,7 @@ func MethodAllowed(method, path string) bool {
 	if method == http.MethodGet {
 		return true
 	}
-	return method == http.MethodPost && (cleanPath == "/internal/runtime/capabilities" || cleanPath == "/internal/runtime/mcp" || cleanPath == "/internal/runtime/plugins" || cleanPath == "/internal/runtime/mcp/oauth/callback" || cleanPath == "/internal/runtime/evolve" || cleanPath == "/internal/runtime/artifacts" || cleanPath == ResourceLibraryPath)
+	return method == http.MethodPost && (cleanPath == "/internal/runtime/capabilities" || cleanPath == "/internal/runtime/mcp" || cleanPath == "/internal/runtime/plugins" || cleanPath == "/internal/runtime/mcp/oauth/callback" || cleanPath == "/internal/runtime/artifacts" || cleanPath == ResourceLibraryPath)
 }
 
 func AllowHeader(path string) string {
@@ -149,7 +149,7 @@ func AllowHeader(path string) string {
 	if cleanPath == "/internal/runtime/capabilities" || cleanPath == "/internal/runtime/mcp" || cleanPath == "/internal/runtime/plugins" {
 		return "GET, POST"
 	}
-	if cleanPath == "/internal/runtime/evolve" || cleanPath == "/internal/runtime/mcp/oauth/callback" || cleanPath == "/internal/runtime/config/restart" || cleanPath == "/internal/runtime/manual-llm/cancel" || cleanPath == "/internal/runtime/manual-llm/toggle" {
+	if cleanPath == "/internal/runtime/mcp/oauth/callback" || cleanPath == "/internal/runtime/config/restart" || cleanPath == "/internal/runtime/manual-llm/cancel" || cleanPath == "/internal/runtime/manual-llm/toggle" {
 		return "POST"
 	}
 	if cleanPath == PrivacyPath {
@@ -858,13 +858,6 @@ func Dispatch(ctx context.Context, runtime Runtime, request Request) (map[string
 		if err != nil {
 			return nil, &app.ToolError{Code: "TUNNEL_CONFIGURE_FAILED", Message: err.Error(), Category: "validation"}
 		}
-		return map[string]any(result), err
-	case path == "/internal/runtime/evolve" && method == http.MethodPost:
-		args, err := decodeRuntimeEvolutionRequest(request.Body)
-		if err != nil {
-			return nil, err
-		}
-		result, err := runtime.RuntimeEvolve(ctx, args)
 		return map[string]any(result), err
 	case path == "/internal/runtime/mcp/oauth/callback" && method == http.MethodPost:
 		oauthRuntime, ok := runtime.(MCPOAuthRuntime)

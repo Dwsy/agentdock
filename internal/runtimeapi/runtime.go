@@ -32,7 +32,6 @@ type Runtime interface {
 	RuntimeMCPServers(context.Context) (app.Result, error)
 	RuntimeMCPServer(context.Context, string) (app.Result, error)
 	RuntimeMCPManage(context.Context, map[string]any) (app.Result, error)
-	RuntimeEvolve(context.Context, map[string]any) (app.Result, error)
 }
 
 // CallAnalyticsRuntime is an optional read-only capability for windowed call analytics.

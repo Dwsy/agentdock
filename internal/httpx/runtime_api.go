@@ -47,7 +47,6 @@ func registerRuntimeAPI(mux *http.ServeMux, runtime runtimeapi.Runtime, cfg conf
 	mux.HandleFunc("/internal/runtime/plugins/", h)
 	mux.HandleFunc("/internal/runtime/tasks", h)
 	mux.HandleFunc("/internal/runtime/tasks/", h)
-	mux.HandleFunc("/internal/runtime/evolve", h)
 	mux.HandleFunc(runtimeapi.ResourceLibraryPath, h)
 	mux.HandleFunc("/internal/runtime/mcp", h)
 	mux.HandleFunc("/internal/runtime/mcp/", h)
@@ -155,7 +154,6 @@ var jsonBodyPostEndpoints = map[string]struct{}{
 	"/internal/runtime/mcp":                {},
 	"/internal/runtime/plugins":            {},
 	"/internal/runtime/mcp/oauth/callback": {},
-	"/internal/runtime/evolve":             {},
 	"/internal/runtime/config":             {},
 	runtimeapi.ToolProfilesPath:            {},
 	"/internal/runtime/manual-llm/cancel":  {},

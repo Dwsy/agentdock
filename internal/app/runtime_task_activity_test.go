@@ -146,3 +146,58 @@ func TestRuntimeTaskActivityUnknownTaskReturnsEmptyWindow(t *testing.T) {
 		t.Fatalf("unknown task activity = %#v", result)
 	}
 }
+
+func TestAllNonTaskToolsExposeOptionalTaskIDAndAssociateCalls(t *testing.T) {
+	fullCfg := config.Config{
+		NexusEndpoint:  "http://127.0.0.1:18777",
+		BrowserEnabled: true,
+		ACPEnabled:     true,
+	}
+	for _, def := range toolDefinitionsForConfig(fullCfg) {
+		props, _ := def.InputSchema["properties"].(map[string]any)
+		required, _ := def.InputSchema["required"].([]string)
+		if def.Name == "task_create" {
+			if _, ok := props["task_id"]; ok {
+				t.Fatalf("task_create should not expose task_id")
+			}
+			continue
+		}
+		if def.Name == "task_manage" {
+			continue
+		}
+		prop, ok := props["task_id"].(map[string]any)
+		if !ok || prop["type"] != "string" {
+			t.Fatalf("%s missing optional string task_id property: %#v", def.Name, props["task_id"])
+		}
+		for _, req := range required {
+			if req == "task_id" {
+				t.Fatalf("%s task_id must be optional, got required=%#v", def.Name, required)
+			}
+		}
+	}
+
+	rt := newTraceTestRuntime(t, config.TraceModeMemory)
+	if _, err := rt.Call(context.Background(), "agentdock_context", map[string]any{"task_id": "tsk_arg_001"}); err != nil {
+		t.Fatal(err)
+	}
+	ctxWithHeader := observability.WithTaskID(context.Background(), "tsk_header_000")
+	if _, err := rt.Call(ctxWithHeader, "agentdock_context", map[string]any{"task_id": "tsk_arg_002"}); err != nil {
+		t.Fatal(err)
+	}
+
+	act, err := rt.RuntimeTaskActivity("tsk_arg_001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if act["call_count"] != 1 {
+		t.Fatalf("tsk_arg_001 call_count = %#v, want 1", act["call_count"])
+	}
+	traces, err := rt.RuntimeTraces(observability.TraceQuery{TaskID: "tsk_arg_002", Summary: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := traces["records"].([]observability.TraceRecord)
+	if len(records) != 1 || records[0].TaskID != "tsk_arg_002" {
+		t.Fatalf("filtered traces = %#v", records)
+	}
+}

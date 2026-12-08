@@ -123,6 +123,10 @@ func assertSchemaMatchesRequestType(t *testing.T, path string, schema map[string
 	for name, property := range properties {
 		fieldType, ok := fields[name]
 		if !ok {
+			// task_id is injected at the ToolSpec boundary for all non-task tools and extracted centrally in Runtime.Call.
+			if name == "task_id" && !strings.Contains(path, ".") && path != "task_create" && path != "task_manage" {
+				continue
+			}
 			t.Errorf("%s schema field %q has no matching request field", path, name)
 			continue
 		}

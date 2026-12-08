@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { FileJson, FileText, Code2, RefreshCw, AlertCircle, FilePenLine, Info, ChevronDown } from 'lucide-react';
+import { FileJson, FileText, Code2, RefreshCw, AlertCircle, FilePenLine, Info, ChevronDown, ListChecks, ArrowUpRight, ListFilter } from 'lucide-react';
 import { api, type TraceRecord } from '../api';
 import { ms, shortPath } from '../ui';
 import { usePersistedState } from '../lib/usePersistedState';
@@ -28,12 +28,32 @@ function extractMarkdown(s?: string): string | null {
   return null;
 }
 
-export default function TraceDetail({ record }: { record: TraceRecord }) {
-  return <TraceDetailBody key={record.id} record={record} />;
+export default function TraceDetail({
+  record,
+  taskTitle,
+  onOpenTask,
+  onFilterTask,
+}: {
+  record: TraceRecord;
+  taskTitle?: string;
+  onOpenTask?: (taskId: string) => void;
+  onFilterTask?: (taskId: string) => void;
+}) {
+  return <TraceDetailBody key={record.id} record={record} taskTitle={taskTitle} onOpenTask={onOpenTask} onFilterTask={onFilterTask} />;
 }
 
 /** 单条调用详情：优先用详情接口拉全文，失败则退回列表记录。 */
-function TraceDetailBody({ record }: { record: TraceRecord }) {
+function TraceDetailBody({
+  record,
+  taskTitle,
+  onOpenTask,
+  onFilterTask,
+}: {
+  record: TraceRecord;
+  taskTitle?: string;
+  onOpenTask?: (taskId: string) => void;
+  onFilterTask?: (taskId: string) => void;
+}) {
   const [request, setRequest] = useState<Awaited<ReturnType<typeof loadTraceDetail>> | 'failed'>();
   const [view, setView] = usePersistedState<'auto' | 'source'>('trace-detail-view', 'auto');
   const [openFile, setOpenFile] = useState<number>(0);
@@ -114,6 +134,35 @@ function TraceDetailBody({ record }: { record: TraceRecord }) {
             <Info size={12} aria-hidden="true" className="mt-0.5 shrink-0 text-muted-foreground" />
             <span className="min-w-0 whitespace-pre-wrap break-words">{r.intent}</span>
           </p>
+        )}
+        {r.task_id && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-lg bg-sky-500/10 px-2 py-1 text-[11px] text-sky-600 dark:text-sky-400">
+            <ListChecks size={12} aria-hidden="true" className="shrink-0" />
+            <span className="font-medium">关联任务</span>
+            {taskTitle && <span className="max-w-48 truncate font-medium text-foreground" title={taskTitle}>{taskTitle}</span>}
+            <span className="font-mono text-[10px] opacity-80">{r.task_id}</span>
+            <CopyButton text={r.task_id} label="复制任务 ID" className="glass-control inline-flex items-center rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground" />
+            <div className="ml-auto flex items-center gap-1">
+              {onFilterTask && (
+                <button
+                  type="button"
+                  onClick={() => onFilterTask(r.task_id!)}
+                  className="glass-control inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+                >
+                  <ListFilter size={10} /> 筛选此任务
+                </button>
+              )}
+              {onOpenTask && (
+                <button
+                  type="button"
+                  onClick={() => onOpenTask(r.task_id!)}
+                  className="glass-control inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-foreground hover:bg-card/70"
+                >
+                  查看任务 <ArrowUpRight size={10} />
+                </button>
+              )}
+            </div>
+          </div>
         )}
         {r.error_code && <p className="mt-1 flex items-center gap-1 break-all text-[11px] text-red-500"><AlertCircle size={12} aria-hidden="true" className="shrink-0" /> <span>{r.error_code} {r.error_category && `(${r.error_category})`}</span></p>}
         {notice && <p role="status" className="mt-1 text-[11px] text-muted-foreground">{notice}</p>}

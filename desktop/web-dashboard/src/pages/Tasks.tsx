@@ -129,7 +129,19 @@ function TaskRow({
   );
 }
 
-export default function Tasks({ data, alerts }: { data: TasksData; alerts: AlertsData }) {
+export default function Tasks({
+  data,
+  alerts,
+  initialTaskId,
+  onConsumedInitialTask,
+  onOpenTraces,
+}: {
+  data: TasksData;
+  alerts: AlertsData;
+  initialTaskId?: string;
+  onConsumedInitialTask?: () => void;
+  onOpenTraces?: (taskId: string, traceId?: number) => void;
+}) {
   const [q, setQ] = useState('');
   const [status, setStatus] = usePersistedState<StatusFilter>('tasks-status', 'all');
   const [projectKey, setProjectKey] = usePersistedState<string>('tasks-project-key', ALL_PROJECTS);
@@ -137,6 +149,26 @@ export default function Tasks({ data, alerts }: { data: TasksData; alerts: Alert
   const [doneOpen, setDoneOpen] = usePersistedState<Record<string, boolean>>('tasks-done-open', {});
   const [detailTask, setDetailTask] = useState<Task | null>(null);
   const [alertsOpen, setAlertsOpen] = useState(false);
+
+  useEffect(() => {
+    if (!initialTaskId) return;
+    const found = data.tasks.find((item) => item.id === initialTaskId);
+    setDetailTask(found ?? {
+      id: initialTaskId,
+      title: initialTaskId,
+      goal: '',
+      project: '',
+      status: 'active',
+      phase: '',
+      review_status: '',
+      step_count: 0,
+      completed_step_count: 0,
+      event_count: 0,
+      created_at: '',
+      updated_at: '',
+    });
+    onConsumedInitialTask?.();
+  }, [initialTaskId, data.tasks, onConsumedInitialTask]);
 
   const groups = useMemo(() => buildProjectGroups(data.tasks), [data.tasks]);
   const scope = useMemo(() => scopeTasks(groups, { projectKey, query: q, status }), [groups, projectKey, q, status]);
@@ -438,7 +470,15 @@ export default function Tasks({ data, alerts }: { data: TasksData; alerts: Alert
       wide
     >
       {detailTask && (
-        <TaskDetailPage id={detailTask.id} fallback={detailTask} onClose={() => setDetailTask(null)} />
+        <TaskDetailPage
+          id={detailTask.id}
+          fallback={detailTask}
+          onClose={() => setDetailTask(null)}
+          onOpenTraces={onOpenTraces ? (taskId, traceId) => {
+            setDetailTask(null);
+            onOpenTraces(taskId, traceId);
+          } : undefined}
+        />
       )}
     </Modal>
     </>

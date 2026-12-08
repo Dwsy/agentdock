@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Target, ListOrdered, GitBranch, Radio, AlertTriangle, FileText,
-  CheckCircle2, Circle, XCircle, Clock3, Activity, FolderTree, RefreshCw, Hash, Copy, Check,
+  CheckCircle2, Circle, XCircle, Clock3, Activity, FolderTree, RefreshCw, Hash, Copy, Check, ArrowUpRight,
 } from 'lucide-react';
 import { api, type Task, type TaskDetail, type TaskActivity } from '../api';
 import { Panel, Badge, ms, relTime, shortPath } from '../ui';
@@ -61,11 +61,12 @@ function buildHandoffText(t: TaskDetail['task']): string {
   return lines.join('\n');
 }
 
-function Section({ icon: Icon, title, hint, children }: { icon: any; title: string; hint?: string; children: React.ReactNode }) {
+function Section({ icon: Icon, title, hint, action, children }: { icon: any; title: string; hint?: string; action?: React.ReactNode; children: React.ReactNode }) {
   return (
     <div>
       <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
         <Icon size={13} /> {title} {hint && <span className="ml-1 tabular font-normal text-muted-foreground/60">{hint}</span>}
+        {action && <div className="ml-auto">{action}</div>}
       </div>
       {children}
     </div>
@@ -85,7 +86,17 @@ function fallbackDetail(task: Task): TaskDetail {
   };
 }
 
-export default function TaskDetailPage({ id, fallback, onClose }: { id: string; fallback?: Task; onClose: () => void }) {
+export default function TaskDetailPage({
+  id,
+  fallback,
+  onClose,
+  onOpenTraces,
+}: {
+  id: string;
+  fallback?: Task;
+  onClose: () => void;
+  onOpenTraces?: (taskId: string, traceId?: number) => void;
+}) {
   const [detail, setDetail] = useState<TaskDetail | null>(() => fallback ? fallbackDetail(fallback) : null);
   const [activity, setActivity] = useState<TaskActivity | null>(null);
   const [loading, setLoading] = useState(true);
@@ -248,15 +259,53 @@ export default function TaskDetailPage({ id, fallback, onClose }: { id: string; 
       {/* 关联区块：只有真的有数据时才显示，避免常年挂两个「0 / 无」的空壳 */}
       {callCount > 0 && (
         <Panel className="p-3.5">
-          <Section icon={Activity} title="关联调用" hint={`${callCount} 次`}>
+          <Section
+            icon={Activity}
+            title="关联调用"
+            hint={`${callCount} 次`}
+            action={onOpenTraces && (
+              <button
+                type="button"
+                onClick={() => onOpenTraces(t.id)}
+                className="glass-control inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-normal text-sky-600 hover:text-sky-500 dark:text-sky-400"
+              >
+                在调用追踪中查看 <ArrowUpRight size={11} />
+              </button>
+            )}
+          >
             <div className="scrollbar-thin max-h-56 space-y-1.5 overflow-y-auto pr-1">
-              {activity?.calls.map((c) => (
-                <div key={c.id} className="flex items-center gap-2 rounded-lg border border-border/50 bg-card/40 p-2 text-xs">
-                  {c.success ? <CheckCircle2 size={13} className="shrink-0 text-emerald-500" /> : <XCircle size={13} className="shrink-0 text-red-500" />}
-                  <span className="truncate font-mono">{c.tool}</span>
-                  <span className="ml-auto flex items-center gap-1 text-[10px] text-muted-foreground"><Clock3 size={10} /> {ms(c.duration_ms)}</span>
-                </div>
-              ))}
+              {activity?.calls.map((c) => {
+                const body = (
+                  <>
+                    {c.success ? <CheckCircle2 size={13} className="shrink-0 text-emerald-500" /> : <XCircle size={13} className="shrink-0 text-red-500" />}
+                    <span className="truncate font-mono">{c.tool}</span>
+                    {(c.user_agent || c.source) && (
+                      <span className="hidden truncate text-[10px] text-muted-foreground sm:inline">
+                        {c.user_agent || c.source}
+                      </span>
+                    )}
+                    <span className="ml-auto flex shrink-0 items-center gap-2 text-[10px] text-muted-foreground">
+                      <span>{relTime(c.started_at)}</span>
+                      <span className="flex items-center gap-1"><Clock3 size={10} /> {ms(c.duration_ms)}</span>
+                      <span className="font-mono text-muted-foreground/60">#{c.id}</span>
+                    </span>
+                  </>
+                );
+                return onOpenTraces ? (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => onOpenTraces(t.id, c.id)}
+                    className="flex w-full items-center gap-2 rounded-lg border border-border/50 bg-card/40 p-2 text-left text-xs transition-colors hover:bg-card/70"
+                  >
+                    {body}
+                  </button>
+                ) : (
+                  <div key={c.id} className="flex items-center gap-2 rounded-lg border border-border/50 bg-card/40 p-2 text-xs">
+                    {body}
+                  </div>
+                );
+              })}
             </div>
           </Section>
         </Panel>

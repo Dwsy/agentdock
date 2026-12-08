@@ -315,6 +315,7 @@ export type TraceRecord = {
   tool: string;
   source: string;
   user_agent?: string;
+  task_id?: string;
   // 上游客户端请求头（Nexus 转发而来，键全小写）；不是本机连接的头。
   // 老版本 Core 不下发这个字段，此处必须按可选处理。
   upstream_headers?: Record<string, string>;
@@ -383,6 +384,7 @@ export type TraceQueryOptions = {
   limit?: number;
   query?: string;
   tool?: string;
+  taskId?: string;
   status?: 'success' | 'error';
   outcome?: 'success' | 'error';
   projects?: boolean;
@@ -398,6 +400,7 @@ export type TraceQueryOptions = {
 export type FileChange = {
   id: number;
   trace_id?: string;
+  task_id?: string;
   tool: string;
   source: string;
   user_agent?: string;
@@ -1113,6 +1116,7 @@ export const api = {
     if (options.beforeId !== undefined) params.set('before_id', String(options.beforeId));
     if (options.query) params.set('q', options.query);
     if (options.tool) params.set('tool', options.tool);
+    if (options.taskId) params.set('task_id', options.taskId);
     if (options.status) params.set('status', options.status);
     if (options.outcome) params.set('outcome', options.outcome);
     if (options.projects) params.set('projects', '1');

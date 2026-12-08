@@ -451,6 +451,7 @@ func Dispatch(ctx context.Context, runtime Runtime, request Request) (map[string
 			Query:    request.queryValue("q"),
 			Tool:     request.queryValue("tool"),
 			Source:   request.queryValue("source"),
+			TaskID:   request.queryValue("task_id"),
 			Status:   request.queryValue("status"),
 			Outcome:  request.queryValue("outcome"),
 			Limit:    limit,

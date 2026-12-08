@@ -114,7 +114,7 @@ const PAGE_KEYS: Record<PageId, readonly SnapshotKey[]> = {
   overview: ['overview', 'analytics', 'tasks'],
   analytics: [],
   live: [],
-  traces: [],
+  traces: ['tasks'],
   files: ['fileChanges', 'tasks'],
   tasks: ['tasks'],
   published: ['artifacts'],
@@ -185,6 +185,8 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
   const pendingForceRef = useRef(false);
   const [tracesRefresh, setTracesRefresh] = useState(0);
   const [analyticsRefresh, setAnalyticsRefresh] = useState(0);
+  const [pendingTaskId, setPendingTaskId] = useState<string | undefined>(undefined);
+  const [pendingTraceNav, setPendingTraceNav] = useState<{ taskId?: string; traceId?: number } | undefined>(undefined);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [events, setEvents] = useState<RuntimeEvent[]>([]);
   const [connected, setConnected] = useState(false);
@@ -322,6 +324,22 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
     void load(true);
   };
 
+  const openTask = useCallback((taskId: string) => {
+    setPendingTaskId(taskId);
+    pageRef.current = 'tasks';
+    setHashPage('tasks');
+    setSidebarOpen(false);
+    void load(true);
+  }, [load, setHashPage]);
+
+  const openTracesForTask = useCallback((taskId: string, traceId?: number) => {
+    setPendingTraceNav({ taskId, traceId });
+    pageRef.current = 'traces';
+    setHashPage('traces');
+    setSidebarOpen(false);
+    void load(true);
+  }, [load, setHashPage]);
+
   // 浏览器前进/后退改了 page（非点击导航）时，补拉目标页数据。
   const prevPageRef = useRef(page);
   useEffect(() => {
@@ -382,11 +400,28 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
           />
         );
       case 'traces':
-        return <TracesPage refreshKey={tracesRefresh} />;
+        return (
+          <TracesPage
+            refreshKey={tracesRefresh}
+            tasks={tasks.tasks}
+            initialTaskId={pendingTraceNav?.taskId}
+            initialTraceId={pendingTraceNav?.traceId}
+            onConsumedInitial={() => setPendingTraceNav(undefined)}
+            onOpenTask={openTask}
+          />
+        );
       case 'files':
-        return <FileChangesPage data={fileChanges} tasks={tasks} />;
+        return <FileChangesPage data={fileChanges} tasks={tasks} onOpenTask={openTask} />;
       case 'tasks':
-        return <TasksPage data={tasks} alerts={alerts} />;
+        return (
+          <TasksPage
+            data={tasks}
+            alerts={alerts}
+            initialTaskId={pendingTaskId}
+            onConsumedInitialTask={() => setPendingTaskId(undefined)}
+            onOpenTraces={openTracesForTask}
+          />
+        );
       case 'published':
         return <PublishedPage data={artifacts} onRefresh={() => load(true)} />;
       case 'manual_llm':

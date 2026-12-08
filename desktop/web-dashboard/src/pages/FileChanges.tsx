@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FolderTree, FolderGit2, Search, Columns2, ChevronDown, ChevronRight, Clock3, ChartColumn } from 'lucide-react';
+import { FolderTree, FolderGit2, Search, Columns2, ChevronDown, ChevronRight, Clock3, ChartColumn, ListChecks, ArrowUpRight, X } from 'lucide-react';
 import { api, type FileChanges as FileChangesData, type FileChange, type Tasks as TasksData } from '../api';
 import { Panel, SectionTitle, Badge, fmt, relTime } from '../ui';
 import HistoryChart from '../components/HistoryChart';
@@ -14,7 +14,15 @@ import { loadTraceDetail, traceChangeDiff, traceFileDiff } from '../lib/traceDet
 import { usePersistedState } from '../lib/usePersistedState';
 import { moveListSelection } from '../lib/listKeyboard';
 
-function FileDetail({ change }: { change: FileChange }) {
+function FileDetail({
+  change,
+  taskTitle,
+  onOpenTask,
+}: {
+  change: FileChange;
+  taskTitle?: string;
+  onOpenTask?: (taskId: string) => void;
+}) {
   const [tab, setTab] = usePersistedState<'diff' | 'render'>('file-detail-tab', 'diff');
   return (
     <div className="animate-fade-in">
@@ -22,11 +30,30 @@ function FileDetail({ change }: { change: FileChange }) {
         <Badge className={change.action === 'create' ? 'bg-sky-500/10 text-sky-500' : change.action === 'delete' ? 'bg-red-500/10 text-red-500' : 'bg-violet-500/10 text-violet-500'}>{change.action}</Badge>
         <div className="min-w-0 flex-1">
           <FileNameCopy path={change.path} displayPath={change.path} className="text-xs" />
-          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
             <span className="flex items-center gap-1"><Clock3 size={11} /> {relTime(change.started_at)}</span>
             <span>{change.tool}</span>
             <span className="text-emerald-500">+{change.insertions || 0}</span>
             {change.deletions != null && <span className="text-red-500">-{change.deletions}</span>}
+            {change.task_id && (
+              onOpenTask ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenTask(change.task_id!)}
+                  title={`${taskTitle || change.task_id} · 点击查看任务`}
+                  className="inline-flex items-center gap-1 text-sky-600 hover:underline dark:text-sky-400"
+                >
+                  <ListChecks size={11} />
+                  <span className="max-w-44 truncate">{taskTitle || change.task_id}</span>
+                  <ArrowUpRight size={11} />
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-sky-600 dark:text-sky-400" title={change.task_id}>
+                  <ListChecks size={11} />
+                  <span className="max-w-44 truncate">{taskTitle || change.task_id}</span>
+                </span>
+              )
+            )}
           </div>
         </div>
         <CopyButton text={change.path} label="复制路径" />
@@ -37,7 +64,17 @@ function FileDetail({ change }: { change: FileChange }) {
   );
 }
 
-function FileChangeDetail({ change, summary }: { change: FileChange; summary: boolean }) {
+function FileChangeDetail({
+  change,
+  summary,
+  taskTitle,
+  onOpenTask,
+}: {
+  change: FileChange;
+  summary: boolean;
+  taskTitle?: string;
+  onOpenTask?: (taskId: string) => void;
+}) {
   const [detail, setDetail] = useState<{ response?: Awaited<ReturnType<typeof loadTraceDetail>>; error?: string }>();
   const [retry, setRetry] = useState(0);
   const wantFull = change.truncated === true;
@@ -57,7 +94,7 @@ function FileChangeDetail({ change, summary }: { change: FileChange; summary: bo
 
   const trace = detail?.response?.detail;
   const fileDiff = useMemo(() => trace && traceFileDiff(trace), [trace]);
-  if (!summary && !wantFull) return <FileDetail change={change} />;
+  if (!summary && !wantFull) return <FileDetail change={change} taskTitle={taskTitle} onOpenTask={onOpenTask} />;
   if (!detail) return <div role="status" className="py-8 text-center text-sm text-muted-foreground">正在读取文件差异…</div>;
 
   const record = trace?.record.file_changes?.find((item) => item.path === change.path && item.action === change.action && item.move_to === change.move_to);
@@ -77,7 +114,7 @@ function FileChangeDetail({ change, summary }: { change: FileChange; summary: bo
           {fetchError && <button type="button" className="glass-control rounded-lg px-2.5 py-1.5 text-foreground" onClick={retryDetail}>重试</button>}
         </div>
       )}
-      {hasFile && <FileDetail change={{ ...file, diff: diff.text, truncated: diff.truncated }} />}
+      {hasFile && <FileDetail change={{ ...file, diff: diff.text, truncated: diff.truncated }} taskTitle={taskTitle} onOpenTask={onOpenTask} />}
     </>
   );
 }
@@ -132,8 +169,17 @@ function ProjectGroupBlock({
   );
 }
 
-export default function FileChanges({ data, tasks }: { data: FileChangesData; tasks: TasksData }) {
+export default function FileChanges({
+  data,
+  tasks,
+  onOpenTask,
+}: {
+  data: FileChangesData;
+  tasks: TasksData;
+  onOpenTask?: (taskId: string) => void;
+}) {
   const [q, setQ] = useState('');
+  const [taskFilter, setTaskFilter] = usePersistedState('files-task-id', '');
   // 两种分组只是左侧选择器的视图切换；选中项、搜索、右侧详情共用一套状态。
   const [mode, setMode] = usePersistedState<'tree' | 'project'>('files-mode', 'tree');
   const [selection, setSelection] = useState(DEFAULT_HISTORY_SELECTION);
@@ -144,6 +190,25 @@ export default function FileChanges({ data, tasks }: { data: FileChangesData; ta
     statsButton.current?.focus();
   }, []);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const taskTitleById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of tasks.tasks) {
+      if (t.id && t.title) map.set(t.id, t.title);
+    }
+    return map;
+  }, [tasks.tasks]);
+  const taskOptions = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const change of data.changes) {
+      if (change.task_id && !seen.has(change.task_id)) {
+        seen.set(change.task_id, taskTitleById.get(change.task_id) || change.task_id);
+      }
+    }
+    if (taskFilter && !seen.has(taskFilter)) {
+      seen.set(taskFilter, taskTitleById.get(taskFilter) || taskFilter);
+    }
+    return [...seen.entries()].map(([id, title]) => ({ id, title }));
+  }, [data.changes, taskTitleById, taskFilter]);
   const today = localHistoryDate();
   const dated = useMemo(() => data.changes.map((change) => ({ change, date: localHistoryDate(change.started_at) })), [data.changes]);
   const dates = useMemo(() => dated.map(({ date }) => date), [dated]);
@@ -151,8 +216,11 @@ export default function FileChanges({ data, tasks }: { data: FileChangesData; ta
   const coverage = useMemo(() => historyBounds('all', today, dates), [today, dates]);
   const rangeLabel = selection.custom ? historyDateLabel(selection.custom) : HISTORY_RANGES.find(([range]) => range === selection.range)?.[1];
   const needle = q.trim().toLowerCase();
+  const activeTaskId = taskFilter.trim();
   const matching = useMemo(() => dated.filter(({ change, date }) =>
-    inHistoryBounds(date, bounds) && (!needle || change.path.toLowerCase().includes(needle) || change.move_to?.toLowerCase().includes(needle))), [dated, bounds, needle]);
+    inHistoryBounds(date, bounds)
+    && (!activeTaskId || change.task_id === activeTaskId)
+    && (!needle || change.path.toLowerCase().includes(needle) || change.move_to?.toLowerCase().includes(needle))), [dated, bounds, activeTaskId, needle]);
   const filtered = useMemo(() => matching.map(({ change }) => change), [matching]);
   const points = useMemo(() => matching.map(({ change, date }) => ({
     date, first: change.insertions ?? 0, second: change.deletions ?? 0, count: 1,
@@ -193,6 +261,34 @@ export default function FileChanges({ data, tasks }: { data: FileChangesData; ta
               <Search size={14} aria-hidden="true" className="shrink-0 text-muted-foreground" />
               <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="搜索文件路径" placeholder="搜索路径…" className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground" />
             </div>
+            {(taskOptions.length > 0 || activeTaskId) && (
+              <div className={`mb-2 flex items-center gap-1 rounded-lg px-2 py-1 ${activeTaskId ? 'glass-chosen' : 'glass-control'}`}>
+                <ListChecks size={13} aria-hidden="true" className="shrink-0 text-sky-500" />
+                <select
+                  aria-label="按任务筛选文件变更"
+                  value={taskFilter}
+                  onChange={(event) => setTaskFilter(event.target.value)}
+                  className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none"
+                >
+                  <option value="">全部任务</option>
+                  {taskOptions.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.title !== item.id ? `${item.title} (${item.id})` : item.id}
+                    </option>
+                  ))}
+                </select>
+                {activeTaskId && (
+                  <button
+                    type="button"
+                    onClick={() => setTaskFilter('')}
+                    aria-label="清除任务筛选"
+                    className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+            )}
             <div className="mb-2 flex flex-wrap items-center gap-1 px-1">
               {([['tree', '目录树', FolderTree], ['project', '按项目', FolderGit2]] as const).map(([key, label, Icon]) => (
                 <button
@@ -227,7 +323,13 @@ export default function FileChanges({ data, tasks }: { data: FileChangesData; ta
           {/* 右：详情 */}
           <div className="min-w-0">
             {selected ? (
-              <FileChangeDetail key={selected.id} change={selected} summary={summary} />
+              <FileChangeDetail
+                key={selected.id}
+                change={selected}
+                summary={summary}
+                taskTitle={selected.task_id ? taskTitleById.get(selected.task_id) : undefined}
+                onOpenTask={onOpenTask}
+              />
             ) : (
               <div className="flex h-64 flex-col items-center justify-center gap-2 text-center">
                 <Columns2 size={28} className="text-muted-foreground" />

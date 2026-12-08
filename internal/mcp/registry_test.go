@@ -104,8 +104,8 @@ func TestAgentDockContextSchemaIsStructuredEntrypoint(t *testing.T) {
 	}
 
 	inputProps := schemaProperties(t, "agentdock_context")
-	if len(inputProps) != 0 {
-		t.Fatalf("agentdock_context should not select a workspace: %#v", inputProps)
+	if len(inputProps) != 1 || inputProps["task_id"] == nil {
+		t.Fatalf("agentdock_context should expose only optional task_id: %#v", inputProps)
 	}
 	if required, _ := inputSchema("agentdock_context")["required"].([]string); len(required) != 0 {
 		t.Fatalf("agentdock_context must still accept empty arguments: %#v", required)
@@ -141,8 +141,8 @@ func TestWorkspaceContextSchemaIsRequestLocalWorkspaceEntrypoint(t *testing.T) {
 		t.Fatalf("workspace_context description should explain workspace rules: %q", def.Description)
 	}
 	inputProps := schemaProperties(t, "workspace_context")
-	if len(inputProps) != 1 || inputProps["workdir"] == nil {
-		t.Fatalf("workspace_context should expose only optional workdir: %#v", inputProps)
+	if len(inputProps) != 2 || inputProps["workdir"] == nil || inputProps["task_id"] == nil {
+		t.Fatalf("workspace_context should expose only optional workdir and task_id: %#v", inputProps)
 	}
 	if required, _ := inputSchema("workspace_context")["required"].([]string); len(required) != 0 {
 		t.Fatalf("workspace_context must accept empty arguments: %#v", required)
@@ -469,7 +469,7 @@ func TestRecallSearchSchemaHidesInternalRoutingFields(t *testing.T) {
 			t.Fatalf("recall_search input schema should hide internal field %q", name)
 		}
 	}
-	if len(inputProps) != 3 || inputProps["query"] == nil || inputProps["kind"] == nil || inputProps["max_results"] == nil {
+	if len(inputProps) != 4 || inputProps["query"] == nil || inputProps["kind"] == nil || inputProps["max_results"] == nil || inputProps["task_id"] == nil {
 		t.Fatalf("recall_search model-facing inputs drifted: %#v", inputProps)
 	}
 	outputProps, ok := outputSchema("recall_search")["properties"].(map[string]any)

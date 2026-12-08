@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"maps"
 
 	mcpcontract "github.com/uvwt/agentdock-protocol/mcpcontract"
 	"github.com/uvwt/agentdock/internal/config"
@@ -80,6 +81,10 @@ func (s ToolSpec) definition(cfg config.Config) ToolDefinition {
 	if s.Contract != nil {
 		contract, _ = s.Contract(s.Name, cfg)
 	}
+	inputSchema := contract.InputSchema
+	if s.Name != "task_create" && s.Name != "task_manage" {
+		inputSchema = withOptionalTaskIDInputSchema(inputSchema)
+	}
 	annotations := cloneToolAnnotations(s.Annotations)
 	if canonical, ok := mcpcontract.AnnotationContract(s.Name); ok {
 		annotations = canonicalToolAnnotations(canonical)
@@ -91,10 +96,28 @@ func (s ToolSpec) definition(cfg config.Config) ToolDefinition {
 		UIBinding:              toolUIBinding(s.Name),
 		FileArgRewritePaths:    append([]string(nil), s.FileArgRewritePaths...),
 		FileResultRewritePaths: append([]string(nil), s.FileResultRewritePaths...),
-		InputSchema:            contract.InputSchema,
+		InputSchema:            inputSchema,
 		OutputSchema:           contract.OutputSchema,
 		Annotations:            annotations,
 	}
+}
+
+func withOptionalTaskIDInputSchema(schema map[string]any) map[string]any {
+	if len(schema) == 0 {
+		return schema
+	}
+	cloned := maps.Clone(schema)
+	var props map[string]any
+	if existing, ok := schema["properties"].(map[string]any); ok {
+		props = maps.Clone(existing)
+	} else {
+		props = make(map[string]any, 1)
+	}
+	if _, exists := props["task_id"]; !exists {
+		props["task_id"] = toolcontract.String("Optional AgentDock task ID to associate this tool call with a persistent task.")
+	}
+	cloned["properties"] = props
+	return cloned
 }
 
 func cloneToolAnnotations(value *ToolAnnotations) *ToolAnnotations {

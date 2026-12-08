@@ -26,12 +26,15 @@ type TraceStore struct {
 	max     int
 	records []TraceRecord
 	// buf provides reusable backing storage for memory stores with an explicit cap.
-	buf     []TraceRecord
-	nextID  uint64
-	root    string
-	retain  time.Duration
-	pending []TraceRecord
-	archive traceArchive
+	buf    []TraceRecord
+	nextID uint64
+	root   string
+	retain time.Duration
+	// archiveAfter 是压缩归档阈值：超过它的日文件转成 .jsonl.zst。
+	// 零值关闭归档。必须小于 retain，否则文件在被压缩前就被清理掉。
+	archiveAfter time.Duration
+	pending      []TraceRecord
+	archive      traceArchive
 	// pendingFull 保存预览会被截断记录的全文副本（已脱敏），由 flushLocked
 	// 与预览一起刷盘到 full/<day>.jsonl，只按需回读。
 	pendingFull      []TraceFullRecord
@@ -88,7 +91,10 @@ type TraceOptions struct {
 	Mode TraceMode
 	Root string
 	// Retention applies to disk archive dates. Zero disables expiry.
-	Retention     time.Duration
+	Retention time.Duration
+	// ArchiveAfter compresses disk archive days older than it into .jsonl.zst.
+	// Zero disables archiving. Compressed days stay queryable.
+	ArchiveAfter  time.Duration
 	BufferSize    int
 	FlushInterval time.Duration
 	// MaxRecords caps memory mode when positive. Disk mode ignores it.
@@ -117,6 +123,7 @@ type FileChange struct {
 type FileChangeEntry struct {
 	ID          uint64    `json:"id"`
 	TraceID     string    `json:"trace_id,omitempty"`
+	TaskID      string    `json:"task_id,omitempty"`
 	Tool        string    `json:"tool"`
 	Source      string    `json:"source"`
 	UserAgent   string    `json:"user_agent,omitempty"`
@@ -175,6 +182,7 @@ type TraceQuery struct {
 	Query  string
 	Tool   string
 	Source string
+	TaskID string
 	Status string
 	// Outcome includes command results. Status filters only tool-call success.
 	Outcome string
@@ -197,6 +205,7 @@ type TraceStatus struct {
 	Mode          TraceMode `json:"mode"`
 	Root          string    `json:"root,omitempty"`
 	RetentionDays int       `json:"retention_days,omitempty"`
+	ArchiveDays   int       `json:"archive_days,omitempty"`
 	MaxRecords    int       `json:"max_records"`
 	Count         int       `json:"count"`
 	Buffered      int       `json:"buffered"`
@@ -235,6 +244,7 @@ func NewTraceStore(options TraceOptions) (*TraceStore, error) {
 	}
 	store.root = options.Root
 	store.retain = options.Retention
+	store.archiveAfter = options.ArchiveAfter
 	store.stop = make(chan struct{})
 	store.done = make(chan struct{})
 	store.archive.full = make(map[uint64]traceArchiveLocation)
@@ -255,6 +265,7 @@ func (s *TraceStore) Mode() TraceMode {
 
 // DiskBytes 统计 trace 根目录下全部 JSONL 保留文件的总字节数，
 // 供阈值告警评估磁盘占用。memory/off 模式恒为 0。
+// 归档后的 .jsonl.zst 按压缩后体积计入：告警要反映真实占用。
 func (s *TraceStore) DiskBytes() int64 {
 	if s == nil || s.mode != TraceModeDisk || s.root == "" {
 		return 0
@@ -311,7 +322,7 @@ func dirJSONLFingerprint(dir string) (int64, int) {
 	}
 	count := 0
 	for _, name := range names {
-		if strings.HasSuffix(name, ".jsonl") {
+		if isTraceArchiveName(name) {
 			count++
 		}
 	}
@@ -325,7 +336,7 @@ func sumJSONLBytes(dir string) int64 {
 	}
 	var total int64
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+		if entry.IsDir() || !isTraceArchiveName(entry.Name()) {
 			continue
 		}
 		info, err := entry.Info()
@@ -346,6 +357,9 @@ func (s *TraceStore) Status() TraceStatus {
 	status := TraceStatus{Mode: s.mode, Root: s.root, MaxRecords: s.max, Count: s.recordCountLocked(), Buffered: len(s.pending), WriteFailed: s.writeFailed}
 	if s.retain > 0 {
 		status.RetentionDays = int(s.retain / (24 * time.Hour))
+	}
+	if s.archiveAfter > 0 {
+		status.ArchiveDays = int(s.archiveAfter / (24 * time.Hour))
 	}
 	return status
 }
@@ -624,6 +638,7 @@ func (s *TraceStore) filterRecords(query TraceQuery, limit int) []TraceRecord {
 	needle := strings.ToLower(strings.TrimSpace(query.Query))
 	toolFilter := strings.TrimSpace(query.Tool)
 	sourceFilter := strings.TrimSpace(query.Source)
+	taskIDFilter := strings.TrimSpace(query.TaskID)
 	statusFilter := strings.ToLower(strings.TrimSpace(query.Status))
 	outcomeFilter := strings.ToLower(strings.TrimSpace(query.Outcome))
 	if !validTraceStatusFilter(statusFilter) || !validTraceOutcomeFilter(outcomeFilter) {
@@ -638,11 +653,19 @@ func (s *TraceStore) filterRecords(query TraceQuery, limit int) []TraceRecord {
 	}
 	out := make([]TraceRecord, 0, min(capacity, s.recordCountLocked()))
 	var accept func(*traceArchiveRecord) bool
-	if toolFilter != "" {
-		accept = func(entry *traceArchiveRecord) bool { return entry.tool == toolFilter }
+	if toolFilter != "" || taskIDFilter != "" {
+		accept = func(entry *traceArchiveRecord) bool {
+			if toolFilter != "" && entry.tool != toolFilter {
+				return false
+			}
+			if taskIDFilter != "" && entry.taskID != taskIDFilter {
+				return false
+			}
+			return true
+		}
 	}
 	s.visitRecordsLocked(query.Cursor, query.BeforeID, accept, func(record TraceRecord) bool {
-		if !traceRecordMatches(record, needle, toolFilter, sourceFilter, statusFilter, outcomeFilter) {
+		if !traceRecordMatches(record, needle, toolFilter, sourceFilter, taskIDFilter, statusFilter, outcomeFilter) {
 			return true
 		}
 		if query.Summary {
@@ -667,11 +690,14 @@ func validTraceOutcomeFilter(outcomeFilter string) bool {
 	return outcomeFilter == "" || outcomeFilter == "success" || outcomeFilter == "error"
 }
 
-func traceRecordMatches(record TraceRecord, needle, toolFilter, sourceFilter, statusFilter, outcomeFilter string) bool {
+func traceRecordMatches(record TraceRecord, needle, toolFilter, sourceFilter, taskIDFilter, statusFilter, outcomeFilter string) bool {
 	if toolFilter != "" && record.Tool != toolFilter {
 		return false
 	}
 	if sourceFilter != "" && string(record.Source) != sourceFilter {
+		return false
+	}
+	if taskIDFilter != "" && record.TaskID != taskIDFilter {
 		return false
 	}
 	switch statusFilter {
@@ -964,7 +990,7 @@ func (s *TraceStore) fileChanges(query string, limit int, summary bool) []FileCh
 				diff = ""
 			}
 			out = append(out, FileChangeEntry{
-				ID: record.ID, TraceID: record.TraceID, Tool: record.Tool, Source: record.Source,
+				ID: record.ID, TraceID: record.TraceID, TaskID: record.TaskID, Tool: record.Tool, Source: record.Source,
 				StartedAt: record.StartedAt, Success: record.Success,
 				Path: change.Path, Action: change.Action,
 				MoveTo: change.MoveTo, ProjectRoot: change.ProjectRoot,
@@ -1098,12 +1124,15 @@ func (s *TraceStore) cleanupExpired() {
 	if s == nil || s.mode != TraceModeDisk || s.root == "" {
 		return
 	}
-	cutoff := s.retentionCutoff()
-	if cutoff == "" {
-		return
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// 先归档再清理：归档阈值必然小于保留阈值，否则压缩永远轮不到。
+	s.archiveExpiredLocked()
+	cutoff := s.retentionCutoff()
+	if cutoff == "" {
+		s.invalidateDiskBytes()
+		return
+	}
 	_ = removeTraceArchiveFiles(s.root, cutoff)
 	_ = removeTraceArchiveFiles(s.fullDir(), cutoff)
 	s.archive.removeBefore(cutoff)

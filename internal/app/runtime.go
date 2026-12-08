@@ -163,6 +163,7 @@ func NewRuntime(cfg config.Config) (*Runtime, error) {
 		Mode:          observability.TraceMode(cfg.TraceMode),
 		Root:          filepath.Join(cfg.AgentDockHome, "traces"),
 		Retention:     time.Duration(cfg.TraceRetentionDays) * 24 * time.Hour,
+		ArchiveAfter:  time.Duration(cfg.TraceArchiveDays) * 24 * time.Hour,
 		BufferSize:    cfg.TraceBufferSize,
 		FlushInterval: time.Duration(cfg.TraceFlushMS) * time.Millisecond,
 		MaxRecords:    cfg.TraceMaxRecords,
@@ -457,6 +458,9 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (r
 	// 记录成 null，而不是真实的空对象。
 	if args == nil {
 		args = map[string]any{}
+	}
+	if rawTaskID, ok := args["task_id"].(string); ok {
+		ctx = observability.WithTaskID(ctx, rawTaskID)
 	}
 	r.observer.BeginTool()
 	source := observability.SourceFromContext(ctx)

@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { Search, ScrollText, CheckCircle2, XCircle, Clock3, Terminal, ListFilter, CheckCircle, Info, Wrench, FilePenLine, Tag, X, FolderGit2, ChevronDown, ChevronRight } from 'lucide-react';
-import { api, type Traces as TracesData, type TraceRecord } from '../api';
+import { Search, ScrollText, CheckCircle2, XCircle, Clock3, Terminal, ListFilter, CheckCircle, Info, Wrench, FilePenLine, Tag, X, FolderGit2, ChevronDown, ChevronRight, ListChecks, ArrowUpRight } from 'lucide-react';
+import { api, type Traces as TracesData, type TraceRecord, type Task } from '../api';
 import { Panel, SectionTitle, fmt, ms, relTime } from '../ui';
 import TraceDetail from '../components/TraceDetail';
 import CopyButton from '../components/CopyButton';
@@ -35,9 +35,10 @@ const LOCAL_UA_DIMENSION = '__local_ua';
 type ListMode = 'time' | 'project';
 
 /** 一条调用在左侧列表里的行：两种视图共用，避免两处渲染漂移。 */
-function TraceRow({ record, project, fileNames, selected, onSelect }: {
+function TraceRow({ record, project, taskTitle, fileNames, selected, onSelect }: {
   record: TraceRecord;
   project?: Pick<TraceProjectGroup, 'name' | 'full'>;
+  taskTitle?: string;
   fileNames?: string[];
   selected: boolean;
   onSelect: () => void;
@@ -88,6 +89,12 @@ function TraceRow({ record, project, fileNames, selected, onSelect }: {
                 <span className="truncate">{project.name}</span>
               </span>
             )}
+            {record.task_id && (
+              <span className="flex min-w-0 items-center gap-1 text-sky-600 dark:text-sky-400" title={taskTitle ? `${taskTitle} (${record.task_id})` : record.task_id}>
+                <ListChecks size={11} className="shrink-0" />
+                <span className="max-w-28 truncate font-mono">{taskTitle || record.task_id}</span>
+              </span>
+            )}
             <span className="ml-auto flex shrink-0 items-center gap-2">
               {edits && (
                 <span className="flex gap-1.5 tabular" title="记录的增删行数">
@@ -117,11 +124,13 @@ function TraceRow({ record, project, fileNames, selected, onSelect }: {
 /** 一个项目分组：头可折叠，下面是该项目下的调用。 */
 function ProjectBlock({
   group,
+  taskTitleById,
   fileNames,
   selectedId,
   onSelect,
 }: {
   group: TraceProjectGroup;
+  taskTitleById?: Map<string, string>;
   fileNames?: TracesData['file_names'];
   selectedId: number | null;
   onSelect: (record: TraceRecord) => void;
@@ -149,7 +158,7 @@ function ProjectBlock({
         </span>
       </button>
       {open && group.records.map((record) => (
-        <TraceRow key={record.id} record={record} fileNames={fileNames?.[record.id]} selected={selectedId === record.id} onSelect={() => onSelect(record)} />
+        <TraceRow key={record.id} record={record} taskTitle={record.task_id ? taskTitleById?.get(record.task_id) : undefined} fileNames={fileNames?.[record.id]} selected={selectedId === record.id} onSelect={() => onSelect(record)} />
       ))}
     </div>
   );
@@ -159,8 +168,23 @@ type History = { index: number; pages: TracesData[] };
 type LatestPage = { scope: string; data?: TracesData; error?: string };
 const emptyRecords: TraceRecord[] = [];
 
-export default function Traces({ refreshKey }: { refreshKey: number }) {
+export default function Traces({
+  refreshKey,
+  tasks,
+  initialTaskId,
+  initialTraceId,
+  onConsumedInitial,
+  onOpenTask,
+}: {
+  refreshKey: number;
+  tasks?: Task[];
+  initialTaskId?: string;
+  initialTraceId?: number;
+  onConsumedInitial?: () => void;
+  onOpenTask?: (taskId: string) => void;
+}) {
   const [tool, setTool] = usePersistedState('traces-tool', 'all');
+  const [taskFilter, setTaskFilter] = usePersistedState('traces-task-id', '');
   const [status, setStatus] = usePersistedState<StatusFilter>('traces-status', 'all');
   const [q, setQ] = useState('');
   const [query, setQuery] = useState('');
@@ -184,10 +208,25 @@ export default function Traces({ refreshKey }: { refreshKey: number }) {
   const headersToggle = useRef<HTMLButtonElement>(null);
 
   const traceTool = tool === 'all' ? undefined : tool;
+  const traceTaskId = taskFilter.trim() || undefined;
   const outcome = status === 'ok' ? 'success' : status === 'fail' ? 'error' : undefined;
-  const scope = JSON.stringify([traceTool, outcome, query]);
+  const scope = JSON.stringify([traceTool, traceTaskId, outcome, query]);
   const browsing = history !== undefined;
   const refresh = browsing ? 0 : refreshKey;
+
+  useEffect(() => {
+    if (!initialTaskId && !initialTraceId) return;
+    if (initialTaskId) {
+      setTaskFilter(initialTaskId);
+      setHistory(undefined);
+      setPaging(false);
+      setPageError(undefined);
+    }
+    if (initialTraceId) {
+      setSelectedId(initialTraceId);
+    }
+    onConsumedInitial?.();
+  }, [initialTaskId, initialTraceId, onConsumedInitial, setTaskFilter]);
 
   useEffect(() => () => {
     clearTimeout(searchTimer.current);
@@ -205,7 +244,7 @@ export default function Traces({ refreshKey }: { refreshKey: number }) {
     if (browsing) return;
     if (!latestRequest.current) {
       const controller = new AbortController();
-      const promise = api.traces({ limit: TRACE_PAGE_SIZE, beforeId: 0, tool: traceTool, outcome, query, projects: true }, controller.signal)
+      const promise = api.traces({ limit: TRACE_PAGE_SIZE, beforeId: 0, tool: traceTool, taskId: traceTaskId, outcome, query, projects: true }, controller.signal)
         .finally(() => {
           if (latestRequest.current?.controller === controller) latestRequest.current = null;
         });
@@ -221,7 +260,7 @@ export default function Traces({ refreshKey }: { refreshKey: number }) {
       },
     );
     return () => { active = false; };
-  }, [browsing, refresh, retry, scope, traceTool, outcome, query]);
+  }, [browsing, refresh, retry, scope, traceTool, traceTaskId, outcome, query]);
 
   const index = history?.index ?? 0;
   const data = history?.pages[index] ?? (latest?.scope === scope ? latest.data : undefined);
@@ -267,15 +306,42 @@ export default function Traces({ refreshKey }: { refreshKey: number }) {
       .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
   }, [pageRecords, dim]);
 
+  const taskTitleById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of tasks ?? []) {
+      if (t.id && t.title) map.set(t.id, t.title);
+    }
+    return map;
+  }, [tasks]);
+
+  const taskOptions = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const r of pageRecords) {
+      if (r.task_id && !seen.has(r.task_id)) {
+        seen.set(r.task_id, taskTitleById.get(r.task_id) || r.task_id);
+      }
+    }
+    for (const t of tasks ?? []) {
+      if (t.id && !seen.has(t.id)) {
+        seen.set(t.id, t.title || t.id);
+      }
+    }
+    if (traceTaskId && !seen.has(traceTaskId)) {
+      seen.set(traceTaskId, taskTitleById.get(traceTaskId) || traceTaskId);
+    }
+    return [...seen.entries()].map(([id, title]) => ({ id, title }));
+  }, [pageRecords, tasks, taskTitleById, traceTaskId]);
+
   const rows = useMemo(
     () =>
       pageRecords.filter((r) => {
         if (tool !== 'all' && r.tool !== tool) return false;
+        if (traceTaskId && r.task_id !== traceTaskId) return false;
         if (outcome && traceOutcome(r) !== outcome) return false;
         if (dim && headerValue !== null && (dim.read(r) || MISSING_VALUE) !== headerValue) return false;
         return true;
       }),
-    [pageRecords, tool, outcome, dim, headerValue],
+    [pageRecords, tool, traceTaskId, outcome, dim, headerValue],
   );
 
   // 项目分组只对已筛选的行做投影：先走工具/状态/搜索/头值，再分项目。
@@ -319,7 +385,7 @@ export default function Traces({ refreshKey }: { refreshKey: number }) {
     setPaging(true);
     setPageError(undefined);
     try {
-      const response = await api.traces({ limit: TRACE_PAGE_SIZE, beforeId, tool: traceTool, outcome, query, projects: true }, controller.signal);
+      const response = await api.traces({ limit: TRACE_PAGE_SIZE, beforeId, tool: traceTool, taskId: traceTaskId, outcome, query, projects: true }, controller.signal);
       if (controller.signal.aborted) return;
       const records = response.records ?? emptyRecords;
       const repeated = records.some((record) => record.id >= beforeId);
@@ -373,6 +439,11 @@ export default function Traces({ refreshKey }: { refreshKey: number }) {
     returnLatest();
   };
 
+  const changeTaskFilter = (nextTaskId: string) => {
+    setTaskFilter(nextTaskId);
+    returnLatest();
+  };
+
   const changeStatus = (status: StatusFilter) => {
     setStatus(status);
     returnLatest();
@@ -409,6 +480,47 @@ export default function Traces({ refreshKey }: { refreshKey: number }) {
             <Wrench size={11} aria-hidden="true" /> {name}
           </button>
         ))}
+        {(taskOptions.length > 0 || traceTaskId) && (
+          <div className={`flex min-w-0 items-center rounded-md ${traceTaskId ? 'glass-chosen' : 'glass-control'}`}>
+            <ListChecks size={12} aria-hidden="true" className="ml-2 shrink-0 text-sky-500" />
+            <select
+              aria-label="按任务筛选"
+              value={taskFilter}
+              onChange={(event) => changeTaskFilter(event.target.value)}
+              className="max-w-44 bg-transparent px-1.5 py-1 text-[11px] text-foreground outline-none"
+            >
+              <option value="">全部任务</option>
+              {taskOptions.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.title !== item.id ? `${item.title} (${item.id})` : item.id}
+                </option>
+              ))}
+            </select>
+            {traceTaskId && (
+              <>
+                {onOpenTask && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenTask(traceTaskId)}
+                    title="查看任务详情"
+                    className="inline-flex shrink-0 items-center gap-0.5 px-1.5 py-1 text-[11px] text-sky-600 hover:underline dark:text-sky-400"
+                  >
+                    详情 <ArrowUpRight size={11} aria-hidden="true" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => changeTaskFilter('')}
+                  aria-label="清除任务筛选"
+                  title="清除任务筛选"
+                  className="shrink-0 rounded-md px-1.5 py-1 text-muted-foreground hover:text-foreground"
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              </>
+            )}
+          </div>
+        )}
         <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1.5">
           <button type="button" aria-expanded={openFilter === 'window'} aria-controls={windowId}
             onClick={() => setOpenFilter(openFilter === 'window' ? undefined : 'window')}
@@ -548,10 +660,10 @@ export default function Traces({ refreshKey }: { refreshKey: number }) {
             className="trace-list scrollbar-thin relative max-h-80 space-y-1 overflow-y-auto pr-1 sm:max-h-[645px]">
             {listMode === 'time'
               ? rows.map((r) => (
-                <TraceRow key={r.id} record={r} project={projectByTraceId.get(r.id)} fileNames={data?.file_names?.[r.id]} selected={selected?.id === r.id} onSelect={() => setSelectedId(r.id)} />
+                <TraceRow key={r.id} record={r} project={projectByTraceId.get(r.id)} taskTitle={r.task_id ? taskTitleById.get(r.task_id) : undefined} fileNames={data?.file_names?.[r.id]} selected={selected?.id === r.id} onSelect={() => setSelectedId(r.id)} />
               ))
               : projectGroups.map((group) => (
-                <ProjectBlock key={group.key || '__no_project__'} group={group} fileNames={data?.file_names} selectedId={selected?.id ?? null} onSelect={(record) => setSelectedId(record.id)} />
+                <ProjectBlock key={group.key || '__no_project__'} group={group} taskTitleById={taskTitleById} fileNames={data?.file_names} selectedId={selected?.id ?? null} onSelect={(record) => setSelectedId(record.id)} />
               ))}
             {!data && !loadError && <div role="status" className="py-8 text-center text-sm text-muted-foreground">正在查询调用追踪…</div>}
             {data && rows.length === 0 && (
@@ -565,7 +677,12 @@ export default function Traces({ refreshKey }: { refreshKey: number }) {
         {/* 右：详情 */}
         <div className="trace-detail-pane bg-trace-reading scrollbar-thin relative max-h-[680px] min-w-0 overflow-y-auto rounded-xl border border-border/60 p-3.5">
           {selected ? (
-            <TraceDetail record={selected} />
+            <TraceDetail
+              record={selected}
+              taskTitle={selected.task_id ? taskTitleById.get(selected.task_id) : undefined}
+              onOpenTask={onOpenTask}
+              onFilterTask={(id) => changeTaskFilter(id)}
+            />
           ) : (
             <div className="flex h-64 flex-col items-center justify-center gap-2 text-center">
               <ScrollText size={28} className="text-muted-foreground" />

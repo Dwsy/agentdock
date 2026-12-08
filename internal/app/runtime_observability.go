@@ -52,6 +52,9 @@ func (r *Runtime) observeToolCall(parentCtx, ctx context.Context, name string, s
 			attribute.String("agentdock.tool.source", string(source)),
 			attribute.Bool("agentdock.tool.success", success),
 		)
+		if taskID != "" {
+			span.SetAttributes(attribute.String("agentdock.task.id", taskID))
+		}
 		if errorCode != "" {
 			span.SetAttributes(
 				attribute.String("error.type", errorCode),

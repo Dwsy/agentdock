@@ -19,7 +19,7 @@ func TestFileEditPatchSchemaDescribesStructuredEnvelope(t *testing.T) {
 }
 
 func TestNonWindowsFileToolSchemasDoNotExposeWSLRuntime(t *testing.T) {
-	for _, name := range []string{"read_file", "list_dir", "search_text", "file_edit"} {
+	for _, name := range []string{"read_file", "tree_dir", "search_text", "file_edit"} {
 		properties := testInputSchema(name)["properties"].(map[string]any)
 		if _, ok := properties["runtime"]; ok {
 			t.Fatalf("%s input schema unexpectedly exposes runtime", name)

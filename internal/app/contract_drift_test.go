@@ -72,7 +72,7 @@ func TestTypedToolRequestFieldsMatchPublishedSchemas(t *testing.T) {
 		{name: "agentdock_context", request: agentDockContextRequest{}, exact: true},
 		{name: "workspace_context", request: workspaceContextRequest{}, exact: true},
 		{name: toolfile.ToolReadFile, request: toolfile.ReadRequest{}, exact: true, allowExtra: []string{"runtime", "wsl_distribution"}},
-		{name: toolfile.ToolListDir, request: toolfile.ListRequest{}, exact: true, allowExtra: []string{"runtime", "wsl_distribution"}},
+		{name: toolfile.ToolTreeDir, request: toolfile.TreeRequest{}, exact: true, allowExtra: []string{"runtime", "wsl_distribution"}},
 		{name: toolfile.ToolSearchText, request: toolfile.SearchRequest{}, exact: true, allowExtra: []string{"runtime", "wsl_distribution"}},
 		{name: toolfile.ToolFileEdit, request: toolfile.EditRequest{}, exact: true, allowExtra: []string{"runtime", "wsl_distribution"}},
 		{name: toolcommand.ToolBash, request: toolcommand.ExecRequest{}, exact: true, allowExtra: []string{"runtime", "wsl_distribution"}},

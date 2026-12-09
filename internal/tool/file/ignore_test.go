@@ -202,7 +202,7 @@ func TestSearchTextGoHonorsNestedGitignoreAndExclude(t *testing.T) {
 	}
 }
 
-func TestListDirHonorsNestedGitignoreAndExclude(t *testing.T) {
+func TestTreeDirHonorsNestedGitignoreAndExclude(t *testing.T) {
 	runtime, root := newFileTestService(t)
 	for path, content := range map[string]string{
 		"src/keep.txt":           "keep",
@@ -217,8 +217,8 @@ func TestListDirHonorsNestedGitignoreAndExclude(t *testing.T) {
 	writeIgnoreTestFile(t, root, "src/.gitignore", "!important.tmp\n/generated/\n")
 	writeIgnoreTestFile(t, root, ".git/info/exclude", "src/vendor/\n")
 
-	result, err := runtime.listDirTest(context.Background(), map[string]any{
-		"path": "src", "max_depth": 2, "include_hidden": true,
+	result, err := runtime.treeDirTest(context.Background(), map[string]any{
+		"path": "src", "max_depth": 2, "include_hidden": true, "format": "entries",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -228,11 +228,11 @@ func TestListDirHonorsNestedGitignoreAndExclude(t *testing.T) {
 		got[entry["path"].(string)] = true
 	}
 	if !got["keep.txt"] || !got["important.tmp"] {
-		t.Fatalf("list_dir missing expected entries: %#v", got)
+		t.Fatalf("tree_dir missing expected entries: %#v", got)
 	}
 	for _, ignored := range []string{"drop.tmp", "generated", "generated/drop.txt", "vendor", "vendor/drop.txt"} {
 		if got[ignored] {
-			t.Fatalf("list_dir returned ignored path %q: %#v", ignored, got)
+			t.Fatalf("tree_dir returned ignored path %q: %#v", ignored, got)
 		}
 	}
 }

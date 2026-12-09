@@ -12,7 +12,7 @@ func (svc *Service) readFileWSL(context.Context, ReadRequest, fileRuntimeSelecti
 	return unsupportedWSLFileRuntime()
 }
 
-func (svc *Service) listDirWSL(context.Context, ListRequest, fileRuntimeSelection, listDirOptions) (Result, error) {
+func (svc *Service) treeDirWSL(context.Context, TreeRequest, fileRuntimeSelection, treeOptions) (Result, error) {
 	return unsupportedWSLFileRuntime()
 }
 

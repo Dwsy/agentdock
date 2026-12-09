@@ -80,8 +80,8 @@ func TestInputSchemaPublishesRuntimeBounds(t *testing.T) {
 		minimum, maximum int
 	}{
 		{tool: "read_file", property: "max_bytes", minimum: 1, maximum: toolfile.MaxTextOutputBytes},
-		{tool: "list_dir", property: "max_depth", minimum: 1, maximum: 20},
-		{tool: "list_dir", property: "max_entries", minimum: 1, maximum: 5000},
+		{tool: "tree_dir", property: "max_depth", minimum: 1, maximum: 20},
+		{tool: "tree_dir", property: "max_entries", minimum: 1, maximum: 5000},
 		{tool: "search_text", property: "context_lines", minimum: 0, maximum: 20},
 		{tool: "search_text", property: "max_results", minimum: 1, maximum: 1000},
 		{tool: "bash", property: "timeout_ms", minimum: 1, maximum: 86400000},

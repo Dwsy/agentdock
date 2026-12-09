@@ -235,14 +235,18 @@ struct RuntimeSearchMatch: Decodable {
     let preview: String?
 }
 
-/// list_dir 结果（internal/tool/file/runtime_files.go）。
-struct RuntimeListDirResult: Decodable {
+/// tree_dir 结果（internal/tool/file/runtime_files.go）。tree 是默认形态的紧凑树文本，
+/// entries 只在调用方显式要求 format=entries 时出现。
+struct RuntimeTreeDirResult: Decodable {
     let path: String?
+    let tree: String?
     let entries: [RuntimeDirEntry]?
+    let entryCount: Int?
     let truncated: Bool?
 
     private enum CodingKeys: String, CodingKey {
-        case path, entries, truncated
+        case path, tree, entries, truncated
+        case entryCount = "entry_count"
     }
 }
 
@@ -268,7 +272,7 @@ enum TraceTypedResult {
     case task(RuntimeTaskToolResult)
     case readFile(RuntimeReadFileResult)
     case searchText(RuntimeSearchTextResult)
-    case listDir(RuntimeListDirResult)
+    case treeDir(RuntimeTreeDirResult)
     case viewImage(RuntimeViewImageResult)
 
     static func decode(tool: String, text: String?) -> TraceTypedResult? {
@@ -285,8 +289,11 @@ enum TraceTypedResult {
             return (try? JSONDecoder().decode(RuntimeReadFileResult.self, from: data)).map { .readFile($0) }
         case "search_text":
             return (try? JSONDecoder().decode(RuntimeSearchTextResult.self, from: data)).map { .searchText($0) }
+        case "tree_dir":
+            return (try? JSONDecoder().decode(RuntimeTreeDirResult.self, from: data)).map { .treeDir($0) }
         case "list_dir":
-            return (try? JSONDecoder().decode(RuntimeListDirResult.self, from: data)).map { .listDir($0) }
+            // 旧版本 Core 的历史 trace 仍是 list_dir 的结构化条目形态。
+            return (try? JSONDecoder().decode(RuntimeTreeDirResult.self, from: data)).map { .treeDir($0) }
         case "view_image":
             return (try? JSONDecoder().decode(RuntimeViewImageResult.self, from: data)).map { .viewImage($0) }
         default:
@@ -323,8 +330,8 @@ struct TraceTypedResultCard: View {
             TraceReadFileCard(file: file, rawText: rawText)
         case let .searchText(search):
             TraceSearchTextCard(search: search, rawText: rawText)
-        case let .listDir(listing):
-            TraceListDirCard(listing: listing, rawText: rawText)
+        case let .treeDir(listing):
+            TraceTreeDirCard(listing: listing, rawText: rawText)
         case let .viewImage(image):
             TraceViewImageCard(
                 image: image,
@@ -1292,21 +1299,33 @@ struct TraceSearchTextCard: View {
     }
 }
 
-// MARK: - list_dir
+// MARK: - tree_dir
 
-/// list_dir 详情卡：条目按类型着色，目录后缀斜杠，文件显示大小。
-struct TraceListDirCard: View {
-    let listing: RuntimeListDirResult
+/// tree_dir 详情卡：默认渲染紧凑树文本；format=entries 的结构化结果退回条目列表。
+/// 树文本按行分页，与 read_file 的代码块共用同一套「加载更多」交互。
+struct TraceTreeDirCard: View {
+    private static let pageSize = 400
+
+    let listing: RuntimeTreeDirResult
     let rawText: String
 
+    @State private var visibleLines = TraceTreeDirCard.pageSize
+
+    private var treeLines: [String] {
+        guard let tree = listing.tree, !tree.isEmpty else { return [] }
+        return tree.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    }
+
     var body: some View {
-        TraceSurfaceCard(title: L10n.text("Directory entries"), trailing: CopyButton(text: rawText)) {
+        TraceSurfaceCard(title: L10n.text("Directory tree"), trailing: CopyButton(text: rawText)) {
             VStack(alignment: .leading, spacing: 3) {
                 if let path = listing.path, !path.isEmpty {
                     TraceMetadataRow(label: L10n.text("Path"), value: path)
                 }
                 HStack(spacing: 6) {
-                    if let entries = listing.entries {
+                    if let count = listing.entryCount {
+                        TraceBadge(text: L10n.format("%d entries", count))
+                    } else if let entries = listing.entries {
                         TraceBadge(text: L10n.format("%d entries", entries.count))
                     }
                     if listing.truncated == true {
@@ -1314,18 +1333,34 @@ struct TraceListDirCard: View {
                     }
                 }
                 .padding(.vertical, 2)
-                if let entries = listing.entries {
+                if !treeLines.isEmpty {
+                    LazyVStack(alignment: .leading, spacing: 1) {
+                        ForEach(0..<min(treeLines.count, visibleLines), id: \.self) { index in
+                            Text(treeLines[index])
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .textSelection(.enabled)
+                    if treeLines.count > visibleLines {
+                        Button(L10n.format("Load %d more lines", min(TraceTreeDirCard.pageSize, treeLines.count - visibleLines))) {
+                            visibleLines += TraceTreeDirCard.pageSize
+                        }
+                        .buttonStyle(.link)
+                        .font(.system(size: 11))
+                    }
+                } else if let entries = listing.entries {
                     ForEach(entries.indices, id: \.self) { index in
                         let entry = entries[index]
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Image(systemName: entry.type == "dir" ? "folder" : "doc")
+                            Image(systemName: entry.type == "directory" ? "folder" : "doc")
                                 .font(.system(size: 9))
-                                .foregroundStyle(entry.type == "dir" ? Color.blue : Color.secondary)
+                                .foregroundStyle(entry.type == "directory" ? Color.blue : Color.secondary)
                             Text(entry.name ?? "")
                                 .font(.system(size: 11.5, design: .monospaced))
                                 .textSelection(.enabled)
                             Spacer(minLength: 8)
-                            if let size = entry.sizeBytes, entry.type != "dir", size > 0 {
+                            if let size = entry.sizeBytes, entry.type != "directory", size > 0 {
                                 Text(TraceFormat.bytes(size))
                                     .font(.system(size: 10.5))
                                     .foregroundStyle(.tertiary)

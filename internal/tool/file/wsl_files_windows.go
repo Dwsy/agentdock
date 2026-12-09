@@ -196,12 +196,14 @@ func (svc *Service) readFileWSL(ctx context.Context, request ReadRequest, select
 	return addFileRuntimeResult(result, selection), nil
 }
 
-func (svc *Service) listDirWSL(ctx context.Context, request ListRequest, selection fileRuntimeSelection, opts listDirOptions) (Result, error) {
+func (svc *Service) treeDirWSL(ctx context.Context, request TreeRequest, selection fileRuntimeSelection, opts treeOptions) (Result, error) {
 	path, err := resolveWSLFilePath(request.Path)
 	if err != nil {
 		return nil, err
 	}
-	return svc.callWSLFileHelper(ctx, selection, map[string]any{
+	// WSL helper 与 Windows Core 之间是内部线协议，动作名保持 list_dir 不变：
+	// 发行版里可能残留旧版 helper 二进制，改名会让旧 helper 直接拒绝请求。
+	loaded, err := svc.callWSLFileHelper(ctx, selection, map[string]any{
 		"action":           "list_dir",
 		"path":             path,
 		"max_depth":        opts.MaxDepth,
@@ -212,6 +214,16 @@ func (svc *Service) listDirWSL(ctx context.Context, request ListRequest, selecti
 		"include_hidden":   opts.IncludeHidden,
 		"include_ignored":  opts.IncludeIgnored,
 	})
+	if err != nil {
+		return nil, err
+	}
+	displayPath, _ := loaded["path"].(string)
+	if displayPath == "" {
+		displayPath = path
+	}
+	truncated, _ := loaded["truncated"].(bool)
+	result := treeResult(displayPath, "wsl_helper", entriesFromAny(loaded["entries"]), truncated, stringSliceFromAny(loaded["skipped_paths"]), opts.Format, opts.MaxDepth)
+	return addFileRuntimeResult(result, selection), nil
 }
 
 func (svc *Service) searchTextWSL(ctx context.Context, request SearchRequest, selection fileRuntimeSelection) (Result, error) {

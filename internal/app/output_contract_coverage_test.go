@@ -18,7 +18,7 @@ var outputContractCoverageInventory = map[string]outputContractCoverageEntry{
 	"agentdock_context":        {Variants: []string{"success"}},
 	"workspace_context":        {Variants: []string{"success"}},
 	"read_file":                {Variants: []string{"success"}},
-	"list_dir":                 {Variants: []string{"success"}},
+	"tree_dir":                 {Variants: []string{"success"}},
 	"search_text":              {Variants: []string{"success"}},
 	"file_edit":                {Variants: []string{"replace", "patch", "add", "move", "delete"}},
 	"bash":                     {Variants: []string{"success"}},

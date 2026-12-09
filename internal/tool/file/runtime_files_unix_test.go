@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestListDirSkipsUnreadableDescendant(t *testing.T) {
+func TestTreeDirSkipsUnreadableDescendant(t *testing.T) {
 	service, root := newCodeToolsRuntime(t)
 	visibleDir := filepath.Join(root, "visible")
 	if err := os.MkdirAll(visibleDir, 0o755); err != nil {
@@ -31,9 +31,9 @@ func TestListDirSkipsUnreadableDescendant(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(blockedDir, 0o755) })
 
-	result, err := service.listDirTest(context.Background(), ListRequest{Path: ".", MaxDepth: intPtrForTest(2), Patterns: []string{"**/*.txt"}, EntryType: "file"})
+	result, err := service.treeDirTest(context.Background(), TreeRequest{Path: ".", MaxDepth: intPtrForTest(2), Patterns: []string{"**/*.txt"}, EntryType: "file", Format: TreeFormatEntries})
 	if err != nil {
-		t.Fatalf("ListDir returned a descendant permission error: %v", err)
+		t.Fatalf("TreeDir returned a descendant permission error: %v", err)
 	}
 	entries := result["entries"].([]map[string]any)
 	if len(entries) != 1 || entries[0]["path"] != "visible/ok.txt" {

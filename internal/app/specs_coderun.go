@@ -17,7 +17,7 @@ func codeRunToolSpecs() []ToolSpec {
 		Name:  coderun.ToolName,
 		Title: "Compose AgentDock tools with JavaScript",
 		Description: "Run an async JavaScript function body with optional args. For example: " +
-			"const results = await Promise.all([tools.agentdock_context({}), tools.list_dir({path: args.path})]); return results[1].entries; " +
+			"const results = await Promise.all([tools.agentdock_context({}), tools.tree_dir({path: args.path})]); return results[1].tree; " +
 			"Run commands with tools.bash({cmd: args.cmd}). Use console.log for diagnostics and return only the fields you need. For dynamic MCP tools use " +
 			"tools.mcp_tool_call({name: 'server:tool', arguments: {...}}). Limit: 32 calls, 8 concurrent, 15 seconds.",
 		Contract: func(_ string, _ config.Config) (ToolContract, bool) {

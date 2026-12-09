@@ -30,7 +30,7 @@ type fdCandidate struct {
 	isDir bool
 }
 
-// listDirFD 用 fd 做目录枚举，过滤判定、元数据与契约字段仍由 Go 侧同一套规则生成，
+// treeDirFD 用 fd 做目录枚举，过滤判定、元数据与契约字段仍由 Go 侧同一套规则生成，
 // 保证 fd 与 go_fallback 内核的输出契约一致。fd 不在 PATH 或 CLI 不被识别时返回
 // available=false，由调用方回滚到 go_fallback 内核。
 //
@@ -59,15 +59,15 @@ func lookupFD() (string, error) {
 	return fdPath, err
 }
 
-func (svc *Service) listDirFD(ctx context.Context, root workspace.Path, opts listDirOptions) (Result, bool, error) {
+func (svc *Service) treeDirFD(ctx context.Context, root workspace.Path, opts treeOptions) ([]map[string]any, bool, []string, bool, error) {
 	fdPath, err := lookupFD()
 	if err != nil {
-		return nil, false, nil
+		return nil, false, nil, false, nil
 	}
 	// WalkDir 内核在根目录不可列举时直接失败；fd 对不可读根目录静默返回空，
 	// 必须显式探测才能保持同样的失败语义。
 	if err := probeDirReadable(root.Abs); err != nil {
-		return nil, true, fmt.Errorf("read directory %s: %w", root.Abs, err)
+		return nil, false, nil, true, fmt.Errorf("read directory %s: %w", root.Abs, err)
 	}
 
 	runCtx, cancel := context.WithTimeout(ctx, fdListTimeout)
@@ -78,10 +78,10 @@ func (svc *Service) listDirFD(ctx context.Context, root workspace.Path, opts lis
 	processcontrol.Configure(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, true, kernelExecutionError(runCtx, "fd", "directory search", err)
+		return nil, false, nil, true, kernelExecutionError(runCtx, "fd", "directory search", err)
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, true, kernelExecutionError(runCtx, "fd", "directory search", err)
+		return nil, false, nil, true, kernelExecutionError(runCtx, "fd", "directory search", err)
 	}
 
 	candidates, truncated, stoppedEarly, skippedPaths, collectErr := svc.collectDirMatchesFD(stdout, root, opts)
@@ -94,12 +94,12 @@ func (svc *Service) listDirFD(ctx context.Context, root workspace.Path, opts lis
 		var exitErr *exec.ExitError
 		// exit 2 是 clap 的参数解析失败：发行版自带的旧 fd 不认识新参数时按不可用回滚。
 		if errors.As(waitErr, &exitErr) && exitErr.ExitCode() == 2 {
-			return nil, false, nil
+			return nil, false, nil, false, nil
 		}
 		collectErr = waitErr
 	}
 	if collectErr != nil {
-		return nil, true, kernelExecutionError(runCtx, "fd", "directory search", collectErr)
+		return nil, false, nil, true, kernelExecutionError(runCtx, "fd", "directory search", collectErr)
 	}
 
 	slices.SortFunc(candidates, func(a, b fdCandidate) int { return strings.Compare(a.rel, b.rel) })
@@ -111,7 +111,7 @@ func (svc *Service) listDirFD(ctx context.Context, root workspace.Path, opts lis
 				skippedPaths = append(skippedPaths, candidate.rel)
 				continue
 			}
-			return nil, true, fmt.Errorf("inspect directory entry %s: %w", candidate.abs, err)
+			return nil, false, nil, true, fmt.Errorf("inspect directory entry %s: %w", candidate.abs, err)
 		}
 		kind := "file"
 		if info.IsDir() {
@@ -127,17 +127,10 @@ func (svc *Service) listDirFD(ctx context.Context, root workspace.Path, opts lis
 		})
 	}
 	slices.Sort(skippedPaths)
-	return Result{
-		"path":          root.Display,
-		"engine":        "fd",
-		"entries":       items,
-		"truncated":     truncated,
-		"partial":       len(skippedPaths) > 0,
-		"skipped_paths": skippedPaths,
-	}, true, nil
+	return items, truncated, skippedPaths, true, nil
 }
 
-func fdListArgs(opts listDirOptions) []string {
+func fdListArgs(opts treeOptions) []string {
 	// 输出相对于 cmd.Dir 的路径，避免 fd 规范化的绝对路径与请求目录的大小写不同。
 	args := []string{
 		"--color=never", "--print0", "--no-ignore-parent",
@@ -159,7 +152,7 @@ func fdListArgs(opts listDirOptions) []string {
 
 // collectDirMatchesFD 流式消费 fd 的 NUL 分隔输出，应用与 go_fallback 相同的过滤规则。
 // stoppedEarly 表示已拿到 max_entries+1 个匹配，调用方应终止 fd。
-func (svc *Service) collectDirMatchesFD(r io.Reader, root workspace.Path, opts listDirOptions) (candidates []fdCandidate, truncated, stoppedEarly bool, skippedPaths []string, err error) {
+func (svc *Service) collectDirMatchesFD(r io.Reader, root workspace.Path, opts treeOptions) (candidates []fdCandidate, truncated, stoppedEarly bool, skippedPaths []string, err error) {
 	var ignore *ignoreMatcher
 	if !opts.IncludeIgnored {
 		ignore = loadIgnoreMatcher(svc.ws.Root())

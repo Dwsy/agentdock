@@ -38,12 +38,12 @@ func (s *Service) readFileTest(ctx context.Context, input any) (Result, error) {
 	}
 	return s.ReadFile(ctx, request)
 }
-func (s *Service) listDirTest(ctx context.Context, input any) (Result, error) {
-	request, err := decodeFileTestRequest[ListRequest](input)
+func (s *Service) treeDirTest(ctx context.Context, input any) (Result, error) {
+	request, err := decodeFileTestRequest[TreeRequest](input)
 	if err != nil {
 		return nil, err
 	}
-	return s.ListDir(ctx, request)
+	return s.TreeDir(ctx, request)
 }
 func (s *Service) searchTextTest(ctx context.Context, input any) (Result, error) {
 	request, err := decodeFileTestRequest[SearchRequest](input)

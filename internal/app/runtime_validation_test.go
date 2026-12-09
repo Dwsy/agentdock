@@ -152,10 +152,10 @@ func TestRuntimeValidationAllowsNullInsideDynamicMCPArguments(t *testing.T) {
 	}
 }
 
-func TestRuntimeCallRejectsRemovedListDirArguments(t *testing.T) {
+func TestRuntimeCallRejectsRemovedTreeDirArguments(t *testing.T) {
 	runtime := newRuntimeValidationTestRuntime(t)
 	for _, field := range []string{"recursive", "glob", "max_results"} {
-		assertInvalidToolArguments(t, runtime, "list_dir", map[string]any{"path": ".", field: true})
+		assertInvalidToolArguments(t, runtime, "tree_dir", map[string]any{"path": ".", field: true})
 	}
 }
 

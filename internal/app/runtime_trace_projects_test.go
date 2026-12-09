@@ -43,7 +43,7 @@ func TestRuntimeTraceProjectPaths(t *testing.T) {
 		args map[string]any
 	}{
 		{"read_file", map[string]any{"path": "project/assets/sample.txt"}},
-		{"list_dir", map[string]any{"path": "project/nested"}},
+		{"tree_dir", map[string]any{"path": "project/nested"}},
 		{"search_text", map[string]any{"path": "project/nested/files/sample.txt", "query": "needle"}},
 		{"view_image", map[string]any{"path": "project/assets/sample.png"}},
 	} {

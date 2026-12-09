@@ -210,7 +210,7 @@ func projectFromTraceFields(fields tracePathFields, base, tool string) string {
 
 func traceToolPathKind(tool, action string) tracePathKind {
 	switch tool {
-	case "list_dir":
+	case "tree_dir":
 		return traceDirectoryPath
 	case "read_file", "view_image":
 		return traceFilePath

@@ -136,8 +136,8 @@ return [stdout.trim(), command_ok];`, map[string]any{"cmd": cmd})
 	}
 
 	got := run(`
-const [file, dir] = await Promise.all([tools.read_file({path: args.path}), tools.list_dir({path: '.'})]);
-console.info('files', dir.entries.some(e => e.name === args.path));
+const [file, dir] = await Promise.all([tools.read_file({path: args.path}), tools.tree_dir({path: '.'})]);
+console.info('files', dir.tree.includes(args.path));
 return {found: !!file.path, label: args.label, hostAPIs: [typeof require, typeof fetch, typeof process]};`,
 		map[string]any{"path": "notes.txt", "label": "selected"})
 	encoded, _ := json.Marshal(got)

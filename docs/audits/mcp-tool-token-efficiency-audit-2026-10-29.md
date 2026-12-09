@@ -144,6 +144,8 @@ stdout 和 stderr 分别应用 65,536 字节上限，因此默认合计可能达
 
 每个条目都包含 `name`、`path`、`type`、`size_bytes`、`modified`、`is_hidden`。默认浅层列表里 `name` 和 `path` 经常重复；不包含隐藏文件时，`is_hidden` 也经常恒为 false。建议默认返回 `path`、`type`；详细模式再返回大小和修改时间等元数据。递归模式仍须保留必要的相对路径信息。
 
+> **已实施（2026-12-08）**：该工具已更名为 `tree_dir`，默认输出改为紧凑树文本（目录带 `/`、每层 2 空格缩进），共享路径前缀只出现一次；详细元数据改为显式 `format=entries` 才返回。
+
 ### 3.5 ACP 事件
 
 **证据：** `internal/tool/acp/contract.go`、`internal/tool/acp/actions.go:384-402`、`internal/acp/types.go:13-18,346-374`

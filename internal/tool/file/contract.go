@@ -4,9 +4,14 @@ import toolcontract "github.com/uvwt/agentdock/internal/tool/contract"
 
 const (
 	ToolReadFile   = "read_file"
-	ToolListDir    = "list_dir"
+	ToolTreeDir    = "tree_dir"
 	ToolSearchText = "search_text"
 	ToolFileEdit   = "file_edit"
+
+	// TreeFormatTree 是默认输出形态：紧凑树文本，目录条目只出现一次路径前缀。
+	TreeFormatTree = "tree"
+	// TreeFormatEntries 是结构化形态：保留每条目的 size_bytes/modified，供程序化消费。
+	TreeFormatEntries = "entries"
 
 	structuredPatchGrammarDescription = ` Structured envelope format:
 *** Begin Patch
@@ -40,7 +45,7 @@ func InputSchema(name string) (map[string]any, bool) {
 		props["end_line"] = intProp("Inclusive end line.")
 		props["max_bytes"] = boundedIntProp("Maximum output bytes. Defaults to 51200 and is capped at 4194304. Output is also limited to 2000 lines by default; a larger max_bytes lifts the line limit.", 1, MaxTextOutputBytes)
 		required = []string{"path"}
-	case ToolListDir:
+	case ToolTreeDir:
 		props["path"] = stringProp(PathDescription("Host directory path. Relative paths resolve from ~/AgentDock."))
 		AddRuntimeProperties(props)
 		props["max_depth"] = boundedIntProp("Maximum traversal depth relative to path. Defaults to 1 and is capped at 20.", 1, 20)
@@ -50,6 +55,7 @@ func InputSchema(name string) (map[string]any, bool) {
 		props["entry_type"] = map[string]any{"type": "string", "description": "Return any entries, files only, or directories only. Defaults to any.", "enum": []string{"any", "file", "directory"}}
 		props["include_hidden"] = boolProp("Include hidden paths.")
 		props["include_ignored"] = boolProp("Include normally skipped or ignored paths.")
+		props["format"] = map[string]any{"type": "string", "description": "Output shape. tree (default) returns one compact tree text block; entries returns the flat structured entry array with size and modification metadata.", "enum": []string{TreeFormatTree, TreeFormatEntries}}
 	case ToolSearchText:
 		props["path"] = stringProp(PathDescription("Host path. Relative paths resolve from ~/AgentDock."))
 		AddRuntimeProperties(props)
@@ -112,12 +118,13 @@ func OutputSchema(name string) (map[string]any, bool) {
 		props["rtk_filtered"] = boolProp("Whether RTK compressed the returned content.")
 		props["rtk_level"] = stringProp("RTK read filter level applied to the content.")
 		props["rtk_saved_bytes"] = intProp("Bytes saved by the RTK filter.")
-	case ToolListDir:
+	case ToolTreeDir:
 		props["path"] = stringProp("Listed Host directory path. Relative paths resolve from ~/AgentDock.")
-		props["engine"] = stringProp("Directory listing engine used: fd or go_fallback.")
+		props["engine"] = stringProp("Directory listing engine used: fd, go_fallback or wsl_helper.")
+		props["tree"] = stringProp("Compact directory tree relative to path. One node per line, directories end with '/', indentation is two spaces per level. Present when format=tree.")
 		props["entries"] = map[string]any{
 			"type":        "array",
-			"description": "Matched directory entries. Each entry path is slash-normalized and relative to the requested path.",
+			"description": "Matched directory entries. Each entry path is slash-normalized and relative to the requested path. Present when format=entries.",
 			"items": map[string]any{
 				"type":                 "object",
 				"additionalProperties": false,
@@ -132,10 +139,12 @@ func OutputSchema(name string) (map[string]any, bool) {
 				},
 			},
 		}
+		props["entry_count"] = intProp("Number of matched entries represented in the tree or entry array.")
+		props["max_depth"] = intProp("Traversal depth that was applied. Directories below this depth were not expanded.")
 		props["truncated"] = boolProp("Whether at least one additional matching entry existed beyond max_entries.")
 		props["partial"] = boolProp("Whether unreadable descendant paths were skipped while returning readable entries.")
 		props["skipped_paths"] = stringArrayProp("Unreadable descendant paths skipped during traversal, relative to the requested path.")
-		required = []string{"path", "entries", "truncated", "partial", "skipped_paths"}
+		required = []string{"path", "engine", "entry_count", "max_depth", "truncated", "partial", "skipped_paths"}
 	case ToolSearchText:
 		props["matches"] = arrayProp("Text search matches.")
 		props["engine"] = stringProp("Search engine used: rg or go_fallback.")

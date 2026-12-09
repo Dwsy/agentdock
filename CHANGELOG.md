@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); dates u
 
 ## [Unreleased]
 
+### Changed / 变更
+
+- **`list_dir` 更名为 `tree_dir`，输出默认改为紧凑树文本**：目录列举工具的返回形态从「每个条目一个 JSON 对象（name/path/type/size_bytes/modified/is_hidden）」改成「一整块树文本」——每行一个节点，目录以 `/` 结尾，每层缩进 2 个空格。同一份目录在实测里体积降到原来的 15% 左右（`internal/tool/file` 65 条目：10124B → 1488B；`internal` 200 条目：32153B → 4807B），因为共享的路径前缀在树形结构里只出现一次。工具名同步改为 `tree_dir`（旧名不再注册），`internal/tool/file` 的 `ListRequest`/`ListDir` 改名为 `TreeRequest`/`TreeDir`，`list_dir_fd*.go` 等文件同步改名。入参新增可选 `format`：`tree`（默认）返回树文本，`entries` 返回原来的结构化条目数组（含 size_bytes/modified），两者互斥不会重复付 token；输出新增 `entry_count` 与 `max_depth`（回传实际遍历深度，避免调用方把「深度截断」误读成「目录是空的」）。目录专属的元数据（大小、修改时间）默认不再返回，需要时显式要 `format=entries`。macOS 调用追踪卡片改为渲染树文本（按行分页，与 read_file 代码块同一套「加载更多」交互），旧 `list_dir` 历史 trace 仍按结构化形态渲染。
+
 ### Added / 新增
 
 - **`bash` / `file_edit` / `run_code` 新增可选入参 `intent`，让模型说明「为什么调这个工具」**：schema 上限 280 字符（`toolcontract.IntentMaxLength`），只在这三个会被人审阅的高价值工具上公开；不传完全不影响调用，传了则按通用脱敏规则清洗后存入 trace 记录的新字段 `intent`（记录时按 rune 再兜一次 `IntentMaxChars`，兼容已落盘的旧数据）。`intent` 属索引信息而不属正文，因此 `Summary()` 投影保留它，列表接口不拉详情也能显示；同时参与 trace 自由文本搜索，并作为 CSV 导出的末尾追加列。Web 控制台调用追踪的列表行以两行限高渲染、详情页顶部单独成条，**只在 Web 控制台呈现**，macOS / Windows 原生界面不改。改动覆盖三处请求结构（`command.ExecRequest` / `file.EditRequest` / `coderun.Request`）与契约测试，新增 `internal/observability/trace_intent_test.go`、`internal/app/runtime_trace_intent_test.go`。

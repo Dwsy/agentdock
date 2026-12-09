@@ -51,7 +51,7 @@ test('Web 摘要按 ID 给多种工具分组，缺少路径的图片仍未分类
   const records = [
     rec({ id: 1, tool: 'view_image' }),
     rec({ id: 2, tool: 'read_file' }),
-    rec({ id: 3, tool: 'list_dir' }),
+    rec({ id: 3, tool: 'tree_dir' }),
     rec({ id: 4, tool: 'view_image' }),
     rec({ id: 5, command: { workdir: '/w/repo/sub' } }),
   ];

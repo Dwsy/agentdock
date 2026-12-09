@@ -83,7 +83,7 @@ func (svc *Service) ReadFile(ctx context.Context, request ReadRequest) (Result, 
 	return addFileRuntimeResult(result, selection), nil
 }
 
-type listDirOptions struct {
+type treeOptions struct {
 	MaxDepth        int
 	MaxEntries      int
 	Patterns        []string
@@ -91,9 +91,10 @@ type listDirOptions struct {
 	EntryType       string
 	IncludeHidden   bool
 	IncludeIgnored  bool
+	Format          string
 }
 
-func parseListDirOptions(request ListRequest) (listDirOptions, error) {
+func parseTreeOptions(request TreeRequest) (treeOptions, error) {
 	patterns := append([]string(nil), request.Patterns...)
 	if len(patterns) == 0 {
 		patterns = []string{"**/*"}
@@ -105,9 +106,18 @@ func parseListDirOptions(request ListRequest) (listDirOptions, error) {
 	switch entryType {
 	case "any", "file", "directory":
 	default:
-		return listDirOptions{}, toolError("INVALID_ARGUMENT", "entry_type must be any, file, or directory", "validation")
+		return treeOptions{}, toolError("INVALID_ARGUMENT", "entry_type must be any, file, or directory", "validation")
 	}
-	return listDirOptions{
+	format := request.Format
+	if format == "" {
+		format = TreeFormatTree
+	}
+	switch format {
+	case TreeFormatTree, TreeFormatEntries:
+	default:
+		return treeOptions{}, toolError("INVALID_ARGUMENT", "format must be tree or entries", "validation")
+	}
+	return treeOptions{
 		MaxDepth:        boundedInt(intValue(request.MaxDepth, 1), 1, 1, 20),
 		MaxEntries:      boundedInt(intValue(request.MaxEntries, 200), 200, 1, 5000),
 		Patterns:        patterns,
@@ -115,20 +125,21 @@ func parseListDirOptions(request ListRequest) (listDirOptions, error) {
 		EntryType:       entryType,
 		IncludeHidden:   request.IncludeHidden,
 		IncludeIgnored:  request.IncludeIgnored,
+		Format:          format,
 	}, nil
 }
 
-func (svc *Service) ListDir(ctx context.Context, request ListRequest) (Result, error) {
+func (svc *Service) TreeDir(ctx context.Context, request TreeRequest) (Result, error) {
 	selection, err := selectFileRuntime(request.RuntimeOptions)
 	if err != nil {
 		return nil, err
 	}
-	opts, err := parseListDirOptions(request)
+	opts, err := parseTreeOptions(request)
 	if err != nil {
 		return nil, err
 	}
 	if selection.isWSL() {
-		return svc.listDirWSL(ctx, request, selection, opts)
+		return svc.treeDirWSL(ctx, request, selection, opts)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -147,18 +158,47 @@ func (svc *Service) ListDir(ctx context.Context, request ListRequest) (Result, e
 		return nil, err
 	}
 	if !rootInfo.IsDir() {
-		return nil, toolError("NOT_A_DIRECTORY", "list_dir path is not a directory", "validation")
+		return nil, toolError("NOT_A_DIRECTORY", "tree_dir path is not a directory", "validation")
 	}
 
-	if result, available, err := svc.listDirFD(ctx, root, opts); available {
-		return addFileRuntimeResult(result, selection), err
+	if entries, truncated, skipped, available, err := svc.treeDirFD(ctx, root, opts); available {
+		return addFileRuntimeResult(treeResult(root.Display, "fd", entries, truncated, skipped, opts.Format, opts.MaxDepth), selection), err
 	}
-	result, err := svc.listDirGo(ctx, root, opts)
-	return addFileRuntimeResult(result, selection), err
+	entries, truncated, skipped, err := svc.treeDirGo(ctx, root, opts)
+	if err != nil {
+		return nil, err
+	}
+	return addFileRuntimeResult(treeResult(root.Display, "go_fallback", entries, truncated, skipped, opts.Format, opts.MaxDepth), selection), nil
 }
 
-// listDirGo 是 list_dir 的 Go 回退内核，也是 fd 不可用时的回滚路径。
-func (svc *Service) listDirGo(ctx context.Context, root workspace.Path, opts listDirOptions) (Result, error) {
+// treeResult 组装 tree_dir 的输出。tree 形态只回紧凑树文本，entries 形态回结构化数组，
+// 两者互斥：同一份数据不重复付两次 token。
+//
+// max_depth 一并回传：树里的目录节点只在遍历到的那一层展开，调用方看到
+// 「目录名下面没有子节点」时需要知道是深度截断还是目录本来就是空的。
+func treeResult(displayPath, engine string, entries []map[string]any, truncated bool, skipped []string, format string, maxDepth int) Result {
+	if skipped == nil {
+		skipped = []string{}
+	}
+	result := Result{
+		"path":          displayPath,
+		"engine":        engine,
+		"entry_count":   len(entries),
+		"max_depth":     maxDepth,
+		"truncated":     truncated,
+		"partial":       len(skipped) > 0,
+		"skipped_paths": skipped,
+	}
+	if format == TreeFormatEntries {
+		result["entries"] = entries
+		return result
+	}
+	result["tree"] = renderTree(entries)
+	return result
+}
+
+// treeDirGo 是 tree_dir 的 Go 回退内核，也是 fd 不可用时的回滚路径。
+func (svc *Service) treeDirGo(ctx context.Context, root workspace.Path, opts treeOptions) ([]map[string]any, bool, []string, error) {
 	ignore := loadIgnoreMatcher(svc.ws.Root())
 
 	items := make([]map[string]any, 0, min(opts.MaxEntries, 200))
@@ -258,18 +298,11 @@ func (svc *Service) listDirGo(ctx context.Context, root workspace.Path, opts lis
 		return nil
 	})
 	if walkErr != nil {
-		return nil, walkErr
+		return nil, false, nil, walkErr
 	}
 
 	sort.Slice(items, func(i, j int) bool { return fmt.Sprint(items[i]["path"]) < fmt.Sprint(items[j]["path"]) })
-	return Result{
-		"path":          root.Display,
-		"engine":        "go_fallback",
-		"entries":       items,
-		"truncated":     truncated,
-		"partial":       len(skippedPaths) > 0,
-		"skipped_paths": skippedPaths,
-	}, nil
+	return items, truncated, skippedPaths, nil
 }
 
 func hiddenRelativePath(rel string) bool {

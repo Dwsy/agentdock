@@ -15,8 +15,8 @@ type ReadRequest struct {
 	MaxBytes  *int   `json:"max_bytes,omitempty"`
 }
 
-// ListRequest 是 list_dir 进入文件核心后的稳定输入契约。
-type ListRequest struct {
+// TreeRequest 是 tree_dir 进入文件核心后的稳定输入契约。
+type TreeRequest struct {
 	RuntimeOptions
 	Path            string   `json:"path,omitempty"`
 	MaxDepth        *int     `json:"max_depth,omitempty"`
@@ -26,6 +26,7 @@ type ListRequest struct {
 	EntryType       string   `json:"entry_type,omitempty"`
 	IncludeHidden   bool     `json:"include_hidden,omitempty"`
 	IncludeIgnored  bool     `json:"include_ignored,omitempty"`
+	Format          string   `json:"format,omitempty"`
 }
 
 // SearchRequest 是 search_text 进入文件核心后的稳定输入契约。

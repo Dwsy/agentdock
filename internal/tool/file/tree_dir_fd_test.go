@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestListDirFDEngineListsFilteredEntries(t *testing.T) {
+func TestTreeDirFDEngineListsFilteredEntries(t *testing.T) {
 	if _, err := exec.LookPath("fd"); err != nil {
 		t.Skip("fd is not installed")
 	}
@@ -29,9 +29,9 @@ func TestListDirFDEngineListsFilteredEntries(t *testing.T) {
 		}
 	}
 
-	result, err := service.listDirTest(context.Background(), map[string]any{"path": ".", "max_depth": 2, "max_entries": 100})
+	result, err := service.treeDirTest(context.Background(), map[string]any{"path": ".", "max_depth": 2, "max_entries": 100, "format": "entries"})
 	if err != nil {
-		t.Fatalf("list_dir error = %v", err)
+		t.Fatalf("tree_dir error = %v", err)
 	}
 	if result["engine"] != "fd" {
 		t.Fatalf("engine = %#v, want fd", result["engine"])
@@ -50,7 +50,7 @@ func TestListDirFDEngineListsFilteredEntries(t *testing.T) {
 	}
 }
 
-func TestListDirFDHandlesDifferentlyCasedRoot(t *testing.T) {
+func TestTreeDirFDHandlesDifferentlyCasedRoot(t *testing.T) {
 	if _, err := exec.LookPath("fd"); err != nil {
 		t.Skip("fd is not installed")
 	}
@@ -68,17 +68,32 @@ func TestListDirFDHandlesDifferentlyCasedRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := service.ListDir(t.Context(), ListRequest{Path: "mixedcase"})
+	result, err := service.TreeDir(t.Context(), TreeRequest{Path: "mixedcase", Format: TreeFormatEntries})
 	if err != nil {
 		t.Fatal(err)
 	}
 	entries := result["entries"].([]map[string]any)
 	if result["engine"] != "fd" || len(entries) != 1 || entries[0]["path"] != "visible.txt" {
-		t.Fatalf("list_dir returned engine %v and entries %v, want fd and visible.txt", result["engine"], entries)
+		t.Fatalf("tree_dir returned engine %v and entries %v, want fd and visible.txt", result["engine"], entries)
 	}
 }
 
-func TestListDirGoReportsFallbackEngine(t *testing.T) {
+func TestTreeDirReportsListingEngine(t *testing.T) {
+	service, root := newFileTestService(t)
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := service.treeDirTest(context.Background(), map[string]any{"path": "."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine, _ := result["engine"].(string)
+	if engine != "fd" && engine != "go_fallback" {
+		t.Fatalf("engine = %#v, want fd or go_fallback", result["engine"])
+	}
+}
+
+func TestTreeDirGoKernelKeepsPatternAndLimitSemantics(t *testing.T) {
 	service, root := newFileTestService(t)
 	for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(name), 0o600); err != nil {
@@ -91,13 +106,13 @@ func TestListDirGoReportsFallbackEngine(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "sub", "d.txt"), []byte("d"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	request := ListRequest{Path: ".", EntryType: "file", Patterns: []string{"*.txt"}}
+	request := TreeRequest{Path: ".", EntryType: "file", Patterns: []string{"*.txt"}}
 	depth := 2
 	request.MaxDepth = &depth
 	maxEntries := 3
 	request.MaxEntries = &maxEntries
 
-	opts, err := parseListDirOptions(request)
+	opts, err := parseTreeOptions(request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,28 +122,24 @@ func TestListDirGoReportsFallbackEngine(t *testing.T) {
 	}
 
 	// *.txt 单段语义不该匹配 sub/d.txt；这是回滚内核也必须保持的过滤契约。
-	exact, err := service.listDirGo(context.Background(), path, opts)
+	exact, truncated, _, err := service.treeDirGo(context.Background(), path, opts)
 	if err != nil {
-		t.Fatalf("listDirGo error = %v", err)
+		t.Fatalf("treeDirGo error = %v", err)
 	}
-	if exact["engine"] != "go_fallback" {
-		t.Fatalf("engine = %#v, want go_fallback", exact["engine"])
-	}
-	entries := exact["entries"].([]map[string]any)
-	if exact["truncated"] != false || len(entries) != 3 || entries[0]["path"] != "a.txt" || entries[2]["path"] != "c.txt" {
-		t.Fatalf("exact result = %#v, want a.txt..c.txt untruncated", exact)
+	if truncated != false || len(exact) != 3 || exact[0]["path"] != "a.txt" || exact[2]["path"] != "c.txt" {
+		t.Fatalf("exact entries = %#v (truncated=%v), want a.txt..c.txt untruncated", exact, truncated)
 	}
 
 	*request.MaxEntries = 2
-	overflowOpts, err := parseListDirOptions(request)
+	overflowOpts, err := parseTreeOptions(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	overflow, err := service.listDirGo(context.Background(), path, overflowOpts)
+	overflow, truncated, _, err := service.treeDirGo(context.Background(), path, overflowOpts)
 	if err != nil {
-		t.Fatalf("listDirGo error = %v", err)
+		t.Fatalf("treeDirGo error = %v", err)
 	}
-	if overflow["truncated"] != true || len(overflow["entries"].([]map[string]any)) != 2 {
-		t.Fatalf("overflow result = %#v, want two entries and truncated=true", overflow)
+	if truncated != true || len(overflow) != 2 {
+		t.Fatalf("overflow entries = %#v (truncated=%v), want two entries and truncated=true", overflow, truncated)
 	}
 }

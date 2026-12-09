@@ -8,17 +8,17 @@ import (
 	"testing"
 )
 
-func TestListDirHonorsCanceledContext(t *testing.T) {
+func TestTreeDirHonorsCanceledContext(t *testing.T) {
 	runtime, _ := newFileTestService(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := runtime.listDirTest(ctx, map[string]any{"path": "."})
+	_, err := runtime.treeDirTest(ctx, map[string]any{"path": "."})
 	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("list_dir error = %v, want context.Canceled", err)
+		t.Fatalf("tree_dir error = %v, want context.Canceled", err)
 	}
 }
 
-func TestListDirAppliesDepthAndHiddenRules(t *testing.T) {
+func TestTreeDirAppliesDepthAndHiddenRules(t *testing.T) {
 	runtime, root := newFileTestService(t)
 	for path, content := range map[string]string{
 		"visible.txt":          "visible",
@@ -35,11 +35,11 @@ func TestListDirAppliesDepthAndHiddenRules(t *testing.T) {
 		}
 	}
 
-	result, err := runtime.listDirTest(context.Background(), map[string]any{
-		"path": ".", "max_depth": 2, "max_entries": 100,
+	result, err := runtime.treeDirTest(context.Background(), map[string]any{
+		"path": ".", "max_depth": 2, "max_entries": 100, "format": "entries",
 	})
 	if err != nil {
-		t.Fatalf("list_dir error = %v", err)
+		t.Fatalf("tree_dir error = %v", err)
 	}
 	entries, ok := result["entries"].([]map[string]any)
 	if !ok {
@@ -59,7 +59,7 @@ func TestListDirAppliesDepthAndHiddenRules(t *testing.T) {
 	}
 }
 
-func TestListDirPatternsAreRelativeToRequestedPath(t *testing.T) {
+func TestTreeDirPatternsAreRelativeToRequestedPath(t *testing.T) {
 	runtime, root := newFileTestService(t)
 	for path, content := range map[string]string{
 		"src/root.go":          "package root\n",
@@ -78,8 +78,8 @@ func TestListDirPatternsAreRelativeToRequestedPath(t *testing.T) {
 
 	list := func(pattern string) []map[string]any {
 		t.Helper()
-		result, err := runtime.listDirTest(context.Background(), map[string]any{
-			"path": "src", "max_depth": 2, "entry_type": "file", "patterns": []string{pattern},
+		result, err := runtime.treeDirTest(context.Background(), map[string]any{
+			"path": "src", "max_depth": 2, "entry_type": "file", "patterns": []string{pattern}, "format": "entries",
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -101,7 +101,7 @@ func TestListDirPatternsAreRelativeToRequestedPath(t *testing.T) {
 	}
 }
 
-func TestListDirNestedPathKeepsWorkspaceRootIgnoreRules(t *testing.T) {
+func TestTreeDirNestedPathKeepsWorkspaceRootIgnoreRules(t *testing.T) {
 	runtime, root := newFileTestService(t)
 	for path, content := range map[string]string{
 		"src/keep.txt":           "keep",
@@ -121,8 +121,8 @@ func TestListDirNestedPathKeepsWorkspaceRootIgnoreRules(t *testing.T) {
 
 	list := func(includeIgnored bool) map[string]bool {
 		t.Helper()
-		result, err := runtime.listDirTest(context.Background(), map[string]any{
-			"path": "src", "max_depth": 2, "include_ignored": includeIgnored,
+		result, err := runtime.treeDirTest(context.Background(), map[string]any{
+			"path": "src", "max_depth": 2, "include_ignored": includeIgnored, "format": "entries",
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -144,16 +144,16 @@ func TestListDirNestedPathKeepsWorkspaceRootIgnoreRules(t *testing.T) {
 	}
 }
 
-func TestListDirTruncatedRequiresAdditionalMatchingEntry(t *testing.T) {
+func TestTreeDirTruncatedRequiresAdditionalMatchingEntry(t *testing.T) {
 	runtime, root := newFileTestService(t)
 	for _, name := range []string{"a.txt", "b.txt"} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(name), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	args := map[string]any{"path": ".", "entry_type": "file", "patterns": []string{"*.txt"}, "max_entries": 2}
+	args := map[string]any{"path": ".", "entry_type": "file", "patterns": []string{"*.txt"}, "max_entries": 2, "format": "entries"}
 
-	exact, err := runtime.listDirTest(context.Background(), args)
+	exact, err := runtime.treeDirTest(context.Background(), args)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestListDirTruncatedRequiresAdditionalMatchingEntry(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "c.txt"), []byte("c"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	overflow, err := runtime.listDirTest(context.Background(), args)
+	overflow, err := runtime.treeDirTest(context.Background(), args)
 	if err != nil {
 		t.Fatal(err)
 	}

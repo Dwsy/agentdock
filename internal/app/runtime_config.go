@@ -68,6 +68,12 @@ func init() {
 
 var errConfigUnsupported = errors.New("配置管理需要桌面运行目录（AGENTDOCK_RUNTIME_ROOT）")
 
+// hotReloadConfigKeys 列出支持热切换的配置项：它们的进程值与 env 文件值
+// 本来就可能不同（用户可在运行时开关并持久化），不能算「待重启才生效」。
+var hotReloadConfigKeys = map[string]bool{
+	"AGENTDOCK_MANUAL_LLM_ENABLED": true,
+}
+
 func configRuntimeRoot() (string, error) {
 	root := strings.TrimSpace(os.Getenv("AGENTDOCK_RUNTIME_ROOT"))
 	if root == "" {
@@ -132,11 +138,23 @@ func (r *Runtime) RuntimeConfig() Result {
 	}
 	_, rootErr := configRuntimeRoot()
 	configFile, fileErr := configEnvFilePath()
+
+	// 回显以 env 文件为准，而不是进程启动时的快照 r.cfg。
+	// 配置保存只写 env 文件，Core 要重启才会重新读取；继续回显旧快照会让用户
+	// 看到「保存了但值没变」，误以为保存失败。
+	pending := []string{}
+	if fileErr == nil {
+		if stored, err := envstore.ParseFile(configFile); err == nil {
+			values, pending = mergeStoredConfigValues(values, stored)
+		}
+	}
+
 	return Result{
 		"ok":          true,
 		"source":      runtimeAPISource,
 		"values":      values,
 		"keys":        editableConfigKeys,
+		"pending":     pending,
 		"restartable": rootErr == nil,
 		"config_file": func() string {
 			if fileErr == nil {
@@ -144,8 +162,46 @@ func (r *Runtime) RuntimeConfig() Result {
 			}
 			return ""
 		}(),
-		"restart_hint": "配置保存在 agentdock.env，重启 Core 后生效。",
+		"restart_hint": restartHint(len(pending)),
 	}
+}
+
+// restartHint 区分「有改动待重启」和「全部已生效」两种状态。
+func restartHint(pendingCount int) string {
+	if pendingCount == 0 {
+		return "配置保存在 agentdock.env，重启 Core 后生效。当前所有配置均已生效。"
+	}
+	return fmt.Sprintf("配置保存在 agentdock.env，重启 Core 后生效。有 %d 项已保存但尚未生效。", pendingCount)
+}
+
+// mergeStoredConfigValues 把 env 文件里的值覆盖到回显值上，并返回待生效的键。
+//
+// effective 是进程启动时的快照，stored 是配置文件里的当前值。两者不一致说明
+// 配置已落盘但运行中的 Core 还没重新读取——回显要显示 stored（用户刚保存的），
+// 而不是 effective（旧的），否则用户刷新页面会看到「保存没反应」。
+func mergeStoredConfigValues(effective map[string]string, stored map[string]string) (map[string]string, []string) {
+	values := make(map[string]string, len(effective))
+	for key, value := range effective {
+		values[key] = value
+	}
+	pending := []string{}
+	for _, key := range editableConfigKeys {
+		storedValue, ok := stored[key]
+		if !ok {
+			continue
+		}
+		if storedValue == effective[key] {
+			continue
+		}
+		values[key] = storedValue
+		// 热切换项的进程值与 env 值本来就可以不同（用户可手动开关并持久化），
+		// 不算「待重启才生效」。
+		if hotReloadConfigKeys[key] {
+			continue
+		}
+		pending = append(pending, key)
+	}
+	return values, pending
 }
 
 func validateConfigUpdate(key, value string) error {

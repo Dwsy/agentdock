@@ -658,6 +658,8 @@ export type AppConfig = {
   source: string;
   values: Record<string, string>;
   keys: string[];
+  /** 已落盘但尚未生效的配置键（需重启 Core 才生效） */
+  pending?: string[];
   restartable: boolean;
   config_file: string;
   restart_hint: string;

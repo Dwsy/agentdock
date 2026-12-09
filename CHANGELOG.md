@@ -19,6 +19,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); dates u
 
 ### Fixed / 修复
 
+- **配置页回显改为读 `agentdock.env` 文件，不再显示 Core 启动时的旧快照**：配置保存只写文件，Core 要重启才重新读取；回显却取 `r.cfg`（进程启动快照），于是保存后刷新页面看到的还是旧值——用户以为保存失败，实际文件已经改对了（例如把「磁盘追踪保留天数」改成 30、「磁盘追踪归档天数」改成 0，文件已写入，页面却仍显示相反的旧值）。现在回显以文件为准，同时新增 `pending` 字段列出「已落盘但尚未生效」的键：Web 控制台在顶部显示待生效项汇总，每个字段旁挂「待重启生效」标记，`restart_hint` 也会区分「全部已生效」与「有 N 项尚未生效」。热切换项（`AGENTDOCK_MANUAL_LLM_ENABLED`）的进程值与文件值本就可能不同，不计入待生效。
+
 - **macOS Core 的 launchd `ProcessType` 由 `Background` 改为 `Interactive`，修复经 AgentDock 跑的本地构建比终端慢一个数量级**：`ProcessType=Background` 会让 launchd 给 job 及其整棵子进程树打上 `PRIO_DARWIN_BG`（`PRI=4`），只会被调度到 E-core 且磁盘 I/O 走 `IOPOL_THROTTLE`。在 M3 Max 上同一份纯 CPU 负载从 101ms 劣化到 575ms（5.7×），64 MiB 落盘从 21ms 劣化到 51ms；连锁后果是 Gradle 的 `KotlinCompileDaemon` 启动过慢、4 次 RMI 重试超时后退回无 daemon 单线程编译，`assembleAppDevDebug` 从 1m03s 变成 10 分钟超时。实测 `Adaptive` 在 CPU 争抢下更差（比 `Interactive` 慢 30×），缺省 Standard（`PRI=20`）也慢 4.7×，因此只有 `Interactive`（`PRI=31`，与终端同级）可用。CLI 安装器（`internal/installer/units.go`）的 Core LaunchAgent 此前缺省为 Standard，同步显式声明 `Interactive`；`com.uvwt.agentdock.tunnel` 只做本地转发、不跑构建，保持 `Background` 不动。
 
 ### Changed / 变更

@@ -78,11 +78,24 @@ const FIELDS: { group: string; icon: any; fields: Field[] }[] = [
   { group: '可观测性', icon: FileClock, fields: OBSERVABILITY_FIELDS },
 ];
 
-function FieldRow({ field, value, onChange }: { field: Field; value: string; onChange: (v: string) => void }) {
+function FieldRow({ field, value, onChange, pending }: {
+  field: Field;
+  value: string;
+  onChange: (v: string) => void;
+  /** 该项已保存但尚未生效（需重启 Core） */
+  pending?: boolean;
+}) {
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border/50 bg-card/40 px-3 py-2.5">
       <div className="min-w-0 flex-1">
-        <div className="text-xs font-medium">{field.label}</div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-xs font-medium">{field.label}</span>
+          {pending && (
+            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-500" title="已保存到配置文件，重启 Core 后生效">
+              待重启生效
+            </span>
+          )}
+        </div>
         {field.hint && <div className="mt-0.5 text-[11px] text-muted-foreground">{field.hint}</div>}
         <div className="mt-0.5 font-mono text-[10px] text-muted-foreground/60">{field.key}</div>
       </div>
@@ -178,6 +191,13 @@ function RuntimeConfig() {
     return Object.keys(draft).filter((k) => draft[k] !== config.values[k]);
   }, [config, draft]);
 
+  // 已落盘但尚未生效的项（需重启 Core）。保存成功后这些项的值已经进了配置文件，
+  // 但运行中的 Core 仍用旧值，所以要把「待重启生效」显式标出来。
+  const pendingKeys = useMemo(
+    () => new Set(config?.pending ?? []),
+    [config],
+  );
+
   const setField = (key: string, value: string) => setDraft((d) => ({ ...d, [key]: value }));
 
   const save = async () => {
@@ -198,8 +218,12 @@ function RuntimeConfig() {
     try {
       const r = await api.configUpdate(updates);
       setMsg({ type: 'ok', text: `已保存 ${r.updated} 项。${r.hint}` });
-      // 回显以新值为准（进程内配置要重启才变，但文件已保存）
-      setConfig((c) => (c ? { ...c, values: { ...c.values, ...updates } } : c));
+      // 回显以新值为准（进程内配置要重启才变，但文件已保存）。
+      // 同时把刚保存的项标为「待重启生效」——否则用户保存后刷新又看到旧值，
+      // 会以为保存失败。
+      setConfig((c) => (c
+        ? { ...c, values: { ...c.values, ...updates }, pending: [...new Set([...(c.pending ?? []), ...Object.keys(updates)])] }
+        : c));
     } catch (e: any) {
       setMsg({ type: 'err', text: `保存失败：${e?.message || e}` });
     } finally {
@@ -271,6 +295,15 @@ function RuntimeConfig() {
             <AlertTriangle size={13} /> 当前 Core 不是由 launchd 管理，自动重启不可用；保存后请手动重启 Core 生效。
           </div>
         )}
+        {pendingKeys.size > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-500">
+            <AlertTriangle size={13} />
+            <span>
+              有 {pendingKeys.size} 项已保存到配置文件，但运行中的 Core 仍在用旧值，重启 Core 后才生效。
+            </span>
+            <span className="font-mono text-[11px] text-amber-500/80">{[...pendingKeys].join('、')}</span>
+          </div>
+        )}
       </Panel>
 
       <div className="grid gap-5 lg:grid-cols-2">
@@ -279,7 +312,13 @@ function RuntimeConfig() {
             <SectionTitle icon={group.icon} title={group.group} hint={`${group.fields.length} 项`} />
             <div className="space-y-2">
               {group.fields.map((f) => (
-                <FieldRow key={f.key} field={f} value={draft[f.key] ?? ''} onChange={(v) => setField(f.key, v)} />
+                <FieldRow
+                  key={f.key}
+                  field={f}
+                  value={draft[f.key] ?? ''}
+                  onChange={(v) => setField(f.key, v)}
+                  pending={pendingKeys.has(f.key)}
+                />
               ))}
             </div>
           </Panel>

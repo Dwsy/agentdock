@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,20 +40,22 @@ import (
 type Result = toolcore.Result
 
 type Runtime struct {
-	cfg               config.Config
-	toolNames         []string
-	toolValidators    map[string]*toolcontract.InputValidator
-	toolProfiles      *toolProfileStore
-	ws                *workspace.Workspace
-	skills            *toolskill.Service
-	command           *toolcommand.Service
-	files             *toolfile.Service
-	dynamicMCP        *toolmcp.Service
-	plugins           *toolplugin.Service
-	media             *toolmedia.Service
-	browser           *toolbrowser.Service
-	recall            *toolrecall.Service
-	taskTools         *tooltask.Service
+	cfg            config.Config
+	toolNames      []string
+	toolValidators map[string]*toolcontract.InputValidator
+	toolProfiles   *toolProfileStore
+	ws             *workspace.Workspace
+	skills         *toolskill.Service
+	command        *toolcommand.Service
+	files          *toolfile.Service
+	dynamicMCP     *toolmcp.Service
+	plugins        *toolplugin.Service
+	media          *toolmedia.Service
+	browser        *toolbrowser.Service
+	recall         *toolrecall.Service
+	taskTools      *tooltask.Service
+	// taskPaths 是任务 → 改过的文件 / 命令目录索引，供按文件路径反查任务。
+	taskPaths         *taskstate.PathIndex
 	acp               *toolacp.Service
 	manualLLMMu       sync.RWMutex
 	manualLLMEnabled  bool
@@ -114,6 +117,15 @@ func NewRuntime(cfg config.Config) (*Runtime, error) {
 		_ = mcpClients.Close()
 		return nil, err
 	}
+	// 任务→路径索引让「按文件路径找任务」不依赖逐条解压 trace 归档。索引建
+	// 不起来（比如 home 只读）时降级为只匹配 project，不阻断 Core 启动。
+	taskPaths, pathErr := taskstate.OpenPathIndex(filepath.Join(cfg.AgentDockHome, "state", "task-paths.jsonl"))
+	if pathErr != nil {
+		slog.Warn("task path index unavailable", "error", pathErr)
+		taskPaths = nil
+	} else {
+		tasks.SetPathIndex(taskPaths)
+	}
 	commandCtx, commandCancel := context.WithCancel(context.Background())
 	runtime := &Runtime{
 		cfg: cfg, ws: ws, skills: skills,
@@ -121,6 +133,7 @@ func NewRuntime(cfg config.Config) (*Runtime, error) {
 		observer:   observability.NewRecorder(observability.DefaultRecentCapacity, filepath.Join(cfg.AgentDockHome, "analytics-state.json")),
 		events:     observability.NewEventBus(),
 		health:     health.NewCollector(),
+		taskPaths:  taskPaths,
 		commandCtx: commandCtx, commandCancel: commandCancel,
 	}
 	runtime.command = toolcommand.New(func() config.Config { return runtime.cfg }, ws, envs, func(ctx context.Context, skillRef string) (toolcommand.SkillLease, error) {

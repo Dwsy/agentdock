@@ -49,7 +49,7 @@ func ManageInputSchema(cfg config.Config) map[string]any {
 		"current_step_id":    stringProp("Single task step id to mark in_progress in a batch checkpoint."),
 		"status":             map[string]any{"type": "string", "description": "Action-specific status: task list filter, single-step checkpoint status, or final review status.", "enum": []string{"active", "blocked", "completed", "pending", "in_progress", "pass", "failed"}},
 		"query":              stringProp("Case-insensitive keyword filter for action=list. Matches task title, goal, summary, and project, the same fields as the Web console task search."),
-		"path":               stringProp("Case-insensitive path or project filter for action=list. Matches when the task project equals the given path, is an ancestor directory of it, is contained in it, or is the same directory name; use it to find the tasks behind a file path or a project root."),
+		"path":               stringProp("Case-insensitive path or project filter for action=list. Matches when the task project equals the given path, is an ancestor directory of it, is contained in it, or is the same directory name, and also matches files the task edited or directories it ran commands in. Use it to find the tasks behind a file path or a project root."),
 		"limit":              boundedIntProp("Maximum tasks returned by list. Defaults to 50 and is capped at 200.", 1, 200),
 		"summary":            stringProp("Current progress, blocker, resume, or final review summary."),
 		"verified":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Facts verified during final_review. Required when status=pass."},

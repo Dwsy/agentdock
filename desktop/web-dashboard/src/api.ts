@@ -220,6 +220,8 @@ export type Tasks = {
   /** 本次请求生效的条数上限；count === limit 表示可能还有更早任务未载入。 */
   limit?: number;
   count: number;
+  /** 过滤条件下服务端的命中总数（可能大于 count，表示被 limit 截断）。 */
+  matched_count?: number;
   tasks: Task[];
 };
 
@@ -1112,7 +1114,12 @@ export const api = {
     return data;
   },
   alerts: () => get<Alerts>('/alerts'),
-  tasks: (limit = 10000) => get<Tasks>(`/tasks?limit=${limit}`),
+  // q 是服务端宽搜索：关键词、project 路径与任务改过的文件路径任一命中。
+  tasks: (limit = 10000, q?: string) => {
+    const needle = (q ?? '').trim();
+    const search = needle ? `&q=${encodeURIComponent(needle)}` : '';
+    return get<Tasks>(`/tasks?limit=${limit}${search}`);
+  },
   taskDetail: (id: string) => get<TaskDetail>(`/tasks/${encodeURIComponent(id)}`),
   taskActivity: (id: string) => get<TaskActivity>(`/tasks/${encodeURIComponent(id)}/activity`),
   traces: (options: TraceQueryOptions = {}, signal?: AbortSignal) => {

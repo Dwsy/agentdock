@@ -11,6 +11,7 @@ import (
 	"github.com/uvwt/agentdock/internal/mcp/oauthclient"
 	"github.com/uvwt/agentdock/internal/observability"
 	"github.com/uvwt/agentdock/internal/publicartifacts"
+	"github.com/uvwt/agentdock/internal/taskstate"
 )
 
 // Runtime 定义 Runtime API 路由真正需要的应用能力。
@@ -182,6 +183,12 @@ type ContextOverviewRuntime interface {
 
 type ContextTasksRuntime interface {
 	RuntimeTasksContext(context.Context, string, int) (app.Result, error)
+}
+
+// TaskSearchRuntime 让任务列表支持关键词 / 路径过滤。未实现时退回
+// ContextTasksRuntime 的 status + limit 行为。
+type TaskSearchRuntime interface {
+	RuntimeTaskListContext(context.Context, taskstate.ListFilter) (app.Result, error)
 }
 
 type ContextSkillsRuntime interface {

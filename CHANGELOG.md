@@ -13,6 +13,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); dates u
 
 ### Added / 新增
 
+- **任务路径索引 + 控制台服务端搜索**：`task_manage list` 的 `path` 之前只能匹配任务的 `project` 字段，「哪个任务改过这个文件」无从回答；控制台的搜索也还是把 1 万条任务拉回浏览器本地过滤。现在两头都补齐了：
+  - **任务 → 路径索引**（`internal/taskstate/path_index.go`）：每次工具调用带 `task_id` 时，把 `file_edit` 真正改动过的文件（含 move 目标，dry_run / 未改动不算）与命令执行的工作目录，按绝对路径追加到 `<AgentDockHome>/state/task-paths.jsonl`。读取类调用不入索引——它们量大且不代表任务动过文件。索引独立于 trace 开关，读取时整份加载进内存（按归一化路径→任务集合），超过 64MB 自动重写去重；同一进程内同一个 (任务, 路径) 只写一行。之所以不直接查 trace：归档按天 zstd 压缩，检索要逐条解压，本机 traces 目录已有 598MB。
+  - **两种搜索入口**：MCP 工具保持 `query` / `path` 两个精确参数（`path` 现在同时匹配 project 与索引里的文件路径）；`GET /internal/runtime/tasks` 新增 `q` 宽搜索（关键词 / 项目路径 / 文件路径任一命中）与 `matched_count`，供控制台单搜索框使用。
+  - **控制台**：任务页搜索改为 250ms 防抖 + 服务端 `q`（200 条上限），提示文案改为「搜索标题、项目或改过的文件路径」，命中数超过返回上限时显示「匹配 N 条」角标；服务端不可用时自动退回本地过滤。
+  - 已验证：隔离 home 下建任务 → `file_edit` 带 task_id → 索引落盘绝对路径 → MCP 按绝对文件路径反查命中、HTTP `q=文件名` / `q=关键词` 各命中 1 条；Playwright 实操控制台输入文件名后列表只剩该任务。
+
 - **`bash` 输出被截断且 `run_code` 可用时，截断提示改为推荐用 `run_code` 处理大输出**：此前截断提示只说「完整输出在 `full_output_path`，需要时用命令读」，模型常把外挂文件整份读回上下文，等于把刚省下的预算又花掉一遍。现在只要 `run_code` 在当前工具档案里可调用，`output_notice` 会追加一句「优先用 `run_code`：在沙箱里 `tools.bash(...)` 取这份输出，过滤或聚合后只返回需要的字段，不要把完整内容塞进上下文」。`run_code` 被工具档案关掉时不追加（不推荐一个调不动的工具）；由 `run_code` 沙箱内部发起的 `bash` 调用同样不追加（沙箱里再推荐沙箱没有意义）。判定复用 session 层的截断标记（`stdout_truncated`/`stderr_truncated`，与完整输出外挂是同一个判定），未截断的小输出完全不受影响。
 
 - **`task_manage list` 新增 `query` / `path` 搜索**：此前查询任务只有 `status` + `limit` 两个条件，模型要找某个项目或某段关键词相关的任务，只能全量拉回来自己筛（Web 控制台的搜索是前端在本机过滤，模型侧完全用不上）。现在 `task_manage {action:"list"}` 支持：① `query` 关键词，大小写不敏感匹配 title / goal / summary / project，字段口径与 Web 控制台任务搜索一致；② `path` 路径定位——任务 `project` 等于该路径、是它的祖先目录（可直接拿具体文件路径反查所属任务）、包含该定位串、或目录名与路径中某一段相同时命中；实测 678 条真实任务里用 `/Users/dengwenyu/Dev/AI/pi-session-manager/src/App.tsx` 能同时命中 `pi-session-manager`（短名）与 `/users/.../pi-session-manager`（路径）两种写法，耗时 27~143ms；③ 两者同时给出取交集，输出新增 `matched_count`（限量前命中总数），用于区分「就这么多」和「被 limit 截断」。`query` / `path` 出现在非 list 动作上直接报 `INVALID_ARGUMENT`，不静默忽略。过滤下沉到 `taskstate.ListFilter` / `ListFilteredContext`，`ListContext` 成为它的薄包装，服务层不复制匹配规则。

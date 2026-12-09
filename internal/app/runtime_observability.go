@@ -163,6 +163,11 @@ func (r *Runtime) observeToolCall(parentCtx, ctx context.Context, name string, s
 		}, sidecarDiff)
 	}
 
+	// 任务→路径索引独立于 trace 开关：关掉追踪不该让「按文件找任务」失效。
+	if r != nil {
+		r.indexTaskPaths(taskID, toolName, args, result, success)
+	}
+
 	attributes := make([]any, 0, 16)
 	attributes = append(attributes,
 		"tool", toolName,

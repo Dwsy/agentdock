@@ -21,6 +21,14 @@ type Store struct {
 	root      string
 	sem       chan struct{}
 	listCache map[string]*cachedTaskFile
+	// pathIndex 是「任务 → 改过的文件」索引，可选；未设置时按路径搜索只匹配
+	// 任务的 project 字段。
+	pathIndex *PathIndex
+}
+
+// SetPathIndex 挂上任务路径索引。必须在 Store 投入使用前调用一次。
+func (s *Store) SetPathIndex(index *PathIndex) {
+	s.pathIndex = index
 }
 
 func New(root string) (*Store, error) {

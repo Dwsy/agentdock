@@ -41,14 +41,26 @@ func (s *Service) RuntimeTasks(status string, limit int) (Result, error) {
 }
 
 func (s *Service) RuntimeTasksContext(ctx context.Context, status string, limit int) (Result, error) {
-	statusFilter := taskstate.Status(strings.ToLower(strings.TrimSpace(status)))
+	return s.RuntimeTaskListContext(ctx, taskstate.ListFilter{Status: taskstate.Status(status), Limit: limit})
+}
+
+// RuntimeTaskListContext 是 Web 控制台的任务列表接口：在 MCP 工具的两个过滤器
+// 之外多一个 Any（宽搜索），因为控制台只有一个搜索框。
+func (s *Service) RuntimeTaskListContext(ctx context.Context, filter taskstate.ListFilter) (Result, error) {
+	statusFilter := taskstate.Status(strings.ToLower(strings.TrimSpace(string(filter.Status))))
 	if statusFilter != "" && statusFilter != taskstate.StatusActive && statusFilter != taskstate.StatusBlocked && statusFilter != taskstate.StatusCompleted {
 		return nil, toolErrorDetails("INVALID_STATUS", "unsupported task status filter", "validation", map[string]any{"status": statusFilter, "allowed": []string{"active", "blocked", "completed"}})
 	}
+	if len([]rune(filter.Query)) > maxTaskListQueryRunes || len([]rune(filter.Path)) > maxTaskListPathRunes || len([]rune(filter.Any)) > maxTaskListQueryRunes {
+		return nil, toolErrorDetails("INVALID_ARGUMENT", "task search term is too long", "validation", map[string]any{"max_query": maxTaskListQueryRunes, "max_path": maxTaskListPathRunes})
+	}
+	limit := filter.Limit
 	if limit <= 0 {
 		limit = 50
 	}
-	tasks, err := s.tasks.ListContext(ctx, statusFilter, limit)
+	filter.Status = statusFilter
+	filter.Limit = limit
+	tasks, matched, err := s.tasks.ListFilteredContext(ctx, filter)
 	if err != nil {
 		return nil, taskToolError(err)
 	}
@@ -69,13 +81,14 @@ func (s *Service) RuntimeTasksContext(ctx context.Context, status string, limit 
 		items = append(items, item)
 	}
 	return Result{
-		"ok":           true,
-		"source":       "agentdock-api",
-		"action":       "list",
-		"generated_at": time.Now().UTC(),
-		"limit":        limit,
-		"tasks":        items,
-		"count":        len(items),
+		"ok":            true,
+		"source":        "agentdock-api",
+		"action":        "list",
+		"generated_at":  time.Now().UTC(),
+		"limit":         limit,
+		"tasks":         items,
+		"count":         len(items),
+		"matched_count": matched,
 	}, nil
 }
 

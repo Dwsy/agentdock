@@ -8,14 +8,18 @@ import (
 
 // ListFilter 是任务列表的过滤条件，零值表示「全部任务、默认上限」。
 //
-// Query 与 Path 同时给出时取交集，两者都做大小写不敏感匹配：
+// 多个条件同时给出时取交集，全部大小写不敏感：
 //   - Query 覆盖 title / goal / summary / project，与 Web 控制台的任务搜索同一口径；
-//   - Path 只匹配 project，规则见 matchTaskProjectPath。
+//   - Path 匹配 project（规则见 matchTaskProjectPath）或任务路径索引里的文件路径；
+//   - Any 是宽搜索：Query、Path、索引三者任一命中即可。
 type ListFilter struct {
 	Status Status
 	Query  string
 	Path   string
-	Limit  int
+	// Any 是「宽搜索」：关键词、项目路径、索引里的文件路径任一命中即可。
+	// Web 控制台只有一个搜索框，用它；模型侧用 Query / Path 精确控制。
+	Any   string
+	Limit int
 }
 
 // ListFilteredContext 返回命中过滤条件的任务，按 UpdatedAt 倒序。
@@ -34,6 +38,28 @@ func (s *Store) ListFilteredContext(ctx context.Context, filter ListFilter) ([]T
 	}
 	needle := strings.ToLower(strings.TrimSpace(filter.Query))
 	path := normalizeProjectPath(filter.Path)
+	any := strings.ToLower(strings.TrimSpace(filter.Any))
+	anyPath := normalizeProjectPath(any)
+	// 索引反查每次只做一遍：按路径或宽搜索时把所有命中的任务 ID 取出来，
+	// 扫描阶段只做集合判断。
+	var indexed map[string]struct{}
+	if s.pathIndex != nil {
+		lookup := path
+		if lookup == "" {
+			lookup = anyPath
+		}
+		if lookup != "" {
+			hits, err := s.pathIndex.TasksForPath(lookup)
+			if err != nil {
+				return nil, 0, err
+			}
+			indexed = hits
+		}
+	}
+	inIndex := func(taskID string) bool {
+		_, ok := indexed[taskID]
+		return ok
+	}
 	var matched []*Task
 	if err := s.scanTasksLocked(ctx, func(task *Task) error {
 		if filter.Status != "" && task.Status != filter.Status {
@@ -42,7 +68,12 @@ func (s *Store) ListFilteredContext(ctx context.Context, filter ListFilter) ([]T
 		if needle != "" && !taskMatchesQuery(task, needle) {
 			return nil
 		}
-		if path != "" && !matchTaskProjectPath(task.Project, path) {
+		if any != "" {
+			if !taskMatchesQuery(task, any) && !matchTaskProjectPath(task.Project, anyPath) && !inIndex(task.ID) {
+				return nil
+			}
+		}
+		if path != "" && !matchTaskProjectPath(task.Project, path) && !inIndex(task.ID) {
 			return nil
 		}
 		matched = append(matched, task)

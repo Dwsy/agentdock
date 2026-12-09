@@ -11,7 +11,7 @@ import {
   ShieldAlert,
   X,
 } from 'lucide-react';
-import type { Tasks as TasksData, Alerts as AlertsData, Task } from '../api';
+import { api, type Tasks as TasksData, type Alerts as AlertsData, type Task } from '../api';
 import { Badge, Panel, fmt, relTime } from '../ui';
 import { usePersistedState } from '../lib/usePersistedState';
 import Dropdown from '../components/Dropdown';
@@ -26,6 +26,9 @@ import {
   type StatusFilter,
   type TaskStatusKind,
 } from '../lib/taskProjects';
+
+/** 服务端搜索的返回上限，与 /internal/runtime/tasks 的 limit 上限一致。 */
+const TASK_SEARCH_LIMIT = 200;
 
 const STATUS_UI: Record<TaskStatusKind, { badge: string; dot: string }> = {
   active: { badge: 'bg-sky-500/10 text-sky-500', dot: 'bg-sky-500' },
@@ -152,8 +155,46 @@ export default function Tasks({
     onOpenTaskDetail?.(task.id);
   }, [onOpenTaskDetail]);
 
+  // 搜索走服务端：任务量上来后（本机已 678 条）本地过滤要靠一次拉全量，
+  // 而服务端还能顺带匹配「任务改过的文件路径」，这是前端拿不到的数据。
+  const [remote, setRemote] = useState<{ key: string; tasks: Task[]; matched: number } | null>(null);
+  const needle = q.trim();
+  useEffect(() => {
+    if (!needle) {
+      setRemote(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      api.tasks(TASK_SEARCH_LIMIT, needle)
+        .then((result) => {
+          if (cancelled) return;
+          setRemote({
+            key: needle,
+            tasks: Array.isArray(result.tasks) ? result.tasks : [],
+            matched: typeof result.matched_count === 'number' ? result.matched_count : result.count,
+          });
+        })
+        .catch(() => {
+          // 服务端搜索失败时退回本地过滤：输入框仍然可用，只是没有路径匹配。
+          if (!cancelled) setRemote(null);
+        });
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [needle]);
+
+  const serverSearch = needle !== '' && remote?.key === needle;
   const groups = useMemo(() => buildProjectGroups(data.tasks), [data.tasks]);
-  const scope = useMemo(() => scopeTasks(groups, { projectKey, query: q, status }), [groups, projectKey, q, status]);
+  const searchGroups = useMemo(() => buildProjectGroups(remote?.tasks ?? []), [remote]);
+  const scope = useMemo(
+    () => (serverSearch
+      ? scopeTasks(searchGroups, { projectKey, query: '', status })
+      : scopeTasks(groups, { projectKey, query: q, status })),
+    [serverSearch, searchGroups, groups, projectKey, q, status],
+  );
   const activeAlerts = alerts.alerts.filter((alert) => alert.active);
   const selectedGroup = groups.find((group) => group.key === projectKey) ?? null;
   const showProjectName = projectKey === ALL_PROJECTS;
@@ -193,6 +234,7 @@ export default function Tasks({
   const visibleLabel = scope.visible.length === scope.searched.length
     ? `${fmt.format(scope.searched.length)} 条`
     : `${fmt.format(scope.visible.length)} / ${fmt.format(scope.searched.length)} 条`;
+  const searchCapped = serverSearch && remote ? remote.matched > remote.tasks.length : false;
 
   return (
     <>
@@ -342,12 +384,20 @@ export default function Tasks({
               {selectedGroup ? <><span className="lg:hidden">任务</span><span className="hidden lg:inline">{selectedGroup.name}</span></> : '任务'}
             </h2>
             <span className="text-xs text-muted-foreground">{visibleLabel}</span>
+            {searchCapped && remote && (
+              <span
+                className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-500"
+                title={`服务端匹配 ${fmt.format(remote.matched)} 条，只返回最新 ${fmt.format(remote.tasks.length)} 条`}
+              >
+                匹配 {fmt.format(remote.matched)} 条
+              </span>
+            )}
             <div className="glass-control ml-auto flex w-full min-w-0 items-center gap-2 rounded-lg px-3 py-1.5 sm:w-72">
               <Search size={14} className="shrink-0 text-muted-foreground" />
               <input
                 value={q}
                 onChange={(event) => setQ(event.target.value)}
-                placeholder="搜索标题、摘要、目标或项目"
+                placeholder="搜索标题、项目或改过的文件路径"
                 aria-label="搜索任务"
                 className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
               />

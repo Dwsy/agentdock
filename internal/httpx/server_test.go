@@ -267,6 +267,76 @@ func TestRuntimeAPIRejectsInvalidTaskQuery(t *testing.T) {
 	}
 }
 
+// 任务列表接口的关键词 / 路径过滤：控制台只发一个 q，服务端同时匹配
+// 关键词、project 与任务路径索引。
+func TestRuntimeAPITaskListSearchesByKeywordAndPath(t *testing.T) {
+	cfg := testConfig(t)
+	runtime, err := app.NewRuntime(cfg)
+	if err != nil {
+		t.Fatalf("new runtime: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := runtime.Close(); err != nil {
+			t.Errorf("close runtime: %v", err)
+		}
+	})
+	createTask := func(title, project string) string {
+		t.Helper()
+		created, err := runtime.Call(context.Background(), "task_manage", map[string]any{
+			"action":                "create",
+			"title":                 title,
+			"goal":                  "verify task search",
+			"project":               project,
+			"completion_conditions": []string{"searchable"},
+		})
+		if err != nil {
+			t.Fatalf("create task: %v", err)
+		}
+		taskID, _ := created["task_id"].(string)
+		if taskID == "" {
+			t.Fatalf("created task missing id: %#v", created)
+		}
+		return taskID
+	}
+	orderTask := createTask("Fix order mapper", "bw-platform")
+	createTask("Unrelated work", "another-project")
+
+	handler := runtimeAPIHandler(runtime, cfg, auth.NewOAuthStore())
+	list := func(query string) map[string]any {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, newLocalRuntimeRequest(http.MethodGet, "/internal/runtime/tasks?"+query, nil))
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", recorder.Code, recorder.Body.String())
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("decode body: %v", err)
+		}
+		return payload
+	}
+
+	payload := list("q=order")
+	if payload["count"] != float64(1) || payload["matched_count"] != float64(1) {
+		t.Fatalf("q=order payload = %#v, want one match", payload)
+	}
+	tasks, _ := payload["tasks"].([]any)
+	if len(tasks) != 1 {
+		t.Fatalf("q=order tasks = %#v", payload["tasks"])
+	}
+	if item, _ := tasks[0].(map[string]any); item["id"] != orderTask {
+		t.Fatalf("q=order task = %#v, want %s", tasks[0], orderTask)
+	}
+
+	// 路径宽搜索同样走 project 匹配（bw-platform 是短名）。
+	if payload := list("q=bw-platform"); payload["count"] != float64(1) {
+		t.Fatalf("q=bw-platform payload = %#v, want one match", payload)
+	}
+	if payload := list("q=nothing-matches"); payload["count"] != float64(0) {
+		t.Fatalf("q=nothing-matches payload = %#v, want zero", payload)
+	}
+}
+
 func TestRuntimeAPIDeletesOnlySelectedTask(t *testing.T) {
 	cfg := testConfig(t)
 	runtime, err := app.NewRuntime(cfg)

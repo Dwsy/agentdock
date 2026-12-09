@@ -894,6 +894,16 @@ func Dispatch(ctx context.Context, runtime Runtime, request Request) (map[string
 		if err != nil {
 			return nil, err
 		}
+		if searchRuntime, ok := runtime.(TaskSearchRuntime); ok {
+			result, err := searchRuntime.RuntimeTaskListContext(ctx, taskstate.ListFilter{
+				Status: taskstate.Status(request.queryValue("status")),
+				Query:  request.queryValue("query"),
+				Path:   request.queryValue("path"),
+				Any:    request.queryValue("q"),
+				Limit:  limit,
+			})
+			return map[string]any(result), err
+		}
 		if ctxTasks, ok := runtime.(ContextTasksRuntime); ok {
 			result, err := ctxTasks.RuntimeTasksContext(ctx, request.queryValue("status"), limit)
 			return map[string]any(result), err

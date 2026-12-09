@@ -13,6 +13,7 @@ import (
 	"github.com/uvwt/agentdock/internal/health"
 	mcpclient "github.com/uvwt/agentdock/internal/mcp/client"
 	"github.com/uvwt/agentdock/internal/observability"
+	"github.com/uvwt/agentdock/internal/taskstate"
 	toolmcp "github.com/uvwt/agentdock/internal/tool/mcp"
 	toolplugin "github.com/uvwt/agentdock/internal/tool/plugin"
 )
@@ -254,6 +255,11 @@ func (r *Runtime) RuntimeTasks(status string, limit int) (Result, error) {
 
 func (r *Runtime) RuntimeTasksContext(ctx context.Context, status string, limit int) (Result, error) {
 	return r.taskTools.RuntimeTasksContext(ctx, status, limit)
+}
+
+// RuntimeTaskListContext 供 Web 控制台按关键词 / 路径过滤任务列表。
+func (r *Runtime) RuntimeTaskListContext(ctx context.Context, filter taskstate.ListFilter) (Result, error) {
+	return r.taskTools.RuntimeTaskListContext(ctx, filter)
 }
 
 func (r *Runtime) RuntimeTask(id string) (Result, error) {

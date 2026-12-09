@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -78,6 +79,28 @@ func TestTaskManageListSearchFiltersTasks(t *testing.T) {
 	if ids, _ := listTaskIDs(t, rt, map[string]any{"path": "/tmp/nowhere"}); len(ids) != 0 {
 		t.Fatalf("unrelated path should match nothing, got %v", ids)
 	}
+}
+
+// 按文件路径反查任务：file_edit 改动过的文件会进路径索引，project 只有短名也能命中。
+func TestTaskSearchFindsTaskByEditedFilePath(t *testing.T) {
+	rt := newTaskIDTestRuntime(t, false)
+	taskID := createTaskForSearch(t, rt, "改订单映射", "补上柜门字段", "bw-platform")
+
+	if _, err := rt.Call(context.Background(), "file_edit", map[string]any{
+		"action":  "add",
+		"path":    "OrderCommerceItemMapper.xml",
+		"content": "<mapper/>",
+		"task_id": taskID,
+	}); err != nil {
+		t.Fatalf("file_edit: %v", err)
+	}
+
+	absolute := filepath.Join(rt.cfg.AgentDockDefaultDir, "OrderCommerceItemMapper.xml")
+	ids, matched := listTaskIDs(t, rt, map[string]any{"path": absolute})
+	if matched != 1 || len(ids) != 1 || ids[0] != taskID {
+		t.Fatalf("path=%s ids=%v matched=%d, want only %s", absolute, ids, matched, taskID)
+	}
+
 }
 
 // query / path 只属于 list：其它动作带上它们要报错，而不是静默忽略。

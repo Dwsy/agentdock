@@ -41,3 +41,6 @@ __pycache__/
 # IDE
 /.idea
 .alma-snapshots
+
+# 外部代理工具的本地记忆目录，不属于本仓库源码。
+/.workbuddy/

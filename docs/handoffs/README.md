@@ -6,6 +6,7 @@
 |---|---|---|
 | [remote-access-login-task.md](remote-access-login-task.md) | 为 dashboard 做正规远程访问登录，替代 SSH 隧道 | 已实现，见 [issue](../issues/跨平台UI/20261120-Web%20控制台远程访问登录：口令换会话 Cookie，替代 SSH 隧道.md) 与 [设计说明](../dashboard-remote-access-login.md) |
 | [upstream-merge-69cc02f.md](upstream-merge-69cc02f.md) | 把上游 `#256`/`#257`/Linux pair restart 合入本地 | 已合入，`69cc02f` 在历史中，go-sdk 已升到 `v1.8.1-0.20261113120057-0fa5e8407aa3` |
+| [task-id-shortening.md](task-id-shortening.md) | 把任务 ID 从 `tsk_` + 16 位 hex 改成 62 进制短序号 | 未落地，交底已存档待接 |
 
 ## 为什么留在仓库里
 

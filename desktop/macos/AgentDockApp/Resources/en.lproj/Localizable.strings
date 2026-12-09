@@ -761,6 +761,7 @@
 "Stdout" = "Stdout";
 "Stderr" = "Stderr";
 "output truncated" = "output truncated";
+"Full output:" = "Full output:";
 "Load %d more lines" = "Load %d more lines";
 "Clear search" = "Clear search";
 "Pause auto refresh" = "Pause auto refresh";

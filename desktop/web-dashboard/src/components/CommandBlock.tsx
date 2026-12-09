@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Terminal, Copy, Check, ChevronDown, Folder, Clock3, TerminalSquare } from 'lucide-react';
+import { Terminal, Copy, Check, ChevronDown, Folder, Clock3, TerminalSquare, FileText } from 'lucide-react';
 import type { TraceRecord } from '../api';
 import { ms, bytes } from '../ui';
 import { CodeTokens, useCodeTokens } from './CodeSource';
@@ -28,6 +28,29 @@ function HighlightedBlock({ text, label, tone = 'default' }: { text: string; lab
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+/**
+ * 输出被裁剪时，完整内容外挂成文件。这里把路径显式展示出来，
+ * 否则调用方只看到截断的片段，无从知道完整输出去哪了。
+ */
+function SpilledOutputNotice({ path }: { path: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-600 dark:text-amber-400">
+      <FileText size={12} aria-hidden="true" className="shrink-0" />
+      <span className="shrink-0">输出已截断，完整内容见</span>
+      <span className="min-w-0 flex-1 truncate font-mono" title={path}>{path}</span>
+      <button
+        type="button"
+        onClick={() => { navigator.clipboard?.writeText(path); setCopied(true); setTimeout(() => setCopied(false), 1500); }}
+        className="flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 hover:bg-amber-500/20"
+        title="复制路径"
+      >
+        {copied ? <Check size={12} /> : <Copy size={12} />}
+      </button>
     </div>
   );
 }
@@ -79,6 +102,7 @@ export default function CommandBlock({ record }: { record: TraceRecord }) {
           {showStderr && <HighlightedBlock text={c.stderr} tone="error" />}
         </div>
       )}
+      {c.full_output_path && <SpilledOutputNotice path={c.full_output_path} />}
     </div>
   );
 }

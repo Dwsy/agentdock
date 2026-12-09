@@ -761,6 +761,7 @@
 "Stdout" = "标准输出";
 "Stderr" = "标准错误";
 "output truncated" = "输出已截断";
+"Full output:" = "完整输出：";
 "Load %d more lines" = "再加载 %d 行";
 "Clear search" = "清空搜索";
 "Pause auto refresh" = "暂停自动刷新";

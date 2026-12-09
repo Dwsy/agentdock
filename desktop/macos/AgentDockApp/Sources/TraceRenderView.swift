@@ -626,14 +626,16 @@ struct TraceCommandCard: View {
                     text: stdoutText,
                     totalBytes: command.stdoutBytes,
                     toolTruncated: command.stdoutTruncated,
-                    previewTruncated: full == nil ? command.stdoutPreviewTruncated : nil
+                    previewTruncated: full == nil ? command.stdoutPreviewTruncated : nil,
+                    fullOutputPath: command.fullOutputPath
                 )
                 TraceOutputSection(
                     title: L10n.text("Stderr"),
                     text: stderrText,
                     totalBytes: command.stderrBytes,
                     toolTruncated: command.stderrTruncated,
-                    previewTruncated: full == nil ? command.stderrPreviewTruncated : nil
+                    previewTruncated: full == nil ? command.stderrPreviewTruncated : nil,
+                    fullOutputPath: command.fullOutputPath
                 )
             }
         }
@@ -655,6 +657,8 @@ struct TraceOutputSection: View {
     let totalBytes: Int?
     let toolTruncated: Bool?
     let previewTruncated: Bool?
+    /// 输出超限被裁剪时，完整输出外挂文件的路径。
+    var fullOutputPath: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -682,7 +686,39 @@ struct TraceOutputSection: View {
             } else {
                 Text("—").foregroundStyle(.secondary)
             }
+            // 只给「输出已截断」加路径：预览被截断时正文仍能从详情页回读，
+            // 不需要指路。工具侧截断则完整内容只在外挂文件里。
+            if toolTruncated == true, let fullOutputPath {
+                TraceSpilledOutputNotice(path: fullOutputPath)
+            }
         }
+    }
+}
+
+/// 输出被裁剪时，把完整内容的外挂路径显式展示出来，
+/// 否则调用方只看到截断片段，无从知道完整输出去哪了。
+struct TraceSpilledOutputNotice: View {
+    let path: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "doc.text")
+                .font(.system(size: 10.5))
+                .foregroundStyle(.orange)
+            Text(L10n.text("Full output:"))
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+            Text(path)
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(path)
+            CopyButton(text: path)
+        }
+        .padding(.vertical, 3)
+        .padding(.horizontal, 6)
+        .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 5))
     }
 }
 

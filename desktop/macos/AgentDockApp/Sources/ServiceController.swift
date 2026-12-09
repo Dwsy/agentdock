@@ -467,6 +467,8 @@ struct RuntimeTraceCommand: Decodable {
     let timedOut: Bool?
     let stdoutTruncated: Bool?
     let stderrTruncated: Bool?
+    /// 输出超限被裁剪时，完整输出外挂文件的路径。
+    let fullOutputPath: String?
     let commandPreviewTruncated: Bool?
     let stdoutPreviewTruncated: Bool?
     let stderrPreviewTruncated: Bool?
@@ -488,6 +490,7 @@ struct RuntimeTraceCommand: Decodable {
         case timedOut = "timed_out"
         case stdoutTruncated = "stdout_truncated"
         case stderrTruncated = "stderr_truncated"
+        case fullOutputPath = "full_output_path"
         case commandPreviewTruncated = "command_preview_truncated"
         case stdoutPreviewTruncated = "stdout_preview_truncated"
         case stderrPreviewTruncated = "stderr_preview_truncated"

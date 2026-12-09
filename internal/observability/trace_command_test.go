@@ -377,3 +377,35 @@ func TestTracePreviewRedactsUnterminatedJSONSecret(t *testing.T) {
 		})
 	}
 }
+
+// 输出被裁剪时，完整输出的外挂路径必须进 trace：
+// 否则调用方只看到截断片段，无从知道完整内容在哪。
+func TestCommandTraceCarriesSpilledOutputPath(t *testing.T) {
+	result := map[string]any{
+		"stdout":           "tail\n",
+		"stdout_truncated": true,
+		"full_output_path": "/home/u/.agentdock/tmp/command-output-123.txt",
+		"output_notice":    "Full output: /home/u/.agentdock/tmp/command-output-123.txt.",
+	}
+
+	trace := CommandTraceFrom("exec_command", map[string]any{"cmd": "make test"}, result)
+	if trace == nil {
+		t.Fatal("exec_command must produce a command trace")
+	}
+	if trace.FullOutputPath != "/home/u/.agentdock/tmp/command-output-123.txt" {
+		t.Fatalf("full_output_path = %q, want the spilled file path", trace.FullOutputPath)
+	}
+}
+
+// 没有截断就不该凭空造出路径。
+func TestCommandTraceWithoutSpillHasNoOutputPath(t *testing.T) {
+	trace := CommandTraceFrom("exec_command", map[string]any{"cmd": "echo hi"}, map[string]any{
+		"stdout": "hi\n",
+	})
+	if trace == nil {
+		t.Fatal("exec_command must produce a command trace")
+	}
+	if trace.FullOutputPath != "" {
+		t.Fatalf("full_output_path = %q, want empty", trace.FullOutputPath)
+	}
+}

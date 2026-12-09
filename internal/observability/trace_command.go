@@ -74,6 +74,10 @@ type CommandTrace struct {
 	TimedOut                bool   `json:"timed_out,omitempty"`
 	StdoutTruncated         bool   `json:"stdout_truncated,omitempty"`
 	StderrTruncated         bool   `json:"stderr_truncated,omitempty"`
+	// FullOutputPath 指向被裁剪掉的完整输出文件（输出超限时会外挂到
+	// <AgentDockHome>/tmp/）。没有它，调用方在 50KB 截断后就失去了
+	//「完整内容在哪」的线索，只能重新跑一遍命令。
+	FullOutputPath string `json:"full_output_path,omitempty"`
 	CommandPreviewTruncated bool   `json:"command_preview_truncated,omitempty"`
 	StdoutPreviewTruncated  bool   `json:"stdout_preview_truncated,omitempty"`
 	StderrPreviewTruncated  bool   `json:"stderr_preview_truncated,omitempty"`
@@ -119,6 +123,7 @@ func CommandTraceFrom(tool string, args, result map[string]any) *CommandTrace {
 	trace.Stderr, _ = traceString(result, "stderr")
 	trace.StdoutTruncated, _ = traceBool(result, "stdout_truncated")
 	trace.StderrTruncated, _ = traceBool(result, "stderr_truncated")
+	trace.FullOutputPath, _ = traceString(result, "full_output_path")
 	trace.StdoutBytes = traceOutputBytes(result, "stdout_total_bytes", "stdout_output_bytes", trace.Stdout)
 	trace.StderrBytes = traceOutputBytes(result, "stderr_total_bytes", "stderr_output_bytes", trace.Stderr)
 	trace.Summary = traceCommandSummary(trace.Command, trace.Action)

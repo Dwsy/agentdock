@@ -354,6 +354,8 @@ export type TraceRecord = {
     timed_out?: boolean;
     stdout_truncated?: boolean;
     stderr_truncated?: boolean;
+    /** 输出超限被裁剪时，完整输出外挂文件的路径 */
+    full_output_path?: string;
     command_preview_truncated?: boolean;
     stdout_preview_truncated?: boolean;
     stderr_preview_truncated?: boolean;

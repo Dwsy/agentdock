@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { Search, ScrollText, CheckCircle2, XCircle, Clock3, Terminal, ListFilter, CheckCircle, Info, Wrench, FilePenLine, Tag, X, FolderGit2, ChevronDown, ChevronRight, ListChecks, ArrowUpRight } from 'lucide-react';
-import { api, type Traces as TracesData, type TraceRecord, type Task } from '../api';
-import { Panel, SectionTitle, fmt, ms, relTime } from '../ui';
+import { Search, ScrollText, CheckCircle2, XCircle, Clock3, Terminal, ListFilter, CheckCircle, Info, Wrench, FilePenLine, Tag, X, FolderGit2, ChevronDown, ChevronRight, ListChecks, ArrowUpRight, Diff } from 'lucide-react';
+import { api, type Traces as TracesData, type TraceRecord, type Task, type FileChange } from '../api';
+import { Panel, SectionTitle, fmt, ms, relTime, shortPath } from '../ui';
 import TraceDetail from '../components/TraceDetail';
 import CopyButton from '../components/CopyButton';
 import Dropdown from '../components/Dropdown';
@@ -9,7 +9,7 @@ import ListPagination from '../components/ListPagination';
 import { recordDateTime } from '../lib/recordTime';
 import { groupTracesByProject, type TraceProjectGroup } from '../lib/traceProjects';
 import { TRACE_PAGE_SIZE, pageTimeRange, nextBeforeId } from '../lib/tracePaging';
-import { parseTraceResult, traceFileChangeCounts } from '../lib/traceDetail';
+import { traceFileChangeCounts } from '../lib/traceDetail';
 import { traceOutcome } from '../lib/traceOutcome';
 import { usePersistedState } from '../lib/usePersistedState';
 import { moveListSelection } from '../lib/listKeyboard';
@@ -35,6 +35,27 @@ const LOCAL_UA_DIMENSION = '__local_ua';
 /** 左侧列表的两种视图：按时间平铺，或按调用路径分组。 */
 type ListMode = 'time' | 'project';
 
+/** 文件级操作 → 中文标签。列表摘要不带工具入参，动作只能从文件变更反推。 */
+const FILE_ACTION_LABELS: Record<string, string> = {
+  add: '新增',
+  create: '新增',
+  edit: '修改',
+  update: '修改',
+  replace: '替换',
+  delete: '删除',
+  move: '移动',
+  rename: '重命名',
+};
+
+/** 一次调用可能动多个文件、动作还不一样，压成一个短标签。 */
+function fileActionLabel(changes: FileChange[]): string | undefined {
+  const labels = [...new Set(changes.map((change) => FILE_ACTION_LABELS[change.action] ?? change.action).filter(Boolean))];
+  if (labels.length === 0) return undefined;
+  if (labels.length === 1) return labels[0];
+  if (labels.length === 2) return `${labels[0]}、${labels[1]}`;
+  return `${labels[0]}等 ${labels.length} 种`;
+}
+
 /** 一条调用在左侧列表里的行：两种视图共用，避免两处渲染漂移。 */
 function TraceRow({ record, project, taskTitle, fileNames, selected, onSelect }: {
   record: TraceRecord;
@@ -46,12 +67,21 @@ function TraceRow({ record, project, taskTitle, fileNames, selected, onSelect }:
 }) {
   const outcome = traceOutcome(record);
   const edits = traceFileChangeCounts(record.file_changes);
-  const names = [...new Set(fileNames)];
-  const action = record.tool === 'file_edit'
-    ? parseTraceResult<{ action?: string }>(record.arguments)?.action
-    : undefined;
+  const changes = record.file_changes ?? [];
+  const actionLabel = fileActionLabel(changes);
+  // 路径优先取文件变更里的完整相对路径：file_names 只有文件名，同名文件分不开。
+  const paths = [...new Set(changes.map((change) => change.path).filter(Boolean))];
+  const chips = paths.length > 0 ? paths : [...new Set(fileNames)];
+  // 标题优先用模型写的那句说明；没有就退回命令首行或目标路径，别让整列都是工具名。
+  const intentText = record.intent?.trim();
+  const commandText = record.command?.summary?.trim();
+  const titleFromPath = !intentText && !commandText && chips.length > 0;
+  const title = intentText || commandText || (chips[0] ? shortPath(chips[0]) : '') || record.tool;
+  // 标题本身就是路径时不再重复一遍文件行，只留其余文件。
+  const extraChips = titleFromPath ? chips.slice(1) : chips;
   return (
-    <div className={`rounded-lg ${selected ? 'glass-chosen' : ''}`}>
+    <div className={`relative rounded-lg ${selected ? 'glass-chosen' : ''}`}>
+      {selected && <span aria-hidden="true" className="pointer-events-none absolute inset-y-2 left-0 w-0.5 rounded-full bg-primary" />}
       <button
         data-trace-id={record.id}
         data-selection-key={record.id}
@@ -61,59 +91,63 @@ function TraceRow({ record, project, taskTitle, fileNames, selected, onSelect }:
         }}
         aria-current={selected ? true : undefined}
         aria-keyshortcuts="ArrowUp ArrowDown"
-        className={`flex w-full items-center gap-2 rounded-lg p-2 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring hover:bg-card/60`}
+        className="flex w-full items-start gap-2 rounded-lg p-2 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring hover:bg-card/60"
       >
-        {outcome === 'error' ? <XCircle size={14} aria-hidden="true" className="shrink-0 text-red-500" />
-          : outcome === 'running' ? <Clock3 size={14} aria-hidden="true" className="shrink-0 text-amber-500" />
-          : <CheckCircle2 size={14} aria-hidden="true" className="shrink-0 text-emerald-500" />}
+        {outcome === 'error' ? <XCircle size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-red-500" />
+          : outcome === 'running' ? <Clock3 size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-amber-500" />
+          : <CheckCircle2 size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-emerald-500" />}
         {outcome === 'success' && <span className="sr-only">成功</span>}
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <span className="min-w-0 truncate font-mono text-xs">{record.tool}</span>
-            {action && <span className="shrink-0 rounded bg-muted/60 px-1 font-mono text-[10px] text-muted-foreground">{action}</span>}
-            {outcome === 'error' && <span className="shrink-0 rounded bg-red-500/10 px-1 text-[11px] font-medium text-red-500">失败</span>}
-            {outcome === 'running' && <span className="shrink-0 text-[11px] font-medium text-amber-500">运行中</span>}
-            {record.command && <span title="命令"><Terminal size={11} className="shrink-0 text-amber-500" /></span>}
-            {record.file_changes && record.file_changes.length > 0 && <span title="文件变更"><FilePenLine size={11} className="shrink-0 text-violet-500" /></span>}
-          </div>
-          {record.intent && (
-            <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-foreground/70" title={record.intent}>
-              {record.intent}
+          {/* 标题 + 时间戳：时间靠右单独一格，不再跟身份信息挤在同一行 */}
+          <div className="flex items-start gap-2">
+            <p className="line-clamp-2 min-w-0 flex-1 text-xs font-medium leading-snug text-foreground" title={title}>
+              {title}
             </p>
-          )}
-          <div className="mt-0.5 flex items-center gap-2 text-[10px] text-muted-foreground">
-            <span className="flex shrink-0 items-center gap-0.5"><Clock3 size={10} /> {ms(record.duration_ms)}</span>
-            <span className="shrink-0">{relTime(record.started_at)}</span>
+            <span className="flex shrink-0 items-center gap-1 pt-px text-[10px] text-muted-foreground">
+              <Clock3 size={10} aria-hidden="true" className="shrink-0" />
+              {ms(record.duration_ms)} · {relTime(record.started_at)}
+            </span>
+          </div>
+          {/* 身份：哪个工具、改了什么、属于谁 */}
+          <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted-foreground">
+            <span className="shrink-0 font-mono">{record.tool}</span>
+            {actionLabel && <span className="shrink-0 rounded bg-muted/60 px-1 text-foreground/70">{actionLabel}</span>}
+            {changes.length > 1 && <span className="shrink-0">{changes.length} 个文件</span>}
+            {outcome === 'error' && <span className="shrink-0 font-medium text-red-500">失败</span>}
+            {outcome === 'running' && <span className="shrink-0 font-medium text-amber-500">运行中</span>}
+            {record.command && <span title="命令"><Terminal size={11} className="shrink-0 text-amber-500" /></span>}
+            {changes.length > 0 && <span title="文件变更"><FilePenLine size={11} className="shrink-0 text-violet-500" /></span>}
             {project && (
-              <span className="flex min-w-0 items-center gap-1" title={project.full || project.name}>
+              <span className="flex min-w-0 max-w-32 items-center gap-1" title={project.full || project.name}>
                 <FolderGit2 size={11} className="shrink-0" />
                 <span className="truncate">{project.name}</span>
               </span>
             )}
             {record.task_id && (
-              <span className="flex min-w-0 items-center gap-1 text-sky-600 dark:text-sky-400" title={taskTitle ? `${taskTitle} (${record.task_id})` : record.task_id}>
+              <span className="flex min-w-0 flex-1 items-center gap-1 text-sky-600 dark:text-sky-400" title={taskTitle ? `${taskTitle} (${record.task_id})` : record.task_id}>
                 <ListChecks size={11} className="shrink-0" />
-                <span className="max-w-28 truncate font-mono">{taskTitle || record.task_id}</span>
+                <span className="truncate font-mono">{taskTitle || record.task_id}</span>
               </span>
             )}
             <span className="ml-auto flex shrink-0 items-center gap-2">
               {edits && (
-                <span className="flex gap-1.5 tabular" title="记录的增删行数">
+                <span className="flex items-center gap-1 tabular" title={`本次改动：新增 ${edits.insertions} 行，删除 ${edits.deletions} 行`}>
+                  <Diff size={10} aria-hidden="true" className="text-muted-foreground" />
                   <span className="sr-only">记录新增 {fmt.format(edits.insertions)} 行，删除 {fmt.format(edits.deletions)} 行</span>
-                  <span aria-hidden="true" className="text-emerald-500">+{fmt.format(edits.insertions)}</span>
-                  <span aria-hidden="true" className="text-red-500">−{fmt.format(edits.deletions)}</span>
+                  {edits.insertions > 0 && <span aria-hidden="true" className="text-emerald-500">+{fmt.format(edits.insertions)}</span>}
+                  {edits.deletions > 0 && <span aria-hidden="true" className="text-red-500">−{fmt.format(edits.deletions)}</span>}
                 </span>
               )}
-              <span className="font-mono text-muted-foreground/60">#{record.id}</span>
+              <span className="font-mono text-muted-foreground/80">#{record.id}</span>
             </span>
           </div>
         </div>
       </button>
-      {names.length > 0 && (
+      {extraChips.length > 0 && (
         <div className="flex flex-wrap gap-1 pb-2 pl-8 pr-2">
-          {names.map((name) => (
-            <CopyButton key={name} text={name} label={`复制文件名 ${name}`} className="glass-control inline-flex min-w-0 max-w-full items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground">
-              <span className="min-w-0 truncate font-mono">{name}</span>
+          {extraChips.map((path) => (
+            <CopyButton key={path} text={path} label={`复制路径 ${path}`} className="glass-control inline-flex min-w-0 max-w-full items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground">
+              <span className="min-w-0 truncate font-mono" title={path}>{shortPath(path)}</span>
             </CopyButton>
           ))}
         </div>

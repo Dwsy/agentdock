@@ -45,6 +45,8 @@ type ManageRequest struct {
 	TemplateID           string        `json:"template_id,omitempty"`
 	SourceTemplateIDs    []string      `json:"source_template_ids,omitempty"`
 	Status               string        `json:"status,omitempty"`
+	Query                string        `json:"query,omitempty"`
+	Path                 string        `json:"path,omitempty"`
 	Limit                *int          `json:"limit,omitempty"`
 	TaskID               string        `json:"task_id,omitempty"`
 	StepID               string        `json:"step_id,omitempty"`

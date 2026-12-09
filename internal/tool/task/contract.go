@@ -48,6 +48,8 @@ func ManageInputSchema(cfg config.Config) map[string]any {
 		"completed_step_ids": map[string]any{"type": "array", "minItems": 1, "maxItems": 12, "uniqueItems": true, "items": map[string]any{"type": "string"}, "description": "Task step ids to mark completed in one atomic batch checkpoint."},
 		"current_step_id":    stringProp("Single task step id to mark in_progress in a batch checkpoint."),
 		"status":             map[string]any{"type": "string", "description": "Action-specific status: task list filter, single-step checkpoint status, or final review status.", "enum": []string{"active", "blocked", "completed", "pending", "in_progress", "pass", "failed"}},
+		"query":              stringProp("Case-insensitive keyword filter for action=list. Matches task title, goal, summary, and project, the same fields as the Web console task search."),
+		"path":               stringProp("Case-insensitive path or project filter for action=list. Matches when the task project equals the given path, is an ancestor directory of it, is contained in it, or is the same directory name; use it to find the tasks behind a file path or a project root."),
 		"limit":              boundedIntProp("Maximum tasks returned by list. Defaults to 50 and is capped at 200.", 1, 200),
 		"summary":            stringProp("Current progress, blocker, resume, or final review summary."),
 		"verified":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Facts verified during final_review. Required when status=pass."},
@@ -85,6 +87,7 @@ func ManageOutputSchema(cfg config.Config) map[string]any {
 		"final_review":         objectProp("Compact final review state with status and counts."),
 		"tasks":                arrayProp("Compact task summaries ordered by most recent update."),
 		"count":                intProp("Returned item count."),
+		"matched_count":        intProp("Tasks matching the list filter before limit was applied."),
 		"state_dir":            stringProp("Local AgentDock task state directory."),
 		"next_required_action": stringProp("Concise guidance for checkpoint progress or final review."),
 	}

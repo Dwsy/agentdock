@@ -24,6 +24,8 @@ type taskManageInput struct {
 	TemplateID           string
 	SourceTemplateIDs    []string
 	Status               string
+	Query                string
+	Path                 string
 	Limit                int
 	TaskID               string
 	StepID               string
@@ -77,6 +79,8 @@ func normalizeTaskManageRequest(request ManageRequest) taskManageInput {
 		TemplateID:           strings.TrimSpace(request.TemplateID),
 		SourceTemplateIDs:    append([]string(nil), request.SourceTemplateIDs...),
 		Status:               strings.ToLower(strings.TrimSpace(request.Status)),
+		Query:                strings.TrimSpace(request.Query),
+		Path:                 strings.TrimSpace(request.Path),
 		Limit:                intValue(request.Limit, 50),
 		TaskID:               request.TaskID,
 		StepID:               request.StepID,
@@ -135,8 +139,32 @@ func (input *workflowTemplateInput) applyTemplateGuardrails() {
 	}
 }
 
+const (
+	// 筛选条件的长度上限。超长输入只会在全库扫描里白跑一遍，错误应当场暴露；
+	// 256 覆盖任务标题的量级，1024 覆盖常规绝对路径。
+	maxTaskListQueryRunes = 256
+	maxTaskListPathRunes  = 1024
+)
+
+// validateTaskListFilter 只校验长度。匹配语义（大小写、路径前缀）归 taskstate，
+// 服务层不复制一份规则，避免两边漂移。
+func validateTaskListFilter(query, path string) error {
+	if len([]rune(query)) > maxTaskListQueryRunes {
+		return toolErrorDetails("INVALID_ARGUMENT", fmt.Sprintf("query must be at most %d characters", maxTaskListQueryRunes), "validation", map[string]any{"query_length": len([]rune(query))})
+	}
+	if len([]rune(path)) > maxTaskListPathRunes {
+		return toolErrorDetails("INVALID_ARGUMENT", fmt.Sprintf("path must be at most %d characters", maxTaskListPathRunes), "validation", map[string]any{"path_length": len([]rune(path))})
+	}
+	return nil
+}
+
 func (s *Service) Manage(ctx context.Context, request ManageRequest) (Result, error) {
 	input := normalizeTaskManageRequest(request)
+	// query / path 只对 list 有意义。静默忽略会让调用方以为筛选生效了，
+	// 所以直接报错，让它改 action 或去掉参数。
+	if input.Action != "list" && (input.Query != "" || input.Path != "") {
+		return nil, toolErrorDetails("INVALID_ARGUMENT", "query and path only apply to action=list", "validation", map[string]any{"action": input.Action})
+	}
 	var task taskstate.Task
 	var err error
 	switch input.Action {
@@ -185,7 +213,12 @@ func (s *Service) Manage(ctx context.Context, request ManageRequest) (Result, er
 		if status != "" && status != taskstate.StatusActive && status != taskstate.StatusBlocked && status != taskstate.StatusCompleted {
 			return nil, toolErrorDetails("INVALID_STATUS", "unsupported task status filter", "validation", map[string]any{"status": status, "allowed": []string{"active", "blocked", "completed"}})
 		}
-		tasks, listErr := s.tasks.List(status, input.Limit)
+		if err := validateTaskListFilter(input.Query, input.Path); err != nil {
+			return nil, err
+		}
+		tasks, matched, listErr := s.tasks.ListFilteredContext(ctx, taskstate.ListFilter{
+			Status: status, Query: input.Query, Path: input.Path, Limit: input.Limit,
+		})
 		if listErr != nil {
 			return nil, taskToolError(listErr)
 		}
@@ -193,7 +226,7 @@ func (s *Service) Manage(ctx context.Context, request ManageRequest) (Result, er
 		for _, item := range tasks {
 			items = append(items, compactTaskListItem(item))
 		}
-		return Result{"action": input.Action, "tasks": items, "count": len(items), "state_dir": s.tasks.Root()}, nil
+		return Result{"action": input.Action, "tasks": items, "count": len(items), "matched_count": matched, "state_dir": s.tasks.Root()}, nil
 	case "get":
 		task, err = s.tasks.Get(input.TaskID)
 		if err != nil {

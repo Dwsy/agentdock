@@ -48,34 +48,8 @@ func (s *Store) List(status Status, limit int) ([]Task, error) {
 }
 
 func (s *Store) ListContext(ctx context.Context, status Status, limit int) ([]Task, error) {
-	release, err := s.acquireStoreLockContext(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	if limit <= 0 {
-		limit = 50
-	} else if limit > MaxListLimit {
-		limit = MaxListLimit
-	}
-	var matched []*Task
-	if err := s.scanTasksLocked(ctx, func(task *Task) error {
-		if status == "" || task.Status == status {
-			matched = append(matched, task)
-		}
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	sort.Slice(matched, func(i, j int) bool { return matched[i].UpdatedAt.After(matched[j].UpdatedAt) })
-	if len(matched) > limit {
-		matched = matched[:limit]
-	}
-	tasks := make([]Task, len(matched))
-	for i, task := range matched {
-		tasks[i] = cloneTask(*task)
-	}
-	return tasks, nil
+	tasks, _, err := s.ListFilteredContext(ctx, ListFilter{Status: status, Limit: limit})
+	return tasks, err
 }
 
 // OverviewRecentWindow 是概览页「近期活跃」统计的时间窗。运行时响应会显式

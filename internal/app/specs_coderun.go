@@ -35,6 +35,8 @@ func codeRunToolSpecs() []ToolSpec {
 }
 
 func (r *Runtime) callCodeTool(ctx context.Context, name string, args map[string]any) (any, error) {
+	// 标记调用来源：bash 截断时不再向沙箱内部重复推荐 run_code。
+	ctx = withCodeRunCall(ctx)
 	result, err := r.Call(ctx, name, args)
 	if err != nil {
 		var toolErr *ToolError

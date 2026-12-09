@@ -13,6 +13,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); dates u
 
 ### Added / 新增
 
+- **`bash` 输出被截断且 `run_code` 可用时，截断提示改为推荐用 `run_code` 处理大输出**：此前截断提示只说「完整输出在 `full_output_path`，需要时用命令读」，模型常把外挂文件整份读回上下文，等于把刚省下的预算又花掉一遍。现在只要 `run_code` 在当前工具档案里可调用，`output_notice` 会追加一句「优先用 `run_code`：在沙箱里 `tools.bash(...)` 取这份输出，过滤或聚合后只返回需要的字段，不要把完整内容塞进上下文」。`run_code` 被工具档案关掉时不追加（不推荐一个调不动的工具）；由 `run_code` 沙箱内部发起的 `bash` 调用同样不追加（沙箱里再推荐沙箱没有意义）。判定复用 session 层的截断标记（`stdout_truncated`/`stderr_truncated`，与完整输出外挂是同一个判定），未截断的小输出完全不受影响。
+
 - **新增「强制任务 ID」开关（默认关闭）**：此前 `task_id` 只是挂在所有非任务工具上的可选关联键，模型不传也不影响调用，于是这次调用在任务矩阵与调用追踪里没有归属。新增 `AGENTDOCK_TASK_ID_REQUIRED`（默认 false，写进 `agentdock.env`，并接到 Web 控制台「配置」页）。开启后：① 工具契约里 `task_id` 进入 `required`，客户端与模型从 schema 就知道这次调用必须挂任务，不必等被拒绝才后知后觉；② `Runtime.Call` 在参数校验前拦截缺 `task_id` 的调用，返回 `TASK_ID_REQUIRED` 并提示「先调 `task_create` 拿到 task_id 再重试」，来源断掉的调用不留痕；③ `task_create` / `task_manage` 自身豁免（它们正是任务 ID 的来源与管理者）；④ 任务 ID 也可由 `X-AgentDock-Task` 请求头携带，服务端会把请求头的值补进参数再校验，两种传法都算数。`agentdock_context` 的规则同步追加强制模式说明，避免模型靠试错发现这个约束。
 
 - **Web 控制台新增自绘下拉组件，替换全部原生 `<select>`**：原生选择器在 macOS 上展开是系统菜单样式（带勾选、与控制台自绘的筛选按钮组风格割裂），且无法跟随控制台的明暗主题。新增 `desktop/web-dashboard/src/components/Dropdown.tsx`：触发器是 `button` + `aria-haspopup="listbox"`，列表是 `role="listbox"` / `role="option"`，配 `aria-activedescendant` 播报当前高亮项；支持 ↑↓ 移动、Home/End 首尾、Enter/Space 选中、Esc 关闭并归还焦点、首字母定位。面板挂到 `document.body` 避免被滚动容器裁剪，随触发器滚动实时跟随，空间不足自动向上翻转，宽度自适应内容（任务 ID 等次要信息不再被切掉）。替换范围 16 处：调用追踪（任务筛选 + 移动端工具筛选）、任务与告警（项目选择）、文件变更（任务筛选）、文件发布（有效期）、远程访问（隧道模式）、配置（enum 字段）、调用分析（3 个分面筛选 + 降序维度 + 时段）、历史图表（汇总单位 + 查看时段）、高亮设置（主题 + 预览语言）、MCP（Profile 切换 + 传输方式）。

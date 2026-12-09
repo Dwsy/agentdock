@@ -511,6 +511,9 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (r
 		return nil, err
 	}
 	result, err = spec.Handler(ctx, r, args)
+	if err == nil {
+		r.attachCodeRunHint(ctx, name, &result)
+	}
 	return result, err
 }
 

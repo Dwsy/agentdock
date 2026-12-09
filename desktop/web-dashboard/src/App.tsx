@@ -159,9 +159,9 @@ function BackgroundButton({ onClick }: { onClick: () => void }) {
       aria-label="背景设置"
       aria-haspopup="dialog"
       title="背景设置"
-      className="background-trigger u-press glass-control inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-foreground"
+      className="background-trigger u-press glass-control inline-flex h-7 w-full items-center justify-center gap-1.5 rounded-[8px] px-2.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
     >
-      <ImageIcon size={15} aria-hidden="true" /> 背景
+      <ImageIcon size={13} aria-hidden="true" /> 背景
     </button>
   );
 }
@@ -467,20 +467,60 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
         aria-label="主导航"
         className={`app-sidebar glass-panel fixed z-40 flex flex-col overflow-hidden rounded-[24px] p-3 ${sidebarOpen ? 'is-open' : ''}`}
       >
-        <div className="mb-4 flex items-center gap-2.5 px-1">
-          <div className="glass-primary flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-primary-foreground"><Bot size={16} /></div>
+        <div className="mb-2.5 flex items-center gap-2.5 px-1">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-sky-500/25 bg-sky-500/15 text-sky-600 dark:text-sky-400">
+            <Bot size={16} />
+          </div>
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-semibold">AgentDock</div>
+            <div className="truncate text-sm font-semibold leading-tight">AgentDock</div>
             <div className="text-[11px] text-muted-foreground">远程控制台</div>
           </div>
           <button
             ref={closeButtonRef}
             onClick={() => setSidebarOpen(false)}
             aria-label="关闭导航"
-            className="u-press glass-control flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 lg:hidden"
+            className="u-press glass-control flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 lg:hidden"
           >
             <X size={15} />
           </button>
+        </div>
+
+        {/* 原顶栏控件集成到侧栏顶部 */}
+        <div className="mb-3 space-y-1.5 border-b border-border/50 px-1 pb-2.5">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground/85">
+            <span className="flex items-center gap-1.5">
+              {error ? <><WifiOff size={11} className="text-red-500" /> 刷新失败</> : <><Radio size={11} className="text-emerald-500" /> 10s</>}
+            </span>
+            {lastUpdated && (
+              <span
+                className="tabular truncate font-mono text-[10px] text-muted-foreground/75"
+                title="页面刷新时间（不是服务端统计生成时间）"
+              >
+                {lastUpdated.toLocaleTimeString('zh-CN')}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => void load(true)}
+              aria-label="立即刷新"
+              title="立即刷新"
+              className="u-press glass-control flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2"
+            >
+              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+            </button>
+            <div className="min-w-0 flex-1">
+              <BackgroundButton onClick={onOpenBackground} />
+            </div>
+            <button
+              onClick={() => setThemeMode((mode) => nextThemeMode(mode))}
+              aria-label={`外观：${themeModeLabel(themeMode)}，点击切换到${themeModeLabel(nextThemeMode(themeMode))}`}
+              title={`外观：${themeModeLabel(themeMode)}（点击切换到${themeModeLabel(nextThemeMode(themeMode))}）`}
+              className="u-press glass-control flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2"
+            >
+              {themeMode === 'system' ? <Monitor size={14} /> : themeMode === 'light' ? <Sun size={14} /> : <Moon size={14} />}
+            </button>
+          </div>
         </div>
 
         <nav className="flex-1 space-y-4 overflow-y-auto scrollbar-thin">
@@ -522,57 +562,21 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
 
       {/* 主内容：与悬浮侧栏留出同一外距 */}
       <div className={`app-main min-w-0${page === 'traces' ? ' app-main-traces' : ''}`}>
-        <header className="app-topbar glass-panel flex items-center gap-2 px-3 sm:px-4">
+        <div className="flex items-center gap-2 pt-3 lg:hidden">
           <button
             ref={menuButtonRef}
             onClick={() => setSidebarOpen(true)}
             aria-label="打开导航"
             aria-expanded={sidebarOpen}
             aria-controls="app-sidebar"
-            className="u-press glass-control flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 lg:hidden"
+            className="u-press glass-control flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2"
           >
             <Menu size={18} />
           </button>
-          <div className="flex min-w-0 items-center gap-2">
-            <h1 className="truncate text-sm font-semibold">{NAV.find((n) => n.id === page)?.label}</h1>
-            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${status.ok ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`} />
-            <span className="hidden whitespace-nowrap text-xs text-muted-foreground sm:inline" title={status.ok ? '服务在线' : '状态未知：状态接口请求未成功'}>
-              {status.ok ? '在线' : '未知'}
-            </span>
-          </div>
-          <div className="ml-auto flex items-center gap-1.5">
-            <span className="hidden items-center gap-1.5 text-xs text-muted-foreground md:flex">
-              {error ? <><WifiOff size={13} className="text-red-500" /> 刷新失败</> : <><Radio size={13} className="text-emerald-500" /> 10s</>}
-            </span>
-            {lastUpdated && (
-              <span
-                className="tabular hidden text-xs text-muted-foreground md:inline"
-                title="页面刷新时间（不是服务端统计生成时间）"
-              >
-                {lastUpdated.toLocaleTimeString('zh-CN')}
-              </span>
-            )}
-            <button
-              onClick={() => void load(true)}
-              aria-label="立即刷新"
-              title="立即刷新"
-              className="u-press glass-control flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2"
-            >
-              <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
-            </button>
-            <BackgroundButton onClick={onOpenBackground} />
-            <button
-              onClick={() => setThemeMode((mode) => nextThemeMode(mode))}
-              aria-label={`外观：${themeModeLabel(themeMode)}，点击切换到${themeModeLabel(nextThemeMode(themeMode))}`}
-              title={`外观：${themeModeLabel(themeMode)}（点击切换到${themeModeLabel(nextThemeMode(themeMode))}）`}
-              className="u-press glass-control flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2"
-            >
-              {themeMode === 'system' ? <Monitor size={16} /> : themeMode === 'light' ? <Sun size={16} /> : <Moon size={16} />}
-            </button>
-          </div>
-        </header>
+          <h1 className="truncate text-sm font-semibold">{NAV.find((n) => n.id === page)?.label}</h1>
+        </div>
 
-        <main className={page === 'traces' ? 'trace-main pt-4' : 'pb-10 pt-4'}>
+        <main className={page === 'traces' ? 'trace-main pt-3 lg:pt-3.5' : 'pb-10 pt-3 lg:pt-3.5'}>
           {error && (
             <div className="mb-4 flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-sm text-red-500">
               <AlertTriangle size={15} /> 最近一次刷新失败：{error}（展示的是上次成功的数据）

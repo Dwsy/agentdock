@@ -85,7 +85,7 @@ body {
   --syntax-property: #7cd3f9;
 }
 
-:root:not(.dark) :is(.app-sidebar, .app-topbar) {
+:root:not(.dark) .app-sidebar {
   --muted-foreground: #3f3f3f;
   --success: #084934;
   --status-interrupted: #5e3401;
@@ -227,18 +227,7 @@ html:has(.background-dialog[open]) {
   padding-right: var(--shell-gap);
 }
 
-.app-topbar {
-  position: sticky;
-  top: max(var(--shell-gap), env(safe-area-inset-top));
-  z-index: 20;
-  margin-top: max(var(--shell-gap), env(safe-area-inset-top));
-  border-radius: var(--shell-radius);
-  min-height: 48px;
-  padding-block: 6px;
-  background-color: var(--chrome-solid);
-}
-
-:is(.app-sidebar, .app-topbar) {
+.app-sidebar {
   box-shadow:
     inset 0 1px 0 var(--chrome-rim),
     inset 0 0 0 1px var(--chrome-inner),
@@ -250,19 +239,13 @@ html:has(.background-dialog[open]) {
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root:not([data-wallpaper-off]) {
     --workspace-tint: var(--panel);
-    --workspace-strength: 74%;
-    --workspace-detail-strength: 24%;
-    --workspace-blur: blur(22px) saturate(125%);
+    --workspace-strength: 84%;
+    --workspace-detail-strength: 32%;
+    --workspace-blur: none;
   }
 
   :root.dark:not([data-wallpaper-off]) {
-    --workspace-strength: 78%;
-  }
-
-  :root:not([data-wallpaper-off]) .app-topbar {
-    background-color: color-mix(in srgb, var(--chrome-solid) var(--chrome-strength), transparent);
-    -webkit-backdrop-filter: var(--chrome-blur);
-    backdrop-filter: var(--chrome-blur);
+    --workspace-strength: 86%;
   }
 
   @media (min-width: 1024px) {
@@ -312,13 +295,6 @@ html:has(.background-dialog[open]) {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
-}
-
-/* 默认 32px 控件让桌面顶栏保持 48px；文字放大时允许控件和顶栏增长。 */
-.app-topbar button {
-  min-width: max(32px, 1.6rem);
-  min-height: max(32px, 1.6rem);
-  flex-shrink: 0;
 }
 
 .background-trigger {
@@ -406,10 +382,10 @@ html:has(.background-dialog[open]) {
   --success: #084934;
 }
 
-/* 项目导航跟随顶栏停在下方，避免与悬浮顶栏重叠。 */
+/* 项目导航跟随视口顶部停靠。 */
 .task-project-nav {
   position: sticky;
-  top: calc(var(--shell-gap) + 64px);
+  top: var(--shell-gap);
 }
 
 /* 按下时只做很小的缩放；位移/缩放都尊重 reduced-motion。 */
@@ -442,11 +418,6 @@ html:has(.background-dialog[open]) {
   .app-main {
     padding-left: calc(var(--shell-sidebar-width) + var(--shell-gap) * 2);
   }
-
-  .app-topbar {
-    top: var(--shell-gap);
-    margin-top: var(--shell-gap);
-  }
 }
 
 .trace-main {
@@ -458,10 +429,6 @@ html:has(.background-dialog[open]) {
     display: flex;
     flex-direction: column;
     height: 100dvh;
-  }
-
-  .app-main-traces > .app-topbar {
-    flex-shrink: 0;
   }
 
   .trace-main {

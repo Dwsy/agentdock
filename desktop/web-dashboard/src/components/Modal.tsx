@@ -5,19 +5,20 @@ import { X } from 'lucide-react';
 /**
  * 通用弹窗：挂到 body、遮罩居中、Esc / 点遮罩关闭、打开时锁定页面滚动。
  * 面板自带标题栏和关闭按钮，内容区独立滚动。
+ * 宽度分档：md 默认、lg 常规宽、xl 宽屏（任务详情这类信息量大的面板用）。
  */
 export default function Modal({
   open,
   onClose,
   title,
   children,
-  wide = false,
+  size = 'md',
 }: {
   open: boolean;
   onClose: () => void;
   title?: ReactNode;
   children: ReactNode;
-  wide?: boolean;
+  size?: 'md' | 'lg' | 'xl';
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -51,7 +52,9 @@ export default function Modal({
         aria-modal="true"
         aria-label={typeof title === 'string' ? title : undefined}
         tabIndex={-1}
-        className={`glass-panel animate-float-in relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-2xl shadow-2xl outline-none ${wide ? 'max-w-3xl' : 'max-w-2xl'}`}
+        className={`glass-panel animate-float-in relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-2xl shadow-2xl outline-none ${
+          size === 'xl' ? 'max-w-6xl' : size === 'lg' ? 'max-w-3xl' : 'max-w-2xl'
+        }`}
       >
         <div className="flex shrink-0 items-center gap-3 border-b border-border/60 px-4 py-3">
           <div className="min-w-0 flex-1 truncate text-sm font-semibold">{title}</div>

@@ -21,7 +21,7 @@ export default function ImageLightbox({
         open={src !== null}
         onClose={() => setSrc(null)}
         title={title}
-        wide
+        size="lg"
       >
         <div className="flex items-center justify-center">
           {src && <img src={src} alt={title} className="max-h-[75dvh] max-w-full rounded-lg object-contain" />}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
@@ -14,9 +14,7 @@ import {
 import type { Tasks as TasksData, Alerts as AlertsData, Task } from '../api';
 import { Badge, Panel, fmt, relTime } from '../ui';
 import { usePersistedState } from '../lib/usePersistedState';
-import Modal from '../components/Modal';
 import Dropdown from '../components/Dropdown';
-import TaskDetailPage from './TaskDetailPage';
 import {
   ALL_PROJECTS,
   buildProjectGroups,
@@ -133,43 +131,26 @@ function TaskRow({
 export default function Tasks({
   data,
   alerts,
-  initialTaskId,
-  onConsumedInitialTask,
   onOpenTraces,
+  onOpenTaskDetail,
 }: {
   data: TasksData;
   alerts: AlertsData;
-  initialTaskId?: string;
-  onConsumedInitialTask?: () => void;
   onOpenTraces?: (taskId: string, traceId?: number) => void;
+  /** 打开任务详情（应用层的弹窗，追踪页等处复用同一套）。 */
+  onOpenTaskDetail?: (taskId: string) => void;
 }) {
   const [q, setQ] = useState('');
   const [status, setStatus] = usePersistedState<StatusFilter>('tasks-status', 'all');
   const [projectKey, setProjectKey] = usePersistedState<string>('tasks-project-key', ALL_PROJECTS);
   const [collapsed, setCollapsed] = usePersistedState<Record<string, boolean>>('tasks-collapsed', {});
   const [doneOpen, setDoneOpen] = usePersistedState<Record<string, boolean>>('tasks-done-open', {});
-  const [detailTask, setDetailTask] = useState<Task | null>(null);
   const [alertsOpen, setAlertsOpen] = useState(false);
 
-  useEffect(() => {
-    if (!initialTaskId) return;
-    const found = data.tasks.find((item) => item.id === initialTaskId);
-    setDetailTask(found ?? {
-      id: initialTaskId,
-      title: initialTaskId,
-      goal: '',
-      project: '',
-      status: 'active',
-      phase: '',
-      review_status: '',
-      step_count: 0,
-      completed_step_count: 0,
-      event_count: 0,
-      created_at: '',
-      updated_at: '',
-    });
-    onConsumedInitialTask?.();
-  }, [initialTaskId, data.tasks, onConsumedInitialTask]);
+  // 详情弹窗统一放在应用层：这里点开任务与追踪页点开是同一个弹窗。
+  const openDetail = useCallback((task: Task) => {
+    onOpenTaskDetail?.(task.id);
+  }, [onOpenTaskDetail]);
 
   const groups = useMemo(() => buildProjectGroups(data.tasks), [data.tasks]);
   const scope = useMemo(() => scopeTasks(groups, { projectKey, query: q, status }), [groups, projectKey, q, status]);
@@ -410,7 +391,7 @@ export default function Tasks({
                           key={task.id}
                           task={task}
                           projectName={showProjectName ? projectBasename(group.full) : null}
-                          onOpen={setDetailTask}
+                          onOpen={openDetail}
                         />
                       ))}
                       {doneTasks.length > 0 && (
@@ -434,7 +415,7 @@ export default function Tasks({
                                   key={task.id}
                                   task={task}
                                   projectName={showProjectName ? projectBasename(group.full) : null}
-                                  onOpen={setDetailTask}
+                                  onOpen={openDetail}
                                 />
                               ))}
                             </div>
@@ -464,24 +445,6 @@ export default function Tasks({
       </div>
     </div>
 
-    <Modal
-      open={!!detailTask}
-      onClose={() => setDetailTask(null)}
-      title={detailTask ? `任务详情 · ${detailTask.title}` : '任务详情'}
-      wide
-    >
-      {detailTask && (
-        <TaskDetailPage
-          id={detailTask.id}
-          fallback={detailTask}
-          onClose={() => setDetailTask(null)}
-          onOpenTraces={onOpenTraces ? (taskId, traceId) => {
-            setDetailTask(null);
-            onOpenTraces(taskId, traceId);
-          } : undefined}
-        />
-      )}
-    </Modal>
     </>
   );
 }

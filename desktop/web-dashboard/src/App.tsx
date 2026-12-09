@@ -53,6 +53,7 @@ import ManualLLMPage from './pages/ManualLLM';
 import PrivacyPage from './pages/Privacy';
 import RemoteAccessPage from './pages/RemoteAccess';
 import DashboardBackground from './components/DashboardBackground';
+import TaskDetailModal from './components/TaskDetailModal';
 import { Panel } from './ui';
 import { useHashRoute } from './lib/useHashRoute';
 import {
@@ -185,7 +186,6 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
   const pendingForceRef = useRef(false);
   const [tracesRefresh, setTracesRefresh] = useState(0);
   const [analyticsRefresh, setAnalyticsRefresh] = useState(0);
-  const [pendingTaskId, setPendingTaskId] = useState<string | undefined>(undefined);
   const [pendingTraceNav, setPendingTraceNav] = useState<{ taskId?: string; traceId?: number } | undefined>(undefined);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [events, setEvents] = useState<RuntimeEvent[]>([]);
@@ -324,13 +324,11 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
     void load(true);
   };
 
+  // 查看任务：就地弹出任务详情，不跳去任务页——追踪页里上下文还在，别把人扔走。
+  const [detailTaskId, setDetailTaskId] = useState<string | undefined>(undefined);
   const openTask = useCallback((taskId: string) => {
-    setPendingTaskId(taskId);
-    pageRef.current = 'tasks';
-    setHashPage('tasks');
-    setSidebarOpen(false);
-    void load(true);
-  }, [load, setHashPage]);
+    setDetailTaskId(taskId);
+  }, []);
 
   const openTracesForTask = useCallback((taskId: string, traceId?: number) => {
     setPendingTraceNav({ taskId, traceId });
@@ -382,6 +380,8 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
   const { status, overview, analytics, alerts, tasks, fileChanges, artifacts, skills, plugins, mcp, catalog, manualLLM } = data;
   const activeAlerts = alerts.alerts.filter((a) => a.active).length;
   const activeManualCount = (manualLLM.stats?.queued_count ?? 0) + (manualLLM.stats?.active_count ?? 0);
+  // 列表里能查到就用它当兜底标题，查不到就让弹窗自己拉一次详情。
+  const detailTask = detailTaskId ? tasks.tasks.find((t) => t.id === detailTaskId) : undefined;
 
   const content = (() => {
     switch (page) {
@@ -417,9 +417,8 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
           <TasksPage
             data={tasks}
             alerts={alerts}
-            initialTaskId={pendingTaskId}
-            onConsumedInitialTask={() => setPendingTaskId(undefined)}
             onOpenTraces={openTracesForTask}
+            onOpenTaskDetail={openTask}
           />
         );
       case 'published':
@@ -570,6 +569,17 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
           {content}
         </main>
       </div>
+
+      {/* 任务详情弹窗挂在应用层：任何页面都能就地打开，不用跳去任务页 */}
+      <TaskDetailModal
+        taskId={detailTaskId}
+        fallback={detailTask}
+        onClose={() => setDetailTaskId(undefined)}
+        onOpenTraces={(taskId, traceId) => {
+          setDetailTaskId(undefined);
+          openTracesForTask(taskId, traceId);
+        }}
+      />
     </div>
   );
 }

@@ -63,7 +63,9 @@ function TraceDetailBody({
   const [diffMode, setDiffMode] = usePersistedState<'split' | 'unified'>('diff-mode', 'split');
   const [showRawResult, setShowRawResult] = useState(false);
   const argumentsId = useId();
+  const rawResultId = useId();
   const [openArguments, setOpenArguments] = useState<boolean>();
+  const [openRawResult, setOpenRawResult] = useState(false);
   const { id, tool } = record;
   const wantFull = tool === 'read_file' || hasTruncatedPreview(record);
 
@@ -136,6 +138,11 @@ function TraceDetailBody({
               <Code2 size={12} aria-hidden="true" /> 原始参数
               <ChevronDown size={11} aria-hidden="true" className={argumentsOpen ? 'rotate-180' : ''} />
             </button>
+            <button type="button" aria-expanded={openRawResult} aria-controls={rawResultId} onClick={() => setOpenRawResult((v) => !v)}
+              className={`glass-control flex shrink-0 items-center gap-1 rounded-md px-2 py-1 hover:text-foreground ${openRawResult ? 'text-foreground' : ''}`}>
+              <FileJson size={12} aria-hidden="true" /> 原始返回
+              <ChevronDown size={11} aria-hidden="true" className={openRawResult ? 'rotate-180' : ''} />
+            </button>
           </div>
         </div>
         {r.intent && (
@@ -179,6 +186,14 @@ function TraceDetailBody({
               <CopyButton text={argumentsText} label="复制原始参数" className="glass-control absolute right-2 top-2 inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-muted-foreground hover:text-foreground" />
             </>
           ) : <p className="mt-2 text-[11px] text-muted-foreground">{loading ? '正在读取原始参数…' : request === 'failed' ? '未能读取原始参数。' : '此调用未返回原始参数。'}</p>)}
+        </div>
+        <div id={rawResultId} hidden={!openRawResult} className="relative">
+          {openRawResult && (resultText ? (
+            <>
+              <CodeSource text={formatResult(resultText)} language="json" className={`${sourceClass} mt-2 max-h-64 rounded-lg bg-muted/30 py-2.5 ps-2.5 pe-10`} />
+              <CopyButton text={resultText} label="复制原始返回" className="glass-control absolute right-2 top-2 inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-muted-foreground hover:text-foreground" />
+            </>
+          ) : <p className="mt-2 text-[11px] text-muted-foreground">{loading ? '正在读取原始返回…' : request === 'failed' ? '未能读取原始返回。' : '此调用未返回结果正文。'}</p>)}
         </div>
       </div>
 

@@ -42,6 +42,12 @@ func (r *Runtime) agentDockContext(ctx context.Context, nexusLocalOnly bool) (Re
 			"处理多步骤任务时先调用 task_create 创建任务；创建后使用返回的 task_id 继续维护同一任务。",
 		},
 	}
+	if r.cfg.TaskIDRequired {
+		// 强制模式下这条规则是硬约束的说明：模型不知道开关状态时只会试错一次。
+		contextResult.Rules = append(contextResult.Rules,
+			"当前 AgentDock 开启了强制任务 ID：除 task_create / task_manage 外，每次工具调用都必须带 task_id；先调 task_create 拿到 task_id，后续调用原样带回。",
+		)
+	}
 	if !nexusLocalOnly {
 		// runtime 只保留模型操作主机所需的稳定环境事实；Nexus Bridge 已通过 Hello 持有这些节点事实，
 		// 私有 context.local 不重复传输，避免两个来源长期漂移。

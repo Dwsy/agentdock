@@ -160,6 +160,31 @@ func TestFromEnvMCPAppsModeDefaultsAndMigratesLegacyBool(t *testing.T) {
 	}
 }
 
+func TestFromEnvTaskIDRequiredDefaultsOffAndParsesBool(t *testing.T) {
+	t.Setenv("AGENTDOCK_TASK_ID_REQUIRED", "")
+	cfg, err := FromEnv()
+	if err != nil {
+		t.Fatalf("FromEnv() error = %v", err)
+	}
+	if cfg.TaskIDRequired {
+		t.Fatal("TaskIDRequired = true, want false by default")
+	}
+
+	t.Setenv("AGENTDOCK_TASK_ID_REQUIRED", "true")
+	cfg, err = FromEnv()
+	if err != nil {
+		t.Fatalf("FromEnv() error = %v", err)
+	}
+	if !cfg.TaskIDRequired {
+		t.Fatal("TaskIDRequired = false, want true")
+	}
+
+	t.Setenv("AGENTDOCK_TASK_ID_REQUIRED", "not-a-bool")
+	if _, err := FromEnv(); err == nil || !strings.Contains(err.Error(), "AGENTDOCK_TASK_ID_REQUIRED") {
+		t.Fatalf("FromEnv() error = %v, want AGENTDOCK_TASK_ID_REQUIRED validation error", err)
+	}
+}
+
 func TestFromEnvRejectsInvalidMCPAppsMode(t *testing.T) {
 	t.Setenv("AGENTDOCK_MCP_APPS_MODE", "custom")
 	if _, err := FromEnv(); err == nil || !strings.Contains(err.Error(), "AGENTDOCK_MCP_APPS_MODE") {

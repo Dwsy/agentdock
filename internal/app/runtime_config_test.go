@@ -71,3 +71,21 @@ func TestReadBudgetKeysAreEditableAndValidated(t *testing.T) {
 		}
 	}
 }
+
+// 强制任务 ID 的开关必须在配置页可编辑，且只接受 true/false。
+func TestTaskIDRequiredKeyIsEditableAndValidated(t *testing.T) {
+	if !isEditableConfigKey("AGENTDOCK_TASK_ID_REQUIRED") {
+		t.Fatal("AGENTDOCK_TASK_ID_REQUIRED must be editable from the web dashboard")
+	}
+	for _, value := range []string{"true", "false", "TRUE"} {
+		if err := validateConfigUpdate("AGENTDOCK_TASK_ID_REQUIRED", value); err != nil {
+			t.Fatalf("value %q rejected: %v", value, err)
+		}
+	}
+	// ParseBool 也接受 "1"/"0"，与其它布尔配置项保持一致，不在这里另立规矩。
+	for _, invalid := range []string{"", "yes", "on"} {
+		if err := validateConfigUpdate("AGENTDOCK_TASK_ID_REQUIRED", invalid); err == nil {
+			t.Fatalf("value %q must be rejected", invalid)
+		}
+	}
+}

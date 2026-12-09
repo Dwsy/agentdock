@@ -31,6 +31,7 @@ const OBSERVABILITY_FIELDS: Field[] = [
   { key: 'AGENTDOCK_TRACE_ARCHIVE_DAYS', label: '磁盘追踪归档天数', kind: 'int', min: 0, max: 3650, hint: '默认 0，不压缩。设置 N 后，超过 N 天的追踪文件自动用 zstd 最高压缩率转成 .jsonl.zst，仍可在「调用追踪」页查询；必须小于保留天数' },
   { key: 'AGENTDOCK_NETWORK_CAPTURE_ENABLED', label: '网络抓包', kind: 'bool', hint: '抓包记录在内存中按条数保留，Core 重启后清空' },
   { key: 'AGENTDOCK_NETWORK_CAPTURE_MAX', label: '抓包记录上限', kind: 'int', min: 1, max: 2000, hint: '范围 1–2,000 条，达到上限后淘汰最早的记录' },
+  { key: 'AGENTDOCK_TASK_ID_REQUIRED', label: '强制任务 ID', kind: 'bool', hint: '默认关闭。开启后除 task_create / task_manage 外，每次工具调用都必须带 task_id，缺失会被拒绝并提示先建任务；模型需先调 task_create 拿到 task_id' },
 ];
 
 const FILE_FIELDS: Field[] = [

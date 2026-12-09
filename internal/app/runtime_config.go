@@ -56,6 +56,7 @@ var editableConfigKeys = []string{
 	"AGENTDOCK_NETWORK_CAPTURE_MAX",
 	"AGENTDOCK_READ_MAX_LINES",
 	"AGENTDOCK_READ_MAX_BYTES",
+	"AGENTDOCK_TASK_ID_REQUIRED",
 }
 
 func init() {
@@ -139,6 +140,7 @@ func (r *Runtime) RuntimeConfig() Result {
 		"AGENTDOCK_NETWORK_CAPTURE_MAX":            strconv.Itoa(cfg.NetworkCaptureMax),
 		"AGENTDOCK_READ_MAX_LINES":                 strconv.Itoa(cfg.ReadMaxLines),
 		"AGENTDOCK_READ_MAX_BYTES":                 strconv.Itoa(cfg.ReadMaxBytes),
+		"AGENTDOCK_TASK_ID_REQUIRED":               strconv.FormatBool(cfg.TaskIDRequired),
 	}
 	_, rootErr := configRuntimeRoot()
 	configFile, fileErr := configEnvFilePath()
@@ -249,7 +251,7 @@ func validateConfigUpdate(key, value string) error {
 		default:
 			return errors.New("mcp_apps_mode 必须是 full/compact/off")
 		}
-	case "AGENTDOCK_BROWSER_ENABLED", "AGENTDOCK_BROWSER_REUSE_EXISTING_CDP", "AGENTDOCK_ACP_ENABLED", "AGENTDOCK_NETWORK_CAPTURE_ENABLED", "AGENTDOCK_MANUAL_LLM_ENABLED":
+	case "AGENTDOCK_BROWSER_ENABLED", "AGENTDOCK_BROWSER_REUSE_EXISTING_CDP", "AGENTDOCK_ACP_ENABLED", "AGENTDOCK_NETWORK_CAPTURE_ENABLED", "AGENTDOCK_MANUAL_LLM_ENABLED", "AGENTDOCK_TASK_ID_REQUIRED":
 		if _, err := strconv.ParseBool(strings.TrimSpace(value)); err != nil {
 			return fmt.Errorf("%s 必须是 true/false", key)
 		}

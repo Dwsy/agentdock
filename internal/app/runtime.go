@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -462,6 +463,20 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (r
 	if rawTaskID, ok := args["task_id"].(string); ok {
 		ctx = observability.WithTaskID(ctx, rawTaskID)
 	}
+	// 强制模式下 schema 把 task_id 列为 required，请求头带的任务 ID 必须补进参数，
+	// 否则「用 X-AgentDock-Task 传任务 ID」的调用方会被参数校验挡下。
+	if r.cfg.TaskIDRequired && toolAcceptsTaskID(name) {
+		if _, ok := args["task_id"].(string); !ok {
+			if headerTaskID := observability.TaskIDFromContext(ctx); headerTaskID != "" {
+				withTaskID := make(map[string]any, len(args)+1)
+				for key, value := range args {
+					withTaskID[key] = value
+				}
+				withTaskID["task_id"] = headerTaskID
+				args = withTaskID
+			}
+		}
+	}
 	r.observer.BeginTool()
 	source := observability.SourceFromContext(ctx)
 	parentCtx := ctx
@@ -483,6 +498,9 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (r
 			err = toolErrorDetails("TOOL_DISABLED", "tool is disabled by the active tool selection", "validation", map[string]any{"tool": name})
 			return nil, err
 		}
+	}
+	if err = r.requireTaskID(ctx, name, args); err != nil {
+		return nil, err
 	}
 	if err = r.validateToolArguments(name, args); err != nil {
 		return nil, err
@@ -507,6 +525,32 @@ func (r *Runtime) compactToolResult(name string, result *Result) {
 		return
 	}
 	*result = toolfile.CompactEditResult(full)
+}
+
+// requireTaskID 在强制模式下拦截没有任务 ID 的调用。
+//
+// 任务 ID 缺失的调用在任务矩阵与调用追踪里都没有归属，宁可当场失败并告诉模型
+// 「先 task_create 再带上 task_id」，也不要留下一条查不到来源的调用记录。
+// 任务 ID 可以来自工具参数，也可以来自 X-AgentDock-Task 请求头。
+func (r *Runtime) requireTaskID(ctx context.Context, name string, args map[string]any) error {
+	if !r.cfg.TaskIDRequired || !toolAcceptsTaskID(name) {
+		return nil
+	}
+	if taskID, ok := args["task_id"].(string); ok && strings.TrimSpace(taskID) != "" {
+		return nil
+	}
+	if observability.TaskIDFromContext(ctx) != "" {
+		return nil
+	}
+	return toolErrorDetails(
+		"TASK_ID_REQUIRED",
+		"task_id is required: call task_create first, then pass the returned task_id in this call",
+		"validation",
+		map[string]any{
+			"tool": name,
+			"hint": "call task_create to obtain a task_id, then repeat this call with task_id",
+		},
+	)
 }
 
 func (r *Runtime) validateToolArguments(name string, args map[string]any) error {

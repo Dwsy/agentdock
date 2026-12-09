@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/uvwt/agentdock-protocol/mcpcontract"
+	"github.com/uvwt/agentdock/internal/config"
 )
 
 func TestCanonicalToolDefinitionsMatchSharedContract(t *testing.T) {
@@ -24,8 +25,8 @@ func TestCanonicalToolDefinitionsMatchSharedContract(t *testing.T) {
 			t.Fatalf("canonical tool %s missing", name)
 		}
 		wantInput, _ := mcpcontract.InputSchema(name)
-		if name != "task_create" && name != "task_manage" {
-			wantInput = withOptionalTaskIDInputSchema(wantInput)
+		if toolAcceptsTaskID(name) {
+			wantInput = withTaskIDInputSchema(wantInput, config.Config{})
 		}
 		actualInput, actualOutput := definition.InputSchema, definition.OutputSchema
 		if !reflect.DeepEqual(actualInput, wantInput) {

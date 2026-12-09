@@ -13,6 +13,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); dates u
 
 ### Added / 新增
 
+- **新增「强制任务 ID」开关（默认关闭）**：此前 `task_id` 只是挂在所有非任务工具上的可选关联键，模型不传也不影响调用，于是这次调用在任务矩阵与调用追踪里没有归属。新增 `AGENTDOCK_TASK_ID_REQUIRED`（默认 false，写进 `agentdock.env`，并接到 Web 控制台「配置」页）。开启后：① 工具契约里 `task_id` 进入 `required`，客户端与模型从 schema 就知道这次调用必须挂任务，不必等被拒绝才后知后觉；② `Runtime.Call` 在参数校验前拦截缺 `task_id` 的调用，返回 `TASK_ID_REQUIRED` 并提示「先调 `task_create` 拿到 task_id 再重试」，来源断掉的调用不留痕；③ `task_create` / `task_manage` 自身豁免（它们正是任务 ID 的来源与管理者）；④ 任务 ID 也可由 `X-AgentDock-Task` 请求头携带，服务端会把请求头的值补进参数再校验，两种传法都算数。`agentdock_context` 的规则同步追加强制模式说明，避免模型靠试错发现这个约束。
+
 - **Web 控制台新增自绘下拉组件，替换全部原生 `<select>`**：原生选择器在 macOS 上展开是系统菜单样式（带勾选、与控制台自绘的筛选按钮组风格割裂），且无法跟随控制台的明暗主题。新增 `desktop/web-dashboard/src/components/Dropdown.tsx`：触发器是 `button` + `aria-haspopup="listbox"`，列表是 `role="listbox"` / `role="option"`，配 `aria-activedescendant` 播报当前高亮项；支持 ↑↓ 移动、Home/End 首尾、Enter/Space 选中、Esc 关闭并归还焦点、首字母定位。面板挂到 `document.body` 避免被滚动容器裁剪，随触发器滚动实时跟随，空间不足自动向上翻转，宽度自适应内容（任务 ID 等次要信息不再被切掉）。替换范围 16 处：调用追踪（任务筛选 + 移动端工具筛选）、任务与告警（项目选择）、文件变更（任务筛选）、文件发布（有效期）、远程访问（隧道模式）、配置（enum 字段）、调用分析（3 个分面筛选 + 降序维度 + 时段）、历史图表（汇总单位 + 查看时段）、高亮设置（主题 + 预览语言）、MCP（Profile 切换 + 传输方式）。
 
 - **`bash` / `file_edit` / `run_code` 新增可选入参 `intent`，让模型说明「为什么调这个工具」**：schema 上限 280 字符（`toolcontract.IntentMaxLength`），只在这三个会被人审阅的高价值工具上公开；不传完全不影响调用，传了则按通用脱敏规则清洗后存入 trace 记录的新字段 `intent`（记录时按 rune 再兜一次 `IntentMaxChars`，兼容已落盘的旧数据）。`intent` 属索引信息而不属正文，因此 `Summary()` 投影保留它，列表接口不拉详情也能显示；同时参与 trace 自由文本搜索，并作为 CSV 导出的末尾追加列。Web 控制台调用追踪的列表行以两行限高渲染、详情页顶部单独成条，**只在 Web 控制台呈现**，macOS / Windows 原生界面不改。改动覆盖三处请求结构（`command.ExecRequest` / `file.EditRequest` / `coderun.Request`）与契约测试，新增 `internal/observability/trace_intent_test.go`、`internal/app/runtime_trace_intent_test.go`。

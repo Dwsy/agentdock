@@ -82,8 +82,8 @@ func (s ToolSpec) definition(cfg config.Config) ToolDefinition {
 		contract, _ = s.Contract(s.Name, cfg)
 	}
 	inputSchema := contract.InputSchema
-	if s.Name != "task_create" && s.Name != "task_manage" {
-		inputSchema = withOptionalTaskIDInputSchema(inputSchema)
+	if toolAcceptsTaskID(s.Name) {
+		inputSchema = withTaskIDInputSchema(inputSchema, cfg)
 	}
 	annotations := cloneToolAnnotations(s.Annotations)
 	if canonical, ok := mcpcontract.AnnotationContract(s.Name); ok {
@@ -102,7 +102,18 @@ func (s ToolSpec) definition(cfg config.Config) ToolDefinition {
 	}
 }
 
-func withOptionalTaskIDInputSchema(schema map[string]any) map[string]any {
+// toolAcceptsTaskID 判断工具是否接受 task_id。
+// task_create / task_manage 自己就是任务的来源与管理者，不能要求先有任务。
+func toolAcceptsTaskID(name string) bool {
+	return name != "task_create" && name != "task_manage"
+}
+
+// withTaskIDInputSchema 注入 task_id 参数。
+//
+// 默认它是可选的关联键；强制模式（AGENTDOCK_TASK_ID_REQUIRED）下把 task_id
+// 写进 required，客户端与模型从 schema 就能看出「这次调用必须挂任务」，
+// 不必等到被服务端拒绝才后知后觉。
+func withTaskIDInputSchema(schema map[string]any, cfg config.Config) map[string]any {
 	if len(schema) == 0 {
 		return schema
 	}
@@ -114,10 +125,39 @@ func withOptionalTaskIDInputSchema(schema map[string]any) map[string]any {
 		props = make(map[string]any, 1)
 	}
 	if _, exists := props["task_id"]; !exists {
-		props["task_id"] = toolcontract.String("Optional AgentDock task ID to associate this tool call with a persistent task.")
+		if cfg.TaskIDRequired {
+			props["task_id"] = toolcontract.String("Required AgentDock task ID. Call task_create first and pass the returned task_id in this call.")
+		} else {
+			props["task_id"] = toolcontract.String("Optional AgentDock task ID to associate this tool call with a persistent task.")
+		}
 	}
 	cloned["properties"] = props
+	if cfg.TaskIDRequired {
+		cloned["required"] = withRequiredProperty(schema["required"], "task_id")
+	}
 	return cloned
+}
+
+// withRequiredProperty 在保留原有必填项的前提下追加一个必填字段。
+// schema 里的 required 可能是 []string 也可能是 []any，两种都兼容。
+func withRequiredProperty(existing any, name string) []string {
+	required := make([]string, 0, 4)
+	switch values := existing.(type) {
+	case []string:
+		required = append(required, values...)
+	case []any:
+		for _, value := range values {
+			if text, ok := value.(string); ok {
+				required = append(required, text)
+			}
+		}
+	}
+	for _, item := range required {
+		if item == name {
+			return required
+		}
+	}
+	return append(required, name)
 }
 
 func cloneToolAnnotations(value *ToolAnnotations) *ToolAnnotations {

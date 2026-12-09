@@ -224,8 +224,11 @@ type Config struct {
 	NetworkCaptureMax            int
 	// ReadMaxLines / ReadMaxBytes 是 read_file 的默认输出预算：
 	// 「行数或字节先到为准」。0 表示用内置默认值。
-	ReadMaxLines  int
-	ReadMaxBytes  int
+	ReadMaxLines int
+	ReadMaxBytes int
+	// TaskIDRequired 打开后，所有带 task_id 的工具都必须携带任务 ID：
+	// 缺失即拒绝调用，不再是「可有可无的关联键」。
+	TaskIDRequired bool
 }
 
 // ACPProfile 表示一个可独立运行、独立持久化会话的 ACP 实例。
@@ -310,6 +313,11 @@ func FromEnv() (Config, error) {
 		return Config{}, err
 	}
 	readMaxBytes, err := getenvInt("AGENTDOCK_READ_MAX_BYTES", defaultReadMaxBytes)
+	if err != nil {
+		return Config{}, err
+	}
+	// 强制任务 ID 默认关闭：开了会让没有 task_create 的调用方直接失败。
+	taskIDRequired, err := getenvBool("AGENTDOCK_TASK_ID_REQUIRED", false)
 	if err != nil {
 		return Config{}, err
 	}
@@ -485,6 +493,7 @@ func FromEnv() (Config, error) {
 		NetworkCaptureMax:            networkCaptureMax,
 		ReadMaxLines:                 readMaxLines,
 		ReadMaxBytes:                 readMaxBytes,
+		TaskIDRequired:               taskIDRequired,
 	}, nil
 }
 

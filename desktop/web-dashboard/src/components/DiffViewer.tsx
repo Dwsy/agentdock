@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { Columns2, Rows3 } from 'lucide-react';
 import { usePersistedState } from '../lib/usePersistedState';
 import { fileDiffPreview, type DiffLine } from '../lib/diffPreview';
@@ -44,7 +44,7 @@ const rowBg: Record<string, string> = {
 };
 const sign: Record<string, string> = { add: '+', del: '-', ctx: ' ', hunk: '', meta: '' };
 
-function CodeLine({ line, side, tokens }: { line: DiffLine; side?: 'old' | 'new'; tokens?: ThemedToken[] }) {
+const CodeLine = memo(function CodeLine({ line, side, tokens }: { line: DiffLine; side?: 'old' | 'new'; tokens?: ThemedToken[] }) {
   return (
     <div className={`flex font-mono text-[11px] leading-[1.55] ${rowBg[line.type] || ''}`}>
       {side !== 'new' && <LineNo n={line.oldNo} kind={line.type} />}
@@ -55,7 +55,7 @@ function CodeLine({ line, side, tokens }: { line: DiffLine; side?: 'old' | 'new'
       </span>
     </div>
   );
-}
+});
 
 type DiffViewerProps = {
   diff: string;
@@ -155,7 +155,7 @@ export default function DiffViewer({ diff, filePath, moveTo, insertions, deletio
           </div>
         ) : (
           <div className="min-w-[720px] py-1">
-            <div className="sticky top-0 z-10 grid grid-cols-2 border-b border-border/60 bg-card/90 text-[10px] font-medium text-muted-foreground backdrop-blur">
+            <div className="sticky top-0 z-10 grid grid-cols-2 border-b border-border/60 bg-card/95 text-[10px] font-medium text-muted-foreground">
               <div className="border-r border-border/60 px-2 py-1 text-center">原始</div>
               <div className="px-2 py-1 text-center">修改后</div>
             </div>

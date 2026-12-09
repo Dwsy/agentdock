@@ -188,7 +188,8 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
   const [analyticsRefresh, setAnalyticsRefresh] = useState(0);
   const [pendingTraceNav, setPendingTraceNav] = useState<{ taskId?: string; traceId?: number } | undefined>(undefined);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [events, setEvents] = useState<RuntimeEvent[]>([]);
+  const eventsRef = useRef<RuntimeEvent[]>([]);
+  const [liveEvents, setLiveEvents] = useState<RuntimeEvent[]>([]);
   const [connected, setConnected] = useState(false);
   const [paused, setPaused] = useState(false);
   const pausedRef = useRef(paused);
@@ -270,7 +271,11 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
           void load(true);
         }
         if (pausedRef.current) return;
-        setEvents((prev) => [e, ...prev].slice(0, 200));
+        const next = [e, ...eventsRef.current].slice(0, 200);
+        eventsRef.current = next;
+        if (pageRef.current === 'live') {
+          setLiveEvents(next);
+        }
       },
       setConnected,
     );
@@ -319,10 +324,13 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
 
   const navigate = (id: PageId) => {
     pageRef.current = id;
+    if (id === 'live') setLiveEvents(eventsRef.current);
     setHashPage(id);
     setSidebarOpen(false);
     void load(true);
   };
+
+  const consumedTraceNav = useCallback(() => setPendingTraceNav(undefined), []);
 
   // 查看任务：就地弹出任务详情，不跳去任务页——追踪页里上下文还在，别把人扔走。
   const [detailTaskId, setDetailTaskId] = useState<string | undefined>(undefined);
@@ -343,6 +351,7 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
   useEffect(() => {
     if (prevPageRef.current !== page) {
       prevPageRef.current = page;
+      if (page === 'live') setLiveEvents(eventsRef.current);
       setSidebarOpen(false);
       void load(true);
     }
@@ -392,11 +401,14 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
       case 'live':
         return (
           <LivePage
-            events={events}
+            events={liveEvents}
             connected={connected}
             paused={paused}
             onTogglePause={() => setPaused((v) => !v)}
-            onClear={() => setEvents([])}
+            onClear={() => {
+              eventsRef.current = [];
+              setLiveEvents([]);
+            }}
           />
         );
       case 'traces':
@@ -406,7 +418,7 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
             tasks={tasks.tasks}
             initialTaskId={pendingTraceNav?.taskId}
             initialTraceId={pendingTraceNav?.traceId}
-            onConsumedInitial={() => setPendingTraceNav(undefined)}
+            onConsumedInitial={consumedTraceNav}
             onOpenTask={openTask}
           />
         );

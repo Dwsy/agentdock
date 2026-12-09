@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { compact, fmt } from '../ui';
+import Dropdown from './Dropdown';
 import {
   HISTORY_RANGES, historyBuckets, historyDateLabel, sumHistory,
   type HistoryBounds, type HistoryPoint, type HistorySelection,
@@ -43,12 +44,16 @@ export default function HistoryChart({ title, points, bounds, selection, onSelec
               </button>
             ))}
           </div>
-          <select aria-label="汇总单位" value={selection.group} onChange={(event) => {
-            setSelected('');
-            onSelection({ ...selection, group: event.target.value as HistorySelection['group'] });
-          }} className="glass-control h-9 rounded-lg bg-card px-2 text-xs text-foreground">
-            {groups.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-          </select>
+          <Dropdown
+            ariaLabel="汇总单位"
+            value={selection.group}
+            onChange={(next) => {
+              setSelected('');
+              onSelection({ ...selection, group: next as HistorySelection['group'] });
+            }}
+            options={groups.map(([key, label]) => ({ value: key, label }))}
+            className="h-9 px-2 text-xs"
+          />
         </div>
       </div>
       <div className="space-y-1 text-xs text-muted-foreground">
@@ -91,10 +96,13 @@ export default function HistoryChart({ title, points, bounds, selection, onSelec
             </div>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 text-xs">
-            <select aria-label="查看时段" value={active.from} onChange={(event) => setSelected(event.target.value)}
-              className="glass-control h-8 max-w-full rounded-lg bg-card px-2 text-foreground">
-              {measured.map((bucket) => <option key={bucket.from} value={bucket.from}>{historyDateLabel(bucket)}</option>)}
-            </select>
+            <Dropdown
+              ariaLabel="查看时段"
+              value={active.from}
+              onChange={setSelected}
+              options={measured.map((bucket) => ({ value: bucket.from, label: historyDateLabel(bucket) }))}
+              className="h-8 max-w-full px-2"
+            />
             <p className="tabular flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground" aria-live="polite">
               <span>{series[0].label} {fmt.format(active.first)}</span>
               <span>{series[1].label} {fmt.format(active.second)}</span>

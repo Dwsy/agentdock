@@ -4,6 +4,7 @@ import { CODE_HIGHLIGHT_PRESETS, DEFAULT_CODE_HIGHLIGHT, type CodeHighlightPrese
 import { Panel } from '../ui';
 import { useCodeHighlight } from './CodeHighlightProvider';
 import { CodeSource } from './CodeSource';
+import Dropdown from './Dropdown';
 
 const samples = {
   typescript: {
@@ -78,14 +79,14 @@ export default function CodeHighlightSettings() {
 
             <label className="block space-y-1.5 text-sm font-medium">
               <span className="block">高亮主题</span>
-              <select
+              <Dropdown
+                ariaLabel="高亮主题"
                 className={`${selectClass} block w-full disabled:opacity-60`}
                 value={preference.preset}
                 disabled={!preference.enabled}
-                onChange={(event) => setPreference({ ...preference, preset: event.currentTarget.value as CodeHighlightPreset })}
-              >
-                {CODE_HIGHLIGHT_PRESETS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
-              </select>
+                onChange={(next) => setPreference({ ...preference, preset: next as CodeHighlightPreset })}
+                options={CODE_HIGHLIGHT_PRESETS.map(({ id, label }) => ({ value: id, label }))}
+              />
             </label>
 
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -104,14 +105,13 @@ export default function CodeHighlightSettings() {
           <div className="min-w-0 self-start overflow-hidden rounded-xl border border-border/60">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-card/60 px-3 py-2">
               <h3 className="text-sm font-medium">实时预览</h3>
-              <select
-                aria-label="预览语言"
+              <Dropdown
+                ariaLabel="预览语言"
                 className={selectClass}
                 value={language}
-                onChange={(event) => setLanguage(event.currentTarget.value as PreviewLanguage)}
-              >
-                {Object.entries(samples).map(([id, { label }]) => <option key={id} value={id}>{label}</option>)}
-              </select>
+                onChange={(next) => setLanguage(next as PreviewLanguage)}
+                options={Object.entries(samples).map(([id, { label }]) => ({ value: id, label }))}
+              />
             </div>
             <CodeSource
               text={samples[language].text}

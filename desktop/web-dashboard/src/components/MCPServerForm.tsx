@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { ArrowLeft, Plug } from 'lucide-react';
 import { api, type MCPBinding, type MCPConfigAction, type MCPServerDetail, type MCPTransport } from '../api';
 import { SectionTitle } from '../ui';
+import Dropdown from './Dropdown';
 
 const control = 'glass-control w-full min-w-0 rounded-lg px-3 py-2 font-mono text-sm';
 
@@ -132,10 +133,16 @@ export default function MCPServerForm({ detail, onCancel, onSaved }: {
             </label>
             <label className="block space-y-1.5 text-sm font-medium">
               <span>传输方式</span>
-              <select className={control} value={draft.transport} onChange={(event) => setField('transport', event.target.value as MCPTransport)}>
-                <option value="streamable_http">Streamable HTTP</option>
-                <option value="stdio">stdio</option>
-              </select>
+              <Dropdown
+                ariaLabel="传输方式"
+                className={control}
+                value={draft.transport}
+                onChange={(next) => setField('transport', next as MCPTransport)}
+                options={[
+                  { value: 'streamable_http', label: 'Streamable HTTP' },
+                  { value: 'stdio', label: 'stdio' },
+                ]}
+              />
             </label>
           </div>
           <label className="block space-y-1.5 text-sm font-medium">

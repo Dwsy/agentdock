@@ -3,6 +3,7 @@ import { ChartNoAxesCombined } from 'lucide-react';
 import type { CallAnalytics, CallBucket } from '../api';
 import { Panel, SectionTitle, ms } from '../ui';
 import { countLabel, dataVolume, errorRate, windowTime } from './AnalyticsDetails';
+import Dropdown from '../components/Dropdown';
 
 type Metric = {
   label: string;
@@ -109,15 +110,19 @@ export default function AnalyticsTrend({ buckets, window, metricIndex, onMetric 
             </div>
           </div>
           <div className="mt-3 flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border/60 pt-3">
-            <label className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              时段
-              <select value={focusedIndex} onChange={(event) => setBucketsBack(intervals.length - 1 - Number(event.target.value))}
-                className="glass-control h-9 min-w-0 max-w-full rounded-lg bg-card px-2 text-xs text-foreground">
-                {intervals.map(({ bucket, start, end }, index) => (
-                  <option key={bucket.start} value={index}>{formatTime(start)} – {formatTime(end)}</option>
-                ))}
-              </select>
-            </label>
+            <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <span>时段</span>
+              <Dropdown
+                ariaLabel="时段"
+                value={String(focusedIndex)}
+                onChange={(next) => setBucketsBack(intervals.length - 1 - Number(next))}
+                options={intervals.map(({ bucket, start, end }, index) => ({
+                  value: String(index),
+                  label: `${formatTime(start)} – ${formatTime(end)}`,
+                }))}
+                className="h-9 min-w-0 max-w-full px-2 text-xs"
+              />
+            </div>
             <p className="tabular flex flex-wrap gap-3 text-xs font-medium">
               {metric.secondary ? (
                 <>

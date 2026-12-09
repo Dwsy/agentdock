@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Layers3, List } from 'lucide-react';
 import type { AnalyticsCall, CallAnalytics, CallFilters, CallGroup, CallMetrics } from '../api';
 import ListPagination from '../components/ListPagination';
+import Dropdown from '../components/Dropdown';
 import { recordDateTime } from '../lib/recordTime';
 import { Badge, Panel, SectionTitle, bytes, compact, fmt, ms } from '../ui';
 
@@ -83,13 +84,18 @@ export function CallBreakdown({ data, filters, applyFilters, dimension, onDimens
             </button>
           ))}
         </div>
-        <label className="flex items-center gap-2 text-xs text-muted-foreground">
-          降序
-          <select value={sort} onChange={(event) => { onSort(event.target.value as GroupSort); setGroupPage(1); }}
-            className="glass-control h-9 rounded-lg bg-card px-2 text-xs text-foreground">
-            {Object.entries(sortOptions).filter(([key]) => !isStage || !stageExcludedSorts.includes(key)).map(([key, option]) => <option key={key} value={key}>{option.label}</option>)}
-          </select>
-        </label>
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <span>降序</span>
+          <Dropdown
+            ariaLabel="降序维度"
+            value={sort}
+            onChange={(next) => { onSort(next as GroupSort); setGroupPage(1); }}
+            options={Object.entries(sortOptions)
+              .filter(([key]) => !isStage || !stageExcludedSorts.includes(key))
+              .map(([key, option]) => ({ value: key, label: option.label }))}
+            className="h-9 px-2 text-xs"
+          />
+        </div>
       </div>
       {isStage && <p className="mb-2 text-xs text-muted-foreground">按阶段执行次数统计。点选阶段会筛出包含它的整次调用。{stageBytes && '每次调用的完整入参与结果大小在其每个不同阶段分别计一次。'}</p>}
       {dimension === "by_client" && <p className="mb-2 text-xs text-muted-foreground">User-Agent 取自调用入口，可能来自中继。</p>}

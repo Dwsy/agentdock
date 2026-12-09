@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { api, nexusLinks, type NexusLink, type RemoteAccess } from '../api';
 import { Panel, SectionTitle } from '../ui';
+import Dropdown from '../components/Dropdown';
 
 /** 32 字节随机 hex，与桌面安装器生成的 token 形态一致。 */
 function randomToken(): string {
@@ -472,11 +473,17 @@ export default function RemoteAccessPage() {
           )}
           <div className="space-y-2">
             <FieldRow label="隧道模式" hint="none 仅本地 · quick 临时地址（重启会变）· named 固定域名">
-              <select value={tunnelMode} onChange={(e) => setTunnelMode(e.target.value)} className="glass-control shrink-0 rounded-md px-2 py-1.5 text-xs outline-none">
-                <option value="none">none（仅本地）</option>
-                <option value="quick">quick（临时隧道）</option>
-                <option value="named">named（固定域名）</option>
-              </select>
+              <Dropdown
+                ariaLabel="隧道模式"
+                value={tunnelMode}
+                onChange={setTunnelMode}
+                options={[
+                  { value: 'none', label: 'none（仅本地）' },
+                  { value: 'quick', label: 'quick（临时隧道）' },
+                  { value: 'named', label: 'named（固定域名）' },
+                ]}
+                className="shrink-0 px-2 py-1.5 text-xs"
+              />
             </FieldRow>
             {tunnelMode === 'named' && (
               <>

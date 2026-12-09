@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { api, type AppConfig } from '../api';
 import CodeHighlightSettings from '../components/CodeHighlightSettings';
+import Dropdown from '../components/Dropdown';
 import ToolProfiles from '../components/ToolProfiles';
 import { Panel, SectionTitle } from '../ui';
 
@@ -95,9 +96,13 @@ function FieldRow({ field, value, onChange }: { field: Field; value: string; onC
           <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${value === 'true' ? 'left-[22px]' : 'left-0.5'}`} />
         </button>
       ) : field.kind === 'enum' ? (
-        <select value={value} onChange={(e) => onChange(e.target.value)} className="glass-control shrink-0 rounded-md px-2 py-1.5 text-xs outline-none">
-          {field.options?.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-        </select>
+        <Dropdown
+          ariaLabel={field.label}
+          value={value}
+          onChange={onChange}
+          options={(field.options ?? []).map((o) => ({ value: o.value, label: o.label }))}
+          className="shrink-0 px-2 py-1.5 text-xs"
+        />
       ) : (
         <input
           type={field.kind === 'int' ? 'number' : 'text'}

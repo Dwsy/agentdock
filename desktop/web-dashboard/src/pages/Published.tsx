@@ -26,6 +26,7 @@ import {
 import { api, type ArtifactItem, type Artifacts as ArtifactsData } from '../api';
 import { Badge, EmptyState, Panel, SectionTitle, bytes, relTime } from '../ui';
 import { usePersistedState } from '../lib/usePersistedState';
+import Dropdown from '../components/Dropdown';
 import { moveListSelection } from '../lib/listKeyboard';
 import ArtifactPreview from '../components/ArtifactPreview';
 import {
@@ -342,15 +343,13 @@ export default function PublishedPage({
               </div>
               <div className="flex items-center gap-2 text-xs">
                 <span className="text-muted-foreground">有效期</span>
-                <select
-                  value={retentionSec}
-                  onChange={(e) => setRetentionSec(Number(e.target.value))}
-                  className="glass-control rounded-md px-2.5 py-1 text-xs outline-none"
-                >
-                  {RETENTION_OPTIONS.map((opt) => (
-                    <option key={opt.seconds} value={opt.seconds}>{opt.label}</option>
-                  ))}
-                </select>
+                <Dropdown
+                  ariaLabel="有效期"
+                  value={String(retentionSec)}
+                  onChange={(next) => setRetentionSec(Number(next))}
+                  options={RETENTION_OPTIONS.map((opt) => ({ value: String(opt.seconds), label: opt.label }))}
+                  className="px-2.5 py-1 text-xs"
+                />
               </div>
             </div>
 

@@ -5,6 +5,7 @@ import { recordDateTime } from '../lib/recordTime';
 import { EmptyState, Panel, StatCard, fmt, ms } from '../ui';
 import { CallBreakdown, RecentCalls, countLabel, dataVolume, errorRate, sourceLabel, type GroupDimension, type GroupSort } from './AnalyticsDetails';
 import AnalyticsTrend from './AnalyticsTrend';
+import Dropdown from '../components/Dropdown';
 
 type Props = { refreshKey: number; onOpenTraces: () => void };
 type CallRequest = { query: string; scope: string; refreshKey: number; retry: number };
@@ -23,14 +24,16 @@ function FacetSelect({ label, value, options, onChange, format = (option) => opt
 }) {
   const choices = value && !options.includes(value) ? [value, ...options] : options;
   return (
-    <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
-      {label}
-      <select className="glass-control h-9 w-full min-w-0 rounded-lg bg-card px-2 text-sm text-foreground" value={value}
-        onChange={(event) => onChange(event.target.value)}>
-        <option value="">全部</option>
-        {choices.map((choice) => <option key={choice} value={choice}>{format(choice)}</option>)}
-      </select>
-    </label>
+    <div className="grid min-w-0 gap-1 text-xs text-muted-foreground">
+      <span>{label}</span>
+      <Dropdown
+        ariaLabel={label}
+        value={value}
+        onChange={onChange}
+        options={[{ value: '', label: '全部' }, ...choices.map((choice) => ({ value: choice, label: format(choice) }))]}
+        className="h-9 w-full min-w-0 px-2 text-sm"
+      />
+    </div>
   );
 }
 

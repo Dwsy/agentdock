@@ -4,6 +4,7 @@ import { api, type FileChanges as FileChangesData, type FileChange, type Tasks a
 import { Panel, SectionTitle, Badge, fmt, relTime } from '../ui';
 import HistoryChart from '../components/HistoryChart';
 import Modal from '../components/Modal';
+import Dropdown from '../components/Dropdown';
 import { DEFAULT_HISTORY_SELECTION, HISTORY_RANGES, historyBounds, historyDateLabel, inHistoryBounds, localHistoryDate } from '../lib/historyStats';
 import FileTree from '../components/FileTree';
 import { buildProjectGroups } from '../lib/taskProjects';
@@ -264,19 +265,21 @@ export default function FileChanges({
             {(taskOptions.length > 0 || activeTaskId) && (
               <div className={`mb-2 flex items-center gap-1 rounded-lg px-2 py-1 ${activeTaskId ? 'glass-chosen' : 'glass-control'}`}>
                 <ListChecks size={13} aria-hidden="true" className="shrink-0 text-sky-500" />
-                <select
-                  aria-label="按任务筛选文件变更"
+                <Dropdown
+                  bare
+                  ariaLabel="按任务筛选文件变更"
                   value={taskFilter}
-                  onChange={(event) => setTaskFilter(event.target.value)}
-                  className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none"
-                >
-                  <option value="">全部任务</option>
-                  {taskOptions.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.title !== item.id ? `${item.title} (${item.id})` : item.id}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setTaskFilter}
+                  options={[
+                    { value: '', label: '全部任务' },
+                    ...taskOptions.map((item) => ({
+                      value: item.id,
+                      label: item.title !== item.id ? item.title : item.id,
+                      hint: item.title !== item.id ? item.id : undefined,
+                    })),
+                  ]}
+                  className="min-w-0 flex-1 px-1 py-0.5 text-xs"
+                />
                 {activeTaskId && (
                   <button
                     type="button"

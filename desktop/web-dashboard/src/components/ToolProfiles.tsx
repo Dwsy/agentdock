@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 
 import { AlertTriangle, Plug, RefreshCw, Save } from 'lucide-react';
 import { api, type ToolProfileAction, type ToolProfilesState } from '../api';
 import { Panel, SectionTitle } from '../ui';
+import Dropdown from './Dropdown';
 
 type Request = { action: 'load' } | ToolProfileAction;
 type Tool = ToolProfilesState['tools'][number];
@@ -126,12 +127,17 @@ export default function ToolProfiles() {
           </p>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="min-w-0 space-y-1">
-              <label className="block text-xs font-medium" htmlFor="mcp-profile-select">切换 Profile</label>
+              <span className="block text-xs font-medium">切换 Profile</span>
               <div className="flex gap-2">
-                <select id="mcp-profile-select" className={`${control} w-full min-w-0`} value={selectedProfile} disabled={busy} onChange={(event) => setTargetProfile(event.target.value === activeProfile ? '' : event.target.value)}>
-                  {!activeProfile && <option value="" disabled>选择 Profile</option>}
-                  {state.profiles.map((profile) => <option key={profile} value={profile}>{profileLabel(profile)}</option>)}
-                </select>
+                <Dropdown
+                  ariaLabel="切换 Profile"
+                  className={`${control} w-full min-w-0`}
+                  value={selectedProfile}
+                  disabled={busy}
+                  onChange={(next) => setTargetProfile(next === activeProfile ? '' : next)}
+                  options={state.profiles.map((profile) => ({ value: profile, label: profileLabel(profile) }))}
+                  placeholder={activeProfile ? '选择 Profile' : '选择 Profile'}
+                />
                 <button type="button" className={button} onClick={activate} disabled={busy || !selectedProfile || selectedProfile === activeProfile}>
                   {pending?.action === 'activate' ? '切换中…' : '切换'}
                 </button>

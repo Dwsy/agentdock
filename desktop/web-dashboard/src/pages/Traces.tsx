@@ -4,6 +4,7 @@ import { api, type Traces as TracesData, type TraceRecord, type Task } from '../
 import { Panel, SectionTitle, fmt, ms, relTime } from '../ui';
 import TraceDetail from '../components/TraceDetail';
 import CopyButton from '../components/CopyButton';
+import Dropdown from '../components/Dropdown';
 import ListPagination from '../components/ListPagination';
 import { recordDateTime } from '../lib/recordTime';
 import { groupTracesByProject, type TraceProjectGroup } from '../lib/traceProjects';
@@ -467,11 +468,13 @@ export default function Traces({
       />
 
       <div className="mb-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="工具与请求头筛选">
-        <select aria-label="按工具筛选" value={tool} onChange={(event) => changeTool(event.target.value)}
-          className="glass-control min-w-28 flex-1 rounded-md px-2 py-1.5 text-xs sm:hidden">
-          <option value="all">全部工具</option>
-          {tools.map((name) => <option key={name} value={name}>{name}</option>)}
-        </select>
+        <Dropdown
+          ariaLabel="按工具筛选"
+          value={tool}
+          onChange={changeTool}
+          options={[{ value: 'all', label: '全部工具' }, ...tools.map((name) => ({ value: name, label: name }))]}
+          className="min-w-28 flex-1 px-2 py-1.5 text-xs sm:hidden"
+        />
         <button type="button" onClick={() => changeTool('all')} aria-pressed={tool === 'all'} className={`glass-control hidden rounded-md px-2.5 py-1 text-[11px] sm:inline-flex ${tool === 'all' ? 'text-foreground' : 'text-muted-foreground'}`}>
           全部工具
         </button>
@@ -483,19 +486,21 @@ export default function Traces({
         {(taskOptions.length > 0 || traceTaskId) && (
           <div className={`flex min-w-0 items-center rounded-md ${traceTaskId ? 'glass-chosen' : 'glass-control'}`}>
             <ListChecks size={12} aria-hidden="true" className="ml-2 shrink-0 text-sky-500" />
-            <select
-              aria-label="按任务筛选"
+            <Dropdown
+              bare
+              ariaLabel="按任务筛选"
               value={taskFilter}
-              onChange={(event) => changeTaskFilter(event.target.value)}
-              className="max-w-44 bg-transparent px-1.5 py-1 text-[11px] text-foreground outline-none"
-            >
-              <option value="">全部任务</option>
-              {taskOptions.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.title !== item.id ? `${item.title} (${item.id})` : item.id}
-                </option>
-              ))}
-            </select>
+              onChange={changeTaskFilter}
+              options={[
+                { value: '', label: '全部任务' },
+                ...taskOptions.map((item) => ({
+                  value: item.id,
+                  label: item.title !== item.id ? item.title : item.id,
+                  hint: item.title !== item.id ? item.id : undefined,
+                })),
+              ]}
+              className="max-w-44 flex-1 px-1.5 py-1 text-[11px]"
+            />
             {traceTaskId && (
               <>
                 {onOpenTask && (

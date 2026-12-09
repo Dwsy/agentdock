@@ -15,6 +15,7 @@ import type { Tasks as TasksData, Alerts as AlertsData, Task } from '../api';
 import { Badge, Panel, fmt, relTime } from '../ui';
 import { usePersistedState } from '../lib/usePersistedState';
 import Modal from '../components/Modal';
+import Dropdown from '../components/Dropdown';
 import TaskDetailPage from './TaskDetailPage';
 import {
   ALL_PROJECTS,
@@ -338,21 +339,21 @@ export default function Tasks({
         </aside>
 
         <div className="min-w-0 space-y-3">
-          <label className="block lg:hidden">
-            <span className="sr-only">选择项目</span>
-            <select
+          <div className="lg:hidden">
+            <Dropdown
+              ariaLabel="选择项目"
               value={projectKey}
-              onChange={(event) => selectProject(event.target.value)}
-              className="glass-control w-full rounded-lg bg-transparent px-3 py-2 text-sm"
-            >
-              <option value={ALL_PROJECTS}>全部项目（{data.tasks.length}）</option>
-              {groups.map((group) => (
-                <option key={group.key || 'unclassified'} value={group.key}>
-                  {group.name}（{group.counts.total}）
-                </option>
-              ))}
-            </select>
-          </label>
+              onChange={selectProject}
+              options={[
+                { value: ALL_PROJECTS, label: `全部项目（${data.tasks.length}）` },
+                ...groups.map((group) => ({
+                  value: group.key,
+                  label: `${group.name}（${group.counts.total}）`,
+                })),
+              ]}
+              className="w-full px-3 py-2 text-sm"
+            />
+          </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <ListChecks size={15} className="text-muted-foreground" />

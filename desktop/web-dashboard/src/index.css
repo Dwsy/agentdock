@@ -338,6 +338,64 @@ html:has(.background-dialog[open]) {
   backdrop-filter: var(--workspace-blur, none);
 }
 
+/* macOS 合成器在带 backdrop-filter 的大容器内嵌套 overflow 滚动与子级 backdrop-filter 时易丢失图块，
+   内含独立滚动区的工作区面板与内部控件关闭实时模糊，保留半透明底色与边框高光。 */
+.app-main main .trace-workspace,
+.app-main main .glass-panel:not(:where(.glass-panel .glass-panel)):has(.overflow-auto, .overflow-y-auto),
+.app-main main .glass-control {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.trace-list,
+.trace-detail-pane,
+.code-surface {
+  transform: translateZ(0);
+}
+
+/* 调用追踪列表项：整卡统一响应 hover 与选中态，中性克制的 macOS 列表卡片质感。 */
+.trace-row {
+  border-radius: 10px;
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.trace-row:has(> button:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.trace-row:hover {
+  background-color: rgb(0 0 0 / 3.5%);
+}
+
+.dark .trace-row:hover {
+  background-color: rgb(255 255 255 / 4.5%);
+}
+
+.trace-row.is-selected {
+  background-color: rgb(255 255 255 / 92%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255),
+    0 0 0 1px rgb(15 23 42 / 9%),
+    0 1px 3px rgb(15 23 42 / 7%);
+}
+
+.trace-row.is-selected:hover {
+  background-color: rgb(255 255 255 / 96%);
+}
+
+.dark .trace-row.is-selected {
+  background-color: rgb(255 255 255 / 9%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 14%),
+    0 0 0 1px rgb(255 255 255 / 12%),
+    0 2px 6px rgb(0 0 0 / 28%);
+}
+
+.dark .trace-row.is-selected:hover {
+  background-color: rgb(255 255 255 / 11%);
+}
+
 .bg-trace-reading {
   background-color: var(--card);
   background-color: color-mix(in srgb, var(--card) var(--workspace-detail-strength, 100%), transparent);

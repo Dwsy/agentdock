@@ -191,25 +191,38 @@ export default function FileChanges({
     statsButton.current?.focus();
   }, []);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const taskTitleById = useMemo(() => {
-    const map = new Map<string, string>();
+  const taskById = useMemo(() => {
+    const map = new Map<string, TasksData['tasks'][number]>();
     for (const t of tasks.tasks) {
-      if (t.id && t.title) map.set(t.id, t.title);
+      if (t.id) map.set(t.id, t);
     }
     return map;
   }, [tasks.tasks]);
+  const taskTitleById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const [id, t] of taskById) {
+      if (t.title) map.set(id, t.title);
+    }
+    return map;
+  }, [taskById]);
   const taskOptions = useMemo(() => {
-    const seen = new Map<string, string>();
+    const seen = new Map<string, { id: string; title: string; project?: string; updatedAt?: string }>();
+    const add = (id: string) => {
+      if (!id || seen.has(id)) return;
+      const task = taskById.get(id);
+      seen.set(id, {
+        id,
+        title: task?.title || id,
+        project: task?.project,
+        updatedAt: task?.updated_at,
+      });
+    };
     for (const change of data.changes) {
-      if (change.task_id && !seen.has(change.task_id)) {
-        seen.set(change.task_id, taskTitleById.get(change.task_id) || change.task_id);
-      }
+      if (change.task_id) add(change.task_id);
     }
-    if (taskFilter && !seen.has(taskFilter)) {
-      seen.set(taskFilter, taskTitleById.get(taskFilter) || taskFilter);
-    }
-    return [...seen.entries()].map(([id, title]) => ({ id, title }));
-  }, [data.changes, taskTitleById, taskFilter]);
+    if (taskFilter) add(taskFilter);
+    return [...seen.values()];
+  }, [data.changes, taskById, taskFilter]);
   const today = localHistoryDate();
   const dated = useMemo(() => data.changes.map((change) => ({ change, date: localHistoryDate(change.started_at) })), [data.changes]);
   const dates = useMemo(() => dated.map(({ date }) => date), [dated]);
@@ -267,6 +280,8 @@ export default function FileChanges({
                 <ListChecks size={13} aria-hidden="true" className="shrink-0 text-sky-500" />
                 <Dropdown
                   bare
+                  searchable
+                  searchPlaceholder="搜索任务标题、ID 或项目…"
                   ariaLabel="按任务筛选文件变更"
                   value={taskFilter}
                   onChange={setTaskFilter}
@@ -276,6 +291,9 @@ export default function FileChanges({
                       value: item.id,
                       label: item.title !== item.id ? item.title : item.id,
                       hint: item.title !== item.id ? item.id : undefined,
+                      meta: item.project || undefined,
+                      time: item.updatedAt ? relTime(item.updatedAt) : undefined,
+                      keywords: [item.id, item.title, item.project].filter(Boolean).join(' '),
                     })),
                   ]}
                   className="min-w-0 flex-1 px-1 py-0.5 text-xs"

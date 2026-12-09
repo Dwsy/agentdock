@@ -80,7 +80,7 @@ function TraceRow({ record, project, taskTitle, fileNames, selected, onSelect }:
   // 标题本身就是路径时不再重复一遍文件行，只留其余文件。
   const extraChips = titleFromPath ? chips.slice(1) : chips;
   return (
-    <div className={`relative rounded-lg ${selected ? 'glass-chosen' : ''}`}>
+    <div className={`trace-row relative rounded-[10px] ${selected ? 'is-selected' : ''}`}>
       {selected && <span aria-hidden="true" className="pointer-events-none absolute inset-y-2 left-0 w-0.5 rounded-full bg-primary" />}
       <button
         data-trace-id={record.id}
@@ -91,7 +91,7 @@ function TraceRow({ record, project, taskTitle, fileNames, selected, onSelect }:
         }}
         aria-current={selected ? true : undefined}
         aria-keyshortcuts="ArrowUp ArrowDown"
-        className="flex w-full items-start gap-2 rounded-lg p-2 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring hover:bg-card/60"
+        className="flex w-full items-start gap-2 rounded-[10px] p-2 text-left outline-none"
       >
         {outcome === 'error' ? <XCircle size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-red-500" />
           : outcome === 'running' ? <Clock3 size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-amber-500" />
@@ -341,31 +341,43 @@ export default function Traces({
       .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
   }, [pageRecords, dim]);
 
-  const taskTitleById = useMemo(() => {
-    const map = new Map<string, string>();
+  const taskById = useMemo(() => {
+    const map = new Map<string, Task>();
     for (const t of tasks ?? []) {
-      if (t.id && t.title) map.set(t.id, t.title);
+      if (t.id) map.set(t.id, t);
     }
     return map;
   }, [tasks]);
 
+  const taskTitleById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const [id, t] of taskById) {
+      if (t.title) map.set(id, t.title);
+    }
+    return map;
+  }, [taskById]);
+
   const taskOptions = useMemo(() => {
-    const seen = new Map<string, string>();
+    const seen = new Map<string, { id: string; title: string; project?: string; updatedAt?: string }>();
+    const add = (id: string) => {
+      if (!id || seen.has(id)) return;
+      const task = taskById.get(id);
+      seen.set(id, {
+        id,
+        title: task?.title || id,
+        project: task?.project,
+        updatedAt: task?.updated_at,
+      });
+    };
     for (const r of pageRecords) {
-      if (r.task_id && !seen.has(r.task_id)) {
-        seen.set(r.task_id, taskTitleById.get(r.task_id) || r.task_id);
-      }
+      if (r.task_id) add(r.task_id);
     }
     for (const t of tasks ?? []) {
-      if (t.id && !seen.has(t.id)) {
-        seen.set(t.id, t.title || t.id);
-      }
+      if (t.id) add(t.id);
     }
-    if (traceTaskId && !seen.has(traceTaskId)) {
-      seen.set(traceTaskId, taskTitleById.get(traceTaskId) || traceTaskId);
-    }
-    return [...seen.entries()].map(([id, title]) => ({ id, title }));
-  }, [pageRecords, tasks, taskTitleById, traceTaskId]);
+    if (traceTaskId) add(traceTaskId);
+    return [...seen.values()];
+  }, [pageRecords, tasks, taskById, traceTaskId]);
 
   const rows = useMemo(
     () =>
@@ -502,26 +514,35 @@ export default function Traces({
       />
 
       <div className="mb-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="工具与请求头筛选">
-        <Dropdown
-          ariaLabel="按工具筛选"
-          value={tool}
-          onChange={changeTool}
-          options={[{ value: 'all', label: '全部工具' }, ...tools.map((name) => ({ value: name, label: name }))]}
-          className="min-w-28 flex-1 px-2 py-1.5 text-xs sm:hidden"
-        />
-        <button type="button" onClick={() => changeTool('all')} aria-pressed={tool === 'all'} className={`glass-control hidden rounded-md px-2.5 py-1 text-[11px] sm:inline-flex ${tool === 'all' ? 'text-foreground' : 'text-muted-foreground'}`}>
-          全部工具
-        </button>
-        {tools.map((name) => (
-          <button type="button" key={name} onClick={() => changeTool(name)} aria-pressed={tool === name} className={`glass-control hidden items-center gap-1 rounded-md px-2.5 py-1 font-mono text-[11px] sm:flex ${tool === name ? 'text-foreground' : 'text-muted-foreground'}`}>
-            <Wrench size={11} aria-hidden="true" /> {name}
-          </button>
-        ))}
+        <div className={`flex min-w-0 items-center rounded-md ${tool !== 'all' ? 'glass-chosen' : 'glass-control'}`}>
+          <Wrench size={12} aria-hidden="true" className="ml-2 shrink-0 text-muted-foreground" />
+          <Dropdown
+            bare
+            ariaLabel="按工具筛选"
+            value={tool}
+            onChange={changeTool}
+            options={[{ value: 'all', label: '全部工具' }, ...tools.map((name) => ({ value: name, label: name }))]}
+            className="min-w-28 max-w-48 flex-1 px-1.5 py-1 text-[11px]"
+          />
+          {tool !== 'all' && (
+            <button
+              type="button"
+              onClick={() => changeTool('all')}
+              aria-label="清除工具筛选"
+              title="清除工具筛选"
+              className="shrink-0 rounded-md px-1.5 py-1 text-muted-foreground hover:text-foreground"
+            >
+              <X size={12} aria-hidden="true" />
+            </button>
+          )}
+        </div>
         {(taskOptions.length > 0 || traceTaskId) && (
           <div className={`flex min-w-0 items-center rounded-md ${traceTaskId ? 'glass-chosen' : 'glass-control'}`}>
             <ListChecks size={12} aria-hidden="true" className="ml-2 shrink-0 text-sky-500" />
             <Dropdown
               bare
+              searchable
+              searchPlaceholder="搜索任务标题、ID 或项目…"
               ariaLabel="按任务筛选"
               value={taskFilter}
               onChange={changeTaskFilter}
@@ -531,6 +552,9 @@ export default function Traces({
                   value: item.id,
                   label: item.title !== item.id ? item.title : item.id,
                   hint: item.title !== item.id ? item.id : undefined,
+                  meta: item.project || undefined,
+                  time: item.updatedAt ? relTime(item.updatedAt) : undefined,
+                  keywords: [item.id, item.title, item.project].filter(Boolean).join(' '),
                 })),
               ]}
               className="max-w-44 flex-1 px-1.5 py-1 text-[11px]"
@@ -609,21 +633,21 @@ export default function Traces({
 
       {/* 请求头分组：选一个维度看聚合数字，点某组按该值筛选 */}
       <div id={headersId} hidden={openFilter !== 'headers'} className="mb-3 space-y-1.5">
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="text-[11px] text-muted-foreground">本页请求头</span>
-          {headerDims.map((d) => (
-            <button
-              key={d.key}
-              aria-pressed={dimKey === d.key}
-              onClick={() => {
-                setDimKey(dimKey === d.key ? null : d.key);
-                setHeaderValue(null);
-              }}
-              className={`glass-control rounded-md px-2 py-0.5 font-mono text-[11px] ${dimKey === d.key ? 'text-foreground' : 'text-muted-foreground'}`}
-            >
-              {d.label}
-            </button>
-          ))}
+          <Dropdown
+            ariaLabel="选择请求头分组维度"
+            value={dimKey ?? ''}
+            onChange={(value) => {
+              setDimKey(value || null);
+              setHeaderValue(null);
+            }}
+            options={[
+              { value: '', label: '不分组' },
+              ...headerDims.map((d) => ({ value: d.key, label: d.label })),
+            ]}
+            className="min-w-36 max-w-64 px-2 py-1 text-[11px]"
+          />
         </div>
         {dim && (
           <div className="scrollbar-thin relative max-h-44 overflow-y-auto rounded-xl border border-border/60 bg-muted/10 p-1.5">

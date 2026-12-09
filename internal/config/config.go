@@ -66,6 +66,13 @@ const (
 	defaultNetworkCaptureMax = 200
 	maxNetworkCaptureMax     = 2000
 
+	// read_file 的默认输出预算：行数或字节先到为准。
+	// 默认对齐 pi read 工具的 2000 行 / 50KB，可在配置里放宽。
+	defaultReadMaxLines = 2000
+	defaultReadMaxBytes = 50 * 1024
+	maxReadMaxLines     = 20000
+	maxReadMaxBytes     = 4 * 1024 * 1024
+
 	defaultManualLLMPreviewBytes      = 1800
 	minManualLLMPreviewBytes          = 256
 	maxManualLLMPreviewBytes          = 32 * 1024
@@ -215,6 +222,10 @@ type Config struct {
 	UsageCountMode               TokenCountMode
 	NetworkCaptureEnabled        bool
 	NetworkCaptureMax            int
+	// ReadMaxLines / ReadMaxBytes 是 read_file 的默认输出预算：
+	// 「行数或字节先到为准」。0 表示用内置默认值。
+	ReadMaxLines  int
+	ReadMaxBytes  int
 }
 
 // ACPProfile 表示一个可独立运行、独立持久化会话的 ACP 实例。
@@ -291,6 +302,14 @@ func FromEnv() (Config, error) {
 		return Config{}, err
 	}
 	networkCaptureMax, err := getenvInt("AGENTDOCK_NETWORK_CAPTURE_MAX", defaultNetworkCaptureMax)
+	if err != nil {
+		return Config{}, err
+	}
+	readMaxLines, err := getenvInt("AGENTDOCK_READ_MAX_LINES", defaultReadMaxLines)
+	if err != nil {
+		return Config{}, err
+	}
+	readMaxBytes, err := getenvInt("AGENTDOCK_READ_MAX_BYTES", defaultReadMaxBytes)
 	if err != nil {
 		return Config{}, err
 	}
@@ -464,6 +483,8 @@ func FromEnv() (Config, error) {
 		UsageCountMode:               usageCountMode,
 		NetworkCaptureEnabled:        networkCaptureEnabled,
 		NetworkCaptureMax:            networkCaptureMax,
+		ReadMaxLines:                 readMaxLines,
+		ReadMaxBytes:                 readMaxBytes,
 	}, nil
 }
 
@@ -524,6 +545,18 @@ func (c *Config) Normalize() error {
 	}
 	if c.NetworkCaptureMax < 1 || c.NetworkCaptureMax > maxNetworkCaptureMax {
 		return fmt.Errorf("AGENTDOCK_NETWORK_CAPTURE_MAX must be between 1 and %d: %d", maxNetworkCaptureMax, c.NetworkCaptureMax)
+	}
+	if c.ReadMaxLines == 0 {
+		c.ReadMaxLines = defaultReadMaxLines
+	}
+	if c.ReadMaxBytes == 0 {
+		c.ReadMaxBytes = defaultReadMaxBytes
+	}
+	if c.ReadMaxLines < 1 || c.ReadMaxLines > maxReadMaxLines {
+		return fmt.Errorf("AGENTDOCK_READ_MAX_LINES must be between 1 and %d: %d", maxReadMaxLines, c.ReadMaxLines)
+	}
+	if c.ReadMaxBytes < 1 || c.ReadMaxBytes > maxReadMaxBytes {
+		return fmt.Errorf("AGENTDOCK_READ_MAX_BYTES must be between 1 and %d: %d", maxReadMaxBytes, c.ReadMaxBytes)
 	}
 	if err := c.normalizeManualLLM(); err != nil {
 		return err

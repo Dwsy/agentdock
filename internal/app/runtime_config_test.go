@@ -46,3 +46,28 @@ func TestTraceArchiveDaysIsEditableAndValidated(t *testing.T) {
 		}
 	}
 }
+
+// read_file 的输出预算必须在配置页可编辑，且有范围校验。
+func TestReadBudgetKeysAreEditableAndValidated(t *testing.T) {
+	for _, key := range []string{"AGENTDOCK_READ_MAX_LINES", "AGENTDOCK_READ_MAX_BYTES"} {
+		if !isEditableConfigKey(key) {
+			t.Fatalf("%s must be editable from the web dashboard", key)
+		}
+	}
+	if err := validateConfigUpdate("AGENTDOCK_READ_MAX_LINES", "500"); err != nil {
+		t.Fatalf("valid line budget rejected: %v", err)
+	}
+	if err := validateConfigUpdate("AGENTDOCK_READ_MAX_BYTES", "131072"); err != nil {
+		t.Fatalf("valid byte budget rejected: %v", err)
+	}
+	for _, invalid := range []string{"0", "20001", "week"} {
+		if err := validateConfigUpdate("AGENTDOCK_READ_MAX_LINES", invalid); err == nil {
+			t.Fatalf("line budget %q must be rejected", invalid)
+		}
+	}
+	for _, invalid := range []string{"0", "4194305", "kb"} {
+		if err := validateConfigUpdate("AGENTDOCK_READ_MAX_BYTES", invalid); err == nil {
+			t.Fatalf("byte budget %q must be rejected", invalid)
+		}
+	}
+}

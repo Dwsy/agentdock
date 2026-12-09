@@ -43,12 +43,25 @@ const (
 )
 
 // readOutputCaps 返回本次 read_file 的字节与行数预算，两者先到为准。
+//
+// 默认预算来自运行时配置（AGENTDOCK_READ_MAX_BYTES / AGENTDOCK_READ_MAX_LINES），
+// 未配置时回退到内置默认值。
+//
 // 行数上限只在默认字节预算内生效：调用方显式放大 max_bytes 表示要完整内容，
-// 此时不再按 2000 行悄悄削掉，与 exec_command 的裁剪规则保持一致。
-func readOutputCaps(requested *int) (maxBytes, maxLines int) {
-	maxBytes = boundedInt(intValue(requested, DefaultReadMaxBytes), DefaultReadMaxBytes, 1, maxTextOutputBytes)
-	if maxBytes > DefaultReadMaxBytes {
+// 此时不再按行数悄悄削掉，与 exec_command 的裁剪规则保持一致。
+func (svc *Service) readOutputCaps(requested *int) (maxBytes, maxLines int) {
+	cfg := svc.currentConfig()
+	defaultBytes := DefaultReadMaxBytes
+	defaultLines := DefaultReadMaxLines
+	if cfg.ReadMaxBytes > 0 {
+		defaultBytes = cfg.ReadMaxBytes
+	}
+	if cfg.ReadMaxLines > 0 {
+		defaultLines = cfg.ReadMaxLines
+	}
+	maxBytes = boundedInt(intValue(requested, defaultBytes), defaultBytes, 1, maxTextOutputBytes)
+	if maxBytes > defaultBytes {
 		return maxBytes, 0
 	}
-	return maxBytes, DefaultReadMaxLines
+	return maxBytes, defaultLines
 }

@@ -54,6 +54,8 @@ var editableConfigKeys = []string{
 	"AGENTDOCK_TRACE_ARCHIVE_DAYS",
 	"AGENTDOCK_NETWORK_CAPTURE_ENABLED",
 	"AGENTDOCK_NETWORK_CAPTURE_MAX",
+	"AGENTDOCK_READ_MAX_LINES",
+	"AGENTDOCK_READ_MAX_BYTES",
 }
 
 func init() {
@@ -135,6 +137,8 @@ func (r *Runtime) RuntimeConfig() Result {
 		"AGENTDOCK_TRACE_ARCHIVE_DAYS":             strconv.Itoa(cfg.TraceArchiveDays),
 		"AGENTDOCK_NETWORK_CAPTURE_ENABLED":        strconv.FormatBool(cfg.NetworkCaptureEnabled),
 		"AGENTDOCK_NETWORK_CAPTURE_MAX":            strconv.Itoa(cfg.NetworkCaptureMax),
+		"AGENTDOCK_READ_MAX_LINES":                 strconv.Itoa(cfg.ReadMaxLines),
+		"AGENTDOCK_READ_MAX_BYTES":                 strconv.Itoa(cfg.ReadMaxBytes),
 	}
 	_, rootErr := configRuntimeRoot()
 	configFile, fileErr := configEnvFilePath()
@@ -275,6 +279,16 @@ func validateConfigUpdate(key, value string) error {
 		n, err := strconv.Atoi(strings.TrimSpace(value))
 		if err != nil || n < 1 || n > 100000 {
 			return errors.New("network_capture_max 必须是 1-100000 的整数")
+		}
+	case "AGENTDOCK_READ_MAX_LINES":
+		n, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || n < 1 || n > 20000 {
+			return errors.New("read_max_lines 必须是 1-20000 的整数")
+		}
+	case "AGENTDOCK_READ_MAX_BYTES":
+		n, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || n < 1 || n > 4194304 {
+			return errors.New("read_max_bytes 必须是 1-4194304 的整数")
 		}
 	case "AGENTDOCK_MANUAL_LLM_PREVIEW_BYTES":
 		if err := validateIntRange(value, manualllm.ConfigMinPreview, manualllm.ConfigMaxPreview, "preview_bytes"); err != nil {

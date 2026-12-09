@@ -171,7 +171,7 @@ func (svc *Service) readFileWSL(ctx context.Context, request ReadRequest, select
 		return nil, err
 	}
 	content, _ := loaded["content"].(string)
-	maxBytes, maxLines := readOutputCaps(request.MaxBytes)
+	maxBytes, maxLines := svc.readOutputCaps(request.MaxBytes)
 	sliced, meta := sliceTextCapped(content, intValue(request.StartLine, 1), intValue(request.EndLine, 0), maxBytes, maxLines)
 	result := Result{
 		"path":        path,

@@ -862,3 +862,86 @@ func TestNormalizeDefaultsRemoteAuthSessionTTL(t *testing.T) {
 		t.Fatalf("RemoteAuthSessionTTLSeconds = %d, want %d", cfg.RemoteAuthSessionTTLSeconds, defaultRemoteAuthSessionTTLSeconds)
 	}
 }
+
+// read_file 的默认输出预算必须可配：AGENTDOCK_READ_MAX_LINES /
+// AGENTDOCK_READ_MAX_BYTES 能覆盖内置默认值。
+func TestReadBudgetDefaultsAndOverrides(t *testing.T) {
+	setTestUserHome(t, t.TempDir())
+	t.Setenv("AGENTDOCK_READ_MAX_LINES", "")
+	t.Setenv("AGENTDOCK_READ_MAX_BYTES", "")
+	cfg, err := FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ReadMaxLines != defaultReadMaxLines || cfg.ReadMaxBytes != defaultReadMaxBytes {
+		t.Fatalf("read budget defaults = %d lines / %d bytes, want %d / %d",
+			cfg.ReadMaxLines, cfg.ReadMaxBytes, defaultReadMaxLines, defaultReadMaxBytes)
+	}
+
+	t.Setenv("AGENTDOCK_READ_MAX_LINES", "500")
+	t.Setenv("AGENTDOCK_READ_MAX_BYTES", "131072")
+	cfg, err = FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ReadMaxLines != 500 || cfg.ReadMaxBytes != 131072 {
+		t.Fatalf("read budget overrides = %d lines / %d bytes, want 500 / 131072",
+			cfg.ReadMaxLines, cfg.ReadMaxBytes)
+	}
+}
+
+// 超出上限必须拒绝：行数与字节都有硬边界，避免一次 read_file 拉爆上下文。
+// 0 是本仓库既有的「未设置」约定（PORT=0、NETWORK_CAPTURE_MAX=0 同理），
+// 回退到默认值而不是报错。
+func TestReadBudgetRejectsOutOfRange(t *testing.T) {
+	setTestUserHome(t, t.TempDir())
+	for _, test := range []struct {
+		key   string
+		value string
+	}{
+		{"AGENTDOCK_READ_MAX_LINES", "20001"},
+		{"AGENTDOCK_READ_MAX_LINES", "abc"},
+		{"AGENTDOCK_READ_MAX_LINES", "-1"},
+		{"AGENTDOCK_READ_MAX_BYTES", "4194305"},
+		{"AGENTDOCK_READ_MAX_BYTES", "abc"},
+		{"AGENTDOCK_READ_MAX_BYTES", "-1"},
+	} {
+		t.Run(test.key+"="+test.value, func(t *testing.T) {
+			t.Setenv("AGENTDOCK_READ_MAX_LINES", "")
+			t.Setenv("AGENTDOCK_READ_MAX_BYTES", "")
+			t.Setenv(test.key, test.value)
+			cfg, err := FromEnv()
+			if err != nil {
+				// 非法整数在解析阶段就该被拒。
+				return
+			}
+			if err := cfg.Normalize(); err == nil {
+				t.Fatalf("%s=%s must be rejected", test.key, test.value)
+			}
+		})
+	}
+}
+
+// 0 表示「未设置」，回退到默认值而不是拒绝（与 PORT 等既有约定一致）。
+func TestReadBudgetZeroFallsBackToDefault(t *testing.T) {
+	setTestUserHome(t, t.TempDir())
+	t.Setenv("AGENTDOCK_READ_MAX_LINES", "0")
+	t.Setenv("AGENTDOCK_READ_MAX_BYTES", "0")
+	cfg, err := FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ReadMaxLines != defaultReadMaxLines || cfg.ReadMaxBytes != defaultReadMaxBytes {
+		t.Fatalf("read budget = %d lines / %d bytes, want the defaults %d / %d",
+			cfg.ReadMaxLines, cfg.ReadMaxBytes, defaultReadMaxLines, defaultReadMaxBytes)
+	}
+}

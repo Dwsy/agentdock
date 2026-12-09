@@ -37,6 +37,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); dates u
 
 ### Added / 新增
 
+- **`read_file` 的默认输出预算改为可配置**：此前 2000 行 / 50KB 是编译期常量（`DefaultReadMaxLines` / `DefaultReadMaxBytes`），配置页管不了，想让模型一次多读点只能改代码重来。新增 `AGENTDOCK_READ_MAX_LINES`（默认 2000，1–20,000）与 `AGENTDOCK_READ_MAX_BYTES`（默认 51200 即 50KB，1–4,194,304）两项配置，写进 `agentdock.env` 并接到 Web 控制台「配置」页的「文件读取」分组。`internal/tool/file` 的 `readOutputCaps` 从包级常量改为 `Service` 方法，读取运行时配置：未配置时回退到内置默认值，显式放大 `max_bytes` 仍按既有语义取消行数上限（调用方要完整内容时不被行数悄悄削掉）。行数与字节先到为准的规则不变。`0` 沿用本仓库既有约定表示「未设置」，回退默认值而非报错。
+
 - **`read_file` 增加默认关闭的 rtk 读取压缩**：新增 `AGENTDOCK_RTK_READ_ENABLED`（默认关闭）与 `AGENTDOCK_RTK_READ_LEVEL`（`none`/`minimal`/`aggressive`，默认 `minimal`）两项配置，可在 Web 控制台「配置」页调整。开启后 `read_file` 先按既有预算切片，再把窗口内容交给 `rtk read --level` 过滤：`minimal` 去注释但保留函数体，`aggressive` 只留签名骨架，Markdown/JSON/TXT 实测原样返回。结果附带 `rtk_filtered`/`rtk_level`/`rtk_saved_bytes`，`start_line`/`end_line`/`total_lines` 仍按原文计算。rtk 未安装、超时或报错时保留原文，读取不会因此失败。rtk 二进制定位与 `RTK_DB_PATH` 跟踪库路径收敛到 `internal/rtk`，与 `exec_command` 的命令重写共用同一套规则，节省量合并统计。注意：过滤后的内容不是逐字节原文，不能当作精确补丁源。
 
 - **Web 仪表盘外观改为「跟随系统 / 浅色 / 深色」三档**：主题按钮按 跟随系统 → 浅色 → 深色 循环，存的是用户意图（`agentdock-theme-mode`）而不是当次渲染结果。跟随系统时监听 `prefers-color-scheme` 实时跟随系统深浅色变化，显式选定后系统变化不再覆盖。旧布尔键 `agentdock-theme` 只有渲染结果、没有意图，读到即清除并回到跟随系统，避免用户被历史渲染状态钉死。首屏脚本同步改成按意图解析，无闪烁。新增 `src/lib/theme.ts` 与 7 个 `node:test` 用例。

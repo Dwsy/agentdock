@@ -70,7 +70,7 @@ func (svc *Service) ReadFile(ctx context.Context, request ReadRequest) (Result, 
 	if !utf8.Valid(data) {
 		return nil, toolError("ENCODING_UNSUPPORTED", "file is not valid utf-8", "validation")
 	}
-	maxBytes, maxLines := readOutputCaps(request.MaxBytes)
+	maxBytes, maxLines := svc.readOutputCaps(request.MaxBytes)
 	content, meta := sliceTextCapped(string(data), intValue(request.StartLine, 1), intValue(request.EndLine, 0), maxBytes, maxLines)
 	result := Result{"path": displayPath, "content": content, "encoding": "utf-8", "size_bytes": len(data), "truncated": meta.Truncated, "start_line": meta.Start, "end_line": meta.End, "total_lines": meta.Total}
 	if meta.NextStartLine > 0 {

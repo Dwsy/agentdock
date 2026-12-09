@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   Settings2, Save, RotateCw, AlertTriangle, CheckCircle2, Server,
-  Monitor, Bug, FileClock, RefreshCw, Info, Terminal, Puzzle, Plug,
+  Monitor, Bug, FileClock, FileText, RefreshCw, Info, Terminal, Puzzle, Plug,
 } from 'lucide-react';
 import { api, type AppConfig } from '../api';
 import CodeHighlightSettings from '../components/CodeHighlightSettings';
@@ -31,6 +31,11 @@ const OBSERVABILITY_FIELDS: Field[] = [
   { key: 'AGENTDOCK_TRACE_ARCHIVE_DAYS', label: '磁盘追踪归档天数', kind: 'int', min: 0, max: 3650, hint: '默认 0，不压缩。设置 N 后，超过 N 天的追踪文件自动用 zstd 最高压缩率转成 .jsonl.zst，仍可在「调用追踪」页查询；必须小于保留天数' },
   { key: 'AGENTDOCK_NETWORK_CAPTURE_ENABLED', label: '网络抓包', kind: 'bool', hint: '抓包记录在内存中按条数保留，Core 重启后清空' },
   { key: 'AGENTDOCK_NETWORK_CAPTURE_MAX', label: '抓包记录上限', kind: 'int', min: 1, max: 2000, hint: '范围 1–2,000 条，达到上限后淘汰最早的记录' },
+];
+
+const FILE_FIELDS: Field[] = [
+  { key: 'AGENTDOCK_READ_MAX_LINES', label: '读文件默认行数上限', kind: 'int', min: 1, max: 20000, hint: 'read_file 单次最多返回多少行（默认 2000，对齐 pi read）。超出部分用 start_line 续读' },
+  { key: 'AGENTDOCK_READ_MAX_BYTES', label: '读文件默认字节上限 (B)', kind: 'int', min: 1, max: 4194304, hint: 'read_file 单次最多返回多少字节（默认 51200，即 50KB）。行数与字节先到为准' },
 ];
 
 const FIELDS: { group: string; icon: any; fields: Field[] }[] = [
@@ -76,7 +81,11 @@ const FIELDS: { group: string; icon: any; fields: Field[] }[] = [
     ],
   },
   { group: '可观测性', icon: FileClock, fields: OBSERVABILITY_FIELDS },
+  { group: '文件读取', icon: FileText, fields: FILE_FIELDS },
 ];
+
+/** 所有带整数上下界的字段，用于保存前的范围校验（不限分组）。 */
+const ALL_INT_FIELDS: Field[] = FIELDS.flatMap((group) => group.fields);
 
 function FieldRow({ field, value, onChange, pending }: {
   field: Field;
@@ -202,7 +211,7 @@ function RuntimeConfig() {
 
   const save = async () => {
     if (!changed.length) return;
-    for (const { key, label, min, max } of OBSERVABILITY_FIELDS) {
+    for (const { key, label, min, max } of ALL_INT_FIELDS) {
       if (min === undefined || max === undefined || !changed.includes(key)) continue;
       const raw = draft[key].trim();
       const value = Number(raw);

@@ -19,7 +19,7 @@ function markdownFromDiff(diff: string, path: string, moveTo?: string) {
   };
 }
 
-type Tab = 'diff' | 'render';
+export type Tab = 'diff' | 'render';
 
 type Props = {
   change: Pick<FileChange, 'path' | 'action' | 'move_to' | 'insertions' | 'deletions' | 'diff' | 'truncated'>;
@@ -30,10 +30,21 @@ type Props = {
   /** 由调用方接管标签状态时传入（文件变更页用持久化状态）。 */
   tab?: Tab;
   onTabChange?: (tab: Tab) => void;
+  /** 调用详情把切换按钮放在文件行上，这里就不再重复渲染一条带。 */
+  showToggle?: boolean;
+  /** 正文随外层面板一起滚动，不再套一层独立滚动区。 */
+  flow?: boolean;
+  /** 增删统计是否显示（调用详情的文件行已经有一份）。 */
+  showStats?: boolean;
+  /** diff 的左右 / 统一视图，由调用方接管。 */
+  mode?: 'split' | 'unified';
+  onModeChange?: (mode: 'split' | 'unified') => void;
+  /** 隐藏 diff 自身的工具条（切换由调用方渲染在文件行上）。 */
+  hideToolbar?: boolean;
 };
 
 /** 文件变更的 Diff / Markdown 渲染切换，文件变更页与调用详情共用。 */
-export default function FileChangePreview({ change, diff = change.diff ?? '', truncated = change.truncated, defaultTab = 'diff', tab: controlledTab, onTabChange }: Props) {
+export default function FileChangePreview({ change, diff = change.diff ?? '', truncated = change.truncated, defaultTab = 'diff', tab: controlledTab, onTabChange, showToggle = true, flow = false, showStats = true, mode, onModeChange, hideToolbar = false }: Props) {
   const [localTab, setLocalTab] = useState<Tab>(defaultTab);
   const tab = controlledTab ?? localTab;
   const setTab = (value: Tab) => {
@@ -56,7 +67,7 @@ export default function FileChangePreview({ change, diff = change.diff ?? '', tr
 
   return (
     <div>
-      {markdown && (
+      {markdown && showToggle && (
         <div className="mb-2 flex flex-wrap gap-1">
           <button onClick={() => setTab('diff')} className={`glass-control flex items-center gap-1 rounded-md px-2.5 py-1 text-xs ${activeTab === 'diff' ? 'text-foreground' : 'text-muted-foreground'}`}>
             <GitCompare size={12} /> Diff
@@ -75,11 +86,18 @@ export default function FileChangePreview({ change, diff = change.diff ?? '', tr
           insertions={change.insertions}
           deletions={change.deletions}
           truncated={truncated}
+          flow={flow}
+          showStats={showStats}
+          mode={mode}
+          onModeChange={onModeChange}
+          hideToolbar={hideToolbar}
         />
       ) : markdownHint ? (
         <div className="rounded-lg border border-border/60 bg-muted/20 px-4 py-8 text-center text-xs text-muted-foreground">{markdownHint}</div>
       ) : (
-        <div className="scrollbar-thin max-h-[520px] overflow-auto rounded-lg border border-border/60 bg-muted/20 p-4">
+        <div className={flow
+          ? 'rounded-lg border border-border/60 bg-muted/20 p-4'
+          : 'scrollbar-thin max-h-[520px] overflow-auto rounded-lg border border-border/60 bg-muted/20 p-4'}>
           <MarkdownView content={md.text} />
         </div>
       )}

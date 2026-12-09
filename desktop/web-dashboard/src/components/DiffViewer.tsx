@@ -66,10 +66,21 @@ type DiffViewerProps = {
   insertions?: number;
   deletions?: number;
   truncated?: boolean;
+  /** 正文随外层面板一起滚动，不再套一层独立滚动区；路径已由文件行显示。 */
+  flow?: boolean;
+  /** 增删统计是否显示（调用详情的文件行已经有一份）。 */
+  showStats?: boolean;
+  /** 受控的左右 / 统一视图模式。 */
+  mode?: 'split' | 'unified';
+  onModeChange?: (mode: 'split' | 'unified') => void;
+  /** 隐藏视图切换（调用详情把开关放在文件行上，正文不再另起一条带）。 */
+  hideToolbar?: boolean;
 };
 
-export default function DiffViewer({ diff, filePath, moveTo, insertions, deletions, truncated }: DiffViewerProps) {
-  const [mode, setMode] = usePersistedState<'split' | 'unified'>('diff-mode', 'split');
+export default function DiffViewer({ diff, filePath, moveTo, insertions, deletions, truncated, flow = false, showStats = true, mode: controlledMode, onModeChange, hideToolbar = false }: DiffViewerProps) {
+  const [internalMode, setInternalMode] = usePersistedState<'split' | 'unified'>('diff-mode', 'split');
+  const mode = controlledMode ?? internalMode;
+  const setMode = (next: 'split' | 'unified') => (onModeChange ? onModeChange(next) : setInternalMode(next));
   const { text, lines, matched } = useMemo(
     () => fileDiffPreview(diff, { path: filePath, moveTo }),
     [diff, filePath, moveTo],
@@ -106,29 +117,38 @@ export default function DiffViewer({ diff, filePath, moveTo, insertions, deletio
 
   return (
     <div>
-      <div className="mb-2 flex flex-wrap items-center gap-2">
-        <span className="tabular text-[11px] text-muted-foreground">
-          {truncated ? '片段' : '增删'} <span className="text-emerald-500">+{visibleAdds}</span> <span className="text-red-500">−{visibleDels}</span>
-        </span>
-        {truncated && hasTotals && (
-          <span className="tabular text-[11px] text-muted-foreground" title="此记录保存的增删行数">
-            记录 <span className="text-emerald-500">+{insertions ?? 0}</span> <span className="text-red-500">−{deletions ?? 0}</span>
-          </span>
-        )}
-        <div className="ml-auto flex gap-1">
-          <button onClick={() => setMode('split')} className={`glass-control flex items-center gap-1 rounded-md px-2 py-1 text-[11px] ${mode === 'split' ? 'text-foreground' : 'text-muted-foreground'}`} title="左右对比">
-            <Columns2 size={12} /> 左右
-          </button>
-          <button onClick={() => setMode('unified')} className={`glass-control flex items-center gap-1 rounded-md px-2 py-1 text-[11px] ${mode === 'unified' ? 'text-foreground' : 'text-muted-foreground'}`} title="统一视图">
-            <Rows3 size={12} /> 统一
-          </button>
-          <CopyButton text={text} label={truncated ? '复制 diff 片段' : '复制 diff'} />
+      {/* 工具条收成左侧一簇，避免「统计在左、开关在右」中间留一条空带。 */}
+      {(showStats || !hideToolbar) && (
+        <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+          {showStats && (
+            <span className="tabular text-[11px] text-muted-foreground">
+              {truncated ? '片段' : '增删'} <span className="text-emerald-500">+{visibleAdds}</span> <span className="text-red-500">−{visibleDels}</span>
+            </span>
+          )}
+          {showStats && truncated && hasTotals && (
+            <span className="tabular text-[11px] text-muted-foreground" title="此记录保存的增删行数">
+              记录 <span className="text-emerald-500">+{insertions ?? 0}</span> <span className="text-red-500">−{deletions ?? 0}</span>
+            </span>
+          )}
+          {!hideToolbar && (
+            <div className="flex gap-1">
+              <button onClick={() => setMode('split')} className={`glass-control flex items-center gap-1 rounded-md px-2 py-1 text-[11px] ${mode === 'split' ? 'text-foreground' : 'text-muted-foreground'}`} title="左右对比">
+                <Columns2 size={12} /> 左右
+              </button>
+              <button onClick={() => setMode('unified')} className={`glass-control flex items-center gap-1 rounded-md px-2 py-1 text-[11px] ${mode === 'unified' ? 'text-foreground' : 'text-muted-foreground'}`} title="统一视图">
+                <Rows3 size={12} /> 统一
+              </button>
+              <CopyButton text={text} label={truncated ? '复制 diff 片段' : '复制 diff'} />
+            </div>
+          )}
         </div>
-      </div>
+      )}
 
       {truncated && <p className="mb-2 text-[11px] text-amber-500">当前只取得部分 diff。</p>}
 
-      <div className="code-surface scrollbar-thin max-h-[520px] overflow-auto rounded-lg border border-border/60">
+      <div className={flow
+        ? 'code-surface rounded-lg border border-border/60'
+        : 'code-surface scrollbar-thin max-h-[520px] overflow-auto rounded-lg border border-border/60'}>
         {mode === 'unified' ? (
           <div className="min-w-full py-1">
             {lines.map((line, i) => renderLine(line, undefined, i))}
@@ -148,7 +168,7 @@ export default function DiffViewer({ diff, filePath, moveTo, insertions, deletio
           </div>
         )}
       </div>
-      {(filePath || moveTo) && (
+      {!flow && (filePath || moveTo) && (
         <div className="mt-1.5 truncate font-mono text-[10px] text-muted-foreground" title={filePath}>
           {filePath}{moveTo && moveTo !== filePath ? ` → ${moveTo}` : ''}
         </div>

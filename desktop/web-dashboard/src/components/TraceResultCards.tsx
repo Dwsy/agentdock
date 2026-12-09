@@ -73,7 +73,7 @@ export function ReadFileCard({ data }: { data: ReadFileResult }) {
         </div>
       </div>
       {shown.length > 0 ? (
-        <div className="code-surface scrollbar-thin max-h-[520px] overflow-auto rounded-lg border border-border/60 py-1.5">
+        <div className="code-surface rounded-lg border border-border/60 py-1.5">
           <div className="min-w-max font-mono text-[11px] leading-[1.55]">
             {shown.map((line, i) => (
               <div key={i} className="flex">

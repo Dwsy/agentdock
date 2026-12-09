@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { FileJson, FileText, Code2, RefreshCw, AlertCircle, FilePenLine, Info, ChevronDown, ListChecks, ArrowUpRight, ListFilter } from 'lucide-react';
+import { FileJson, FileText, Code2, RefreshCw, AlertCircle, FilePenLine, Info, ChevronDown, ListChecks, ArrowUpRight, ListFilter, GitCompare, Columns2, Rows3 } from 'lucide-react';
 import { api, type TraceRecord } from '../api';
 import { ms, shortPath } from '../ui';
 import { usePersistedState } from '../lib/usePersistedState';
@@ -8,7 +8,7 @@ import { hasTruncatedPayload, hasTruncatedPreview, isTraceTextTruncated, loadTra
 import { CodeSource } from './CodeSource';
 import CommandBlock from './CommandBlock';
 import MarkdownView from './MarkdownView';
-import FileChangePreview from './FileChangePreview';
+import FileChangePreview, { isMarkdownPath, type Tab as FileTab } from './FileChangePreview';
 import CopyButton from './CopyButton';
 import { ReadFileCard, ViewImageCard, type ReadFileResult, type ViewImageResult } from './TraceResultCards';
 
@@ -57,6 +57,10 @@ function TraceDetailBody({
   const [request, setRequest] = useState<Awaited<ReturnType<typeof loadTraceDetail>> | 'failed'>();
   const [view, setView] = usePersistedState<'auto' | 'source'>('trace-detail-view', 'auto');
   const [openFile, setOpenFile] = useState<number>(0);
+  // 每个文件的 diff / Markdown 视图由文件行上的切换按钮控制，不再单独占一条带。
+  const [fileTabs, setFileTabs] = useState<Record<number, FileTab>>({});
+  // diff 的左右 / 统一视图同样提到文件行上，和 diff 模式共用一份持久化偏好。
+  const [diffMode, setDiffMode] = usePersistedState<'split' | 'unified'>('diff-mode', 'split');
   const [showRawResult, setShowRawResult] = useState(false);
   const argumentsId = useId();
   const [openArguments, setOpenArguments] = useState<boolean>();
@@ -112,60 +116,62 @@ function TraceDetailBody({
   const hasCommandOutput = cmd?.command || cmd?.stdout || cmd?.stderr || cmd?.summary;
   const hasPrimaryContent = Boolean(fileChanges?.length || hasCommandOutput || resultText);
   const argumentsOpen = openArguments ?? (!loading && !hasPrimaryContent);
+  const setFileTab = (index: number, tab: FileTab) => setFileTabs((prev) => ({ ...prev, [index]: tab }));
+  const totalInsertions = (fileChanges ?? []).reduce((sum, fc) => sum + (fc.insertions ?? 0), 0);
+  const totalDeletions = (fileChanges ?? []).reduce((sum, fc) => sum + (fc.deletions ?? 0), 0);
 
   return (
-    <div className="animate-fade-in space-y-2.5">
-      <div className="border-b border-border/60 pb-2">
-        <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate font-mono text-xs font-medium text-foreground" title={r.tool}>{r.tool}</span>
-            <span className={`shrink-0 font-medium ${outcomeTone}`}>{outcomeLabel}</span>
-            <span className="shrink-0 font-mono">#{r.id}</span>
-            {loading && <span role="status" title="正在读取调用详情"><RefreshCw size={12} aria-hidden="true" className="animate-spin" /><span className="sr-only">正在读取调用详情</span></span>}
+    // 限宽居中：详情面板在宽屏下不再把内容甩在最左边，diff / Markdown 也不会拉成超长行。
+    <div className="animate-fade-in mx-auto w-full max-w-[1120px] space-y-3">
+      {/* 摘要：工具、结果、意图、任务收在一张卡里，不再一条信息占一条全宽带。 */}
+      <div className="rounded-xl border border-border/60 bg-card/30 px-3 py-2.5">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[11px] text-muted-foreground">
+          <span className="truncate font-mono text-xs font-medium text-foreground" title={r.tool}>{r.tool}</span>
+          <span className={`shrink-0 font-medium ${outcomeTone}`}>{outcomeLabel}</span>
+          <span className="shrink-0 font-mono">#{r.id}</span>
+          {loading && <span role="status" title="正在读取调用详情"><RefreshCw size={12} aria-hidden="true" className="animate-spin" /><span className="sr-only">正在读取调用详情</span></span>}
+          <div className="flex shrink-0 items-center gap-1">
+            <button type="button" aria-expanded={argumentsOpen} aria-controls={argumentsId} onClick={() => setOpenArguments(!argumentsOpen)}
+              className={`glass-control flex shrink-0 items-center gap-1 rounded-md px-2 py-1 hover:text-foreground ${argumentsOpen ? 'text-foreground' : ''}`}>
+              <Code2 size={12} aria-hidden="true" /> 原始参数
+              <ChevronDown size={11} aria-hidden="true" className={argumentsOpen ? 'rotate-180' : ''} />
+            </button>
           </div>
-          <button type="button" aria-expanded={argumentsOpen} aria-controls={argumentsId} onClick={() => setOpenArguments(!argumentsOpen)}
-            className="glass-control ml-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 hover:text-foreground">
-            <Code2 size={12} aria-hidden="true" /> 原始参数
-            <ChevronDown size={11} aria-hidden="true" className={argumentsOpen ? 'rotate-180' : ''} />
-          </button>
         </div>
         {r.intent && (
-          <p className="mt-1.5 flex items-start gap-1.5 rounded-lg bg-muted/30 px-2 py-1.5 text-[11px] leading-snug text-foreground/80">
-            <Info size={12} aria-hidden="true" className="mt-0.5 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 whitespace-pre-wrap break-words">{r.intent}</span>
+          <p className="mt-2 text-[11px] leading-relaxed text-foreground/85">
+            {r.intent}
           </p>
         )}
         {r.task_id && (
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-lg bg-sky-500/10 px-2 py-1 text-[11px] text-sky-600 dark:text-sky-400">
-            <ListChecks size={12} aria-hidden="true" className="shrink-0" />
-            <span className="font-medium">关联任务</span>
-            {taskTitle && <span className="max-w-48 truncate font-medium text-foreground" title={taskTitle}>{taskTitle}</span>}
-            <span className="font-mono text-[10px] opacity-80">{r.task_id}</span>
+          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+            <ListChecks size={12} aria-hidden="true" className="shrink-0 text-sky-500" />
+            <span className="shrink-0">关联任务</span>
+            {taskTitle && <span className="min-w-0 max-w-72 truncate font-medium text-foreground" title={taskTitle}>{taskTitle}</span>}
+            <span className="shrink-0 font-mono text-[10px] opacity-70">{r.task_id}</span>
             <CopyButton text={r.task_id} label="复制任务 ID" className="glass-control inline-flex items-center rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground" />
-            <div className="ml-auto flex items-center gap-1">
-              {onFilterTask && (
-                <button
-                  type="button"
-                  onClick={() => onFilterTask(r.task_id!)}
-                  className="glass-control inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground"
-                >
-                  <ListFilter size={10} /> 筛选此任务
-                </button>
-              )}
-              {onOpenTask && (
-                <button
-                  type="button"
-                  onClick={() => onOpenTask(r.task_id!)}
-                  className="glass-control inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-foreground hover:bg-card/70"
-                >
-                  查看任务 <ArrowUpRight size={10} />
-                </button>
-              )}
-            </div>
+            {onFilterTask && (
+              <button
+                type="button"
+                onClick={() => onFilterTask(r.task_id!)}
+                className="glass-control inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+              >
+                <ListFilter size={10} /> 筛选此任务
+              </button>
+            )}
+            {onOpenTask && (
+              <button
+                type="button"
+                onClick={() => onOpenTask(r.task_id!)}
+                className="glass-control inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-foreground hover:bg-card/70"
+              >
+                查看任务 <ArrowUpRight size={10} />
+              </button>
+            )}
           </div>
         )}
-        {r.error_code && <p className="mt-1 flex items-center gap-1 break-all text-[11px] text-red-500"><AlertCircle size={12} aria-hidden="true" className="shrink-0" /> <span>{r.error_code} {r.error_category && `(${r.error_category})`}</span></p>}
-        {notice && <p role="status" className="mt-1 text-[11px] text-muted-foreground">{notice}</p>}
+        {r.error_code && <p className="mt-2 flex items-center gap-1 break-all text-[11px] text-red-500"><AlertCircle size={12} aria-hidden="true" className="shrink-0" /> <span>{r.error_code} {r.error_category && `(${r.error_category})`}</span></p>}
+        {notice && <p role="status" className="mt-2 text-[11px] text-muted-foreground">{notice}</p>}
         <div id={argumentsId} hidden={!argumentsOpen} className="relative">
           {argumentsOpen && (argumentsText ? (
             <>
@@ -178,30 +184,70 @@ function TraceDetailBody({
 
       {fileChanges?.length ? (
         // file_edit / file_write：直接渲染结构化 diff，不做 JSON 平铺。
-        <div className="space-y-2">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground"><FilePenLine size={13} /> 文件变更（{fileChanges.length}）</div>
+        // 标题、文件行、视图切换收在一张卡里，正文不再另起一条带。
+        <div className="overflow-hidden rounded-xl border border-border/60 bg-card/30">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/60 px-3 py-2">
+            <FilePenLine size={13} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+            <span className="text-[11px] font-medium text-muted-foreground">文件变更</span>
+            <span className="rounded bg-muted/30 px-1.5 py-0.5 text-[10px] tabular text-muted-foreground">{fileChanges.length}</span>
+            {(totalInsertions > 0 || totalDeletions > 0) && (
+              <span className="flex shrink-0 gap-1.5 tabular text-[11px]" title="本次调用的增删行数合计">
+                <span className="text-emerald-500">+{totalInsertions}</span>
+                <span className="text-red-500">−{totalDeletions}</span>
+              </span>
+            )}
+          </div>
           {fileChanges.map((fc, i) => {
             const diff = traceChangeDiff(fc, fileDiff);
+            const markdown = isMarkdownPath(fc.path);
+            const tab = fileTabs[i] ?? (fc.action === 'create' ? 'render' : 'diff');
             return (
-              <div key={i} className="rounded-xl border border-border/60 bg-card/40">
-                <div className="flex">
+              <div key={i} className="border-b border-border/40 last:border-b-0">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-3 py-2">
                   <button type="button" onClick={() => setOpenFile(openFile === i ? -1 : i)} aria-expanded={openFile === i}
                     aria-label={openFile === i ? '收起 diff' : '展开 diff'}
-                    className="flex min-w-0 flex-1 flex-wrap items-center gap-2 rounded-xl p-3 text-left text-xs text-muted-foreground hover:bg-muted/30 hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+                    className="flex min-w-0 items-center gap-1.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
                     <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${fc.action === 'create' ? 'bg-sky-500/10 text-sky-500' : 'bg-violet-500/10 text-violet-500'}`}>{fc.action}</span>
-                    <span className="min-w-16 flex-1 truncate font-mono" title={fc.path}>{shortPath(fc.path)}</span>
-                    {(fc.insertions != null || fc.deletions != null) && (
-                      <span className="flex shrink-0 gap-1.5 tabular text-[11px]" title="记录的增删行数">
-                        <span className="text-emerald-500">+{fc.insertions ?? 0}</span>
-                        <span className="text-red-500">−{fc.deletions ?? 0}</span>
-                      </span>
-                    )}
-                    <ChevronDown size={13} aria-hidden="true" className={`shrink-0 transition-transform ${openFile === i ? 'rotate-180' : ''}`} />
+                    <span className="min-w-0 max-w-[22rem] truncate font-mono text-[11px] text-foreground/90" title={fc.path}>{shortPath(fc.path)}</span>
+                    <ChevronDown size={13} aria-hidden="true" className={`shrink-0 text-muted-foreground transition-transform ${openFile === i ? 'rotate-180' : ''}`} />
                   </button>
-                  <CopyButton text={fc.path} label="复制路径" title={`复制路径 · ${fc.path}`} className="glass-control my-2 mr-2 shrink-0 self-start rounded-md p-1.5 text-muted-foreground hover:text-foreground" />
+                  {(fc.insertions != null || fc.deletions != null) && (
+                    <span className="flex shrink-0 gap-1.5 tabular text-[11px]" title="记录的增删行数">
+                      <span className="text-emerald-500">+{fc.insertions ?? 0}</span>
+                      <span className="text-red-500">−{fc.deletions ?? 0}</span>
+                    </span>
+                  )}
+                  {markdown && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button type="button" onClick={() => setFileTab(i, 'diff')} aria-pressed={tab === 'diff'}
+                        className={`glass-control flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] ${tab === 'diff' ? 'text-foreground' : 'text-muted-foreground'}`}>
+                        <GitCompare size={11} aria-hidden="true" /> Diff
+                      </button>
+                      <button type="button" onClick={() => setFileTab(i, 'render')} aria-pressed={tab === 'render'}
+                        className={`glass-control flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] ${tab === 'render' ? 'text-foreground' : 'text-muted-foreground'}`}>
+                        <FileText size={11} aria-hidden="true" /> Markdown 渲染
+                      </button>
+                    </div>
+                  )}
+                  {tab === 'diff' && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button type="button" onClick={() => setDiffMode('split')} aria-pressed={diffMode === 'split'}
+                        className={`glass-control flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] ${diffMode === 'split' ? 'text-foreground' : 'text-muted-foreground'}`} title="左右对比">
+                        <Columns2 size={11} aria-hidden="true" /> 左右
+                      </button>
+                      <button type="button" onClick={() => setDiffMode('unified')} aria-pressed={diffMode === 'unified'}
+                        className={`glass-control flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] ${diffMode === 'unified' ? 'text-foreground' : 'text-muted-foreground'}`} title="统一视图">
+                        <Rows3 size={11} aria-hidden="true" /> 统一
+                      </button>
+                    </div>
+                  )}
+                  {tab === 'diff' && diff.text && (
+                    <CopyButton text={diff.text} label={diff.truncated ? '复制 diff 片段' : '复制 diff'} showLabel className="glass-control inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-[10px] text-muted-foreground hover:text-foreground" />
+                  )}
+                  <CopyButton text={fc.path} label="复制路径" title={`复制路径 · ${fc.path}`} className="glass-control inline-flex shrink-0 rounded-md p-1.5 text-muted-foreground hover:text-foreground" />
                 </div>
                 {openFile === i && (
-                  <div className="border-t border-border/60 p-3">
+                  <div className="px-3 pb-3">
                     {loading ? (
                       <p role="status" className="text-xs text-muted-foreground">{fc.truncated ? '正在读取完整 diff…' : '正在读取 diff…'}</p>
                     ) : (
@@ -209,7 +255,14 @@ function TraceDetailBody({
                         change={fc}
                         diff={diff.text}
                         truncated={diff.truncated}
-                        defaultTab={fc.action === 'create' ? 'render' : 'diff'}
+                        tab={tab}
+                        onTabChange={(next) => setFileTab(i, next)}
+                        showToggle={false}
+                        showStats={diff.truncated}
+                        mode={diffMode}
+                        onModeChange={setDiffMode}
+                        hideToolbar
+                        flow
                       />
                     )}
                   </div>
@@ -232,7 +285,7 @@ function TraceDetailBody({
           )}
           {resultText && !hasTypedCard && (
             <div>
-              <div className="mb-1 flex items-center justify-between">
+              <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground"><FileJson size={12} /> 结果</span>
                 {mdFromResult && (
                   <div className="flex gap-1">
@@ -242,9 +295,9 @@ function TraceDetailBody({
                 )}
               </div>
               {mdFromResult && view === 'auto' ? (
-                <div className="trace-result scrollbar-thin max-h-[520px] overflow-auto rounded-lg border border-border/60 bg-muted/20 p-3"><MarkdownView content={mdFromResult} /></div>
+                <div className="trace-result rounded-lg border border-border/60 bg-muted/20 p-3"><MarkdownView content={mdFromResult} /></div>
               ) : (
-                <CodeSource text={formatResult(resultText)} language="json" className={`${sourceClass} trace-result max-h-[520px] rounded-lg bg-muted/30 p-2.5`} />
+                <CodeSource text={formatResult(resultText)} language="json" className={`${sourceClass} trace-result rounded-lg bg-muted/30 p-2.5`} />
               )}
             </div>
           )}

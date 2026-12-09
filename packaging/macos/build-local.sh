@@ -155,7 +155,18 @@ print -u2 -- "==> 加载 Core"
 if ! launchctl bootstrap "$USER_DOMAIN" "$BOOTSTRAP_PLIST" 2>/dev/null; then
   launchctl bootout "$USER_DOMAIN/$CORE_LABEL" 2>/dev/null || true
   sleep 2
-  launchctl bootstrap "$USER_DOMAIN" "$BOOTSTRAP_PLIST" \
+  # bootout 与 bootstrap 之间存在 job 移除窗口：窗口内 bootstrap 会报
+  # "Input/output error"。这不是配置问题，重试即可，故循环而不是直接失败。
+  bootstrapped=false
+  for attempt in {1..5}; do
+    if launchctl bootstrap "$USER_DOMAIN" "$BOOTSTRAP_PLIST" 2>/dev/null; then
+      bootstrapped=true
+      break
+    fi
+    launchctl bootout "$USER_DOMAIN/$CORE_LABEL" 2>/dev/null || true
+    sleep 2
+  done
+  [[ "$bootstrapped" == true ]] \
     || die "无法加载 Core LaunchAgent：$BOOTSTRAP_PLIST"
 fi
 launchctl kickstart -k "$USER_DOMAIN/$CORE_LABEL" || die "无法启动 Core"

@@ -269,3 +269,59 @@ func assertToolProfilesFile(t *testing.T, path string, want []byte) {
 		t.Fatalf("profile file changed: %s, %v", got, err)
 	}
 }
+
+// 工具改名后，磁盘上保存的旧档案里还留着旧名。若不迁移，校验失败会让 Core
+// 启动即退出——用户升级后 AgentDock 直接起不来（list_dir → tree_dir 就是实例）。
+func TestToolProfilesMigrateRenamedToolsOnLoad(t *testing.T) {
+	rt := newTraceTestRuntime(t, config.TraceModeMemory)
+	applyToolProfile(t, rt, `{"action":"toggle","name":"bash","enabled":false}`, "")
+	applyToolProfile(t, rt, `{"action":"save","name":"测试"}`, "测试")
+
+	// 把状态文件里的 list_dir 改回旧名，模拟「升级前保存的档案」。
+	path := rt.toolProfiles.path
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := strings.ReplaceAll(string(raw), "tree_dir", "list_dir")
+	if legacy == string(raw) {
+		t.Fatal("state file does not mention tree_dir; test fixture is stale")
+	}
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 新 Runtime 必须能加载这份旧档案：旧名被迁移成新名，而不是报错。
+	if _, err := NewRuntime(rt.Config()); err != nil {
+		t.Fatalf("runtime rejected a profile with a renamed tool: %v", err)
+	}
+	if slices.Contains(rt.ToolNames(), "list_dir") {
+		t.Fatal("the legacy tool name must be migrated away")
+	}
+	if !slices.Contains(rt.ToolNames(), "tree_dir") {
+		t.Fatal("the renamed tool must stay enabled after migration")
+	}
+
+	// 迁移结果必须固化回文件：否则每次启动都依赖迁移表常驻，日后清理迁移表时
+	// 老用户会再次起不来。
+	rewritten, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rewritten), "list_dir") {
+		t.Fatalf("the legacy name must be rewritten on disk, got %s", rewritten)
+	}
+	if !strings.Contains(string(rewritten), "tree_dir") {
+		t.Fatalf("the new name must be persisted, got %s", rewritten)
+	}
+}
+
+// 未登记的陌生工具名仍然报错（状态文件损坏时宁可拒绝启动）。
+func TestToolProfilesStillRejectUnknownTools(t *testing.T) {
+	if _, err := decodeToolSelection([]byte(`["not_a_real_tool"]`)); err == nil {
+		t.Fatal("an unregistered tool name must be rejected")
+	}
+	if _, err := decodeToolSelection([]byte(`["list_dir"]`)); err != nil {
+		t.Fatalf("a renamed tool must be migrated, not rejected: %v", err)
+	}
+}

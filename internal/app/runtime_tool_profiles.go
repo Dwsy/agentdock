@@ -39,27 +39,40 @@ type toolProfileStore struct {
 
 func newToolProfileStore(home string) (*toolProfileStore, error) {
 	store := &toolProfileStore{path: filepath.Join(home, "tool-profiles.json")}
-	state, err := store.read()
+	state, migrated, err := store.read()
 	if err != nil {
 		return nil, err
+	}
+	// 迁移结果固化回文件：否则每次启动都要依赖迁移表常驻，日后清理迁移表时
+	// 老用户会再次起不来。写回失败不阻断启动——内存里的状态已经是对的。
+	if migrated {
+		if data, err := json.Marshal(state); err == nil {
+			_ = atomicfile.Write(store.path, data, 0o600)
+		}
 	}
 	store.last = state
 	return store, nil
 }
 
-func (s *toolProfileStore) read() (toolProfileState, error) {
+// read 读取工具档案。第二个返回值表示磁盘上的档案含有已改名的旧工具名、
+// 已在内存中迁移——调用方可据此把迁移结果固化回文件。
+func (s *toolProfileStore) read() (toolProfileState, bool, error) {
 	data, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
-		return toolProfileState{Active: defaultToolProfile, Selected: []string{}, Profiles: map[string][]string{}}, nil
+		return toolProfileState{Active: defaultToolProfile, Selected: []string{}, Profiles: map[string][]string{}}, false, nil
 	}
 	if err != nil {
-		return toolProfileState{}, fmt.Errorf("read tool profiles: %w", err)
+		return toolProfileState{}, false, fmt.Errorf("read tool profiles: %w", err)
 	}
 	state, err := decodeToolProfileState(data)
 	if err != nil {
-		return toolProfileState{}, fmt.Errorf("invalid tool profiles state: %w", err)
+		return toolProfileState{}, false, fmt.Errorf("invalid tool profiles state: %w", err)
 	}
-	return state, nil
+	normalized, err := json.Marshal(state)
+	if err != nil {
+		return state, false, nil
+	}
+	return state, !bytes.Equal(normalized, data), nil
 }
 
 // Reload across Core processes sharing a home. Keep enforcing the last valid
@@ -67,7 +80,7 @@ func (s *toolProfileStore) read() (toolProfileState, error) {
 func (s *toolProfileStore) snapshot() (toolProfileState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	state, err := s.read()
+	state, _, err := s.read()
 	if err == nil {
 		s.last = state
 	}
@@ -82,7 +95,7 @@ func (s *toolProfileStore) update(ctx context.Context, action toolProfileAction)
 	defer lock.Release()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	state, err := s.read()
+	state, _, err := s.read()
 	if err != nil {
 		return toolProfileState{}, err
 	}
@@ -297,6 +310,13 @@ func decodeToolSelection(raw []byte) ([]string, error) {
 	if json.Unmarshal(raw, &selected) != nil || selected == nil {
 		return nil, errors.New("tool selection must be an array of registered tool names")
 	}
+	// 工具改名后，磁盘上保存的旧档案里还留着旧名，而注册表里只有新名。校验失败
+	// 会让 Core 启动即退出，用户升级后 AgentDock 直接起不来。所以先按改名表迁移。
+	migrated := make([]string, 0, len(selected))
+	for _, name := range selected {
+		migrated = append(migrated, renamedToolName(name))
+	}
+	selected = migrated
 	slices.Sort(selected)
 	for i, name := range selected {
 		if _, exists := toolSpecByName(name); !exists {
@@ -307,6 +327,25 @@ func decodeToolSelection(raw []byte) ([]string, error) {
 		}
 	}
 	return selected, nil
+}
+
+// renamedToolNames 映射工具改名前后的名字。
+//
+// 工具改名会让磁盘上保存的工具档案失效：档案里仍是旧名，而注册表里只有新名，
+// 校验失败会让 Core 启动即退出。升级时必须在这里登记旧名 → 新名，否则用户
+// 升级后 AgentDock 直接起不来。
+//
+// 刻意保持「未登记的陌生名字仍然报错」的语义：状态文件损坏时宁可拒绝启动，
+// 也不要在不可信的状态下运行。
+var renamedToolNames = map[string]string{
+	"list_dir": "tree_dir",
+}
+
+func renamedToolName(name string) string {
+	if renamed, ok := renamedToolNames[name]; ok {
+		return renamed
+	}
+	return name
 }
 
 func toolProfileObject(data []byte) (map[string]json.RawMessage, error) {

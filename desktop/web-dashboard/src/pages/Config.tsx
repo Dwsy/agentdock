@@ -87,6 +87,27 @@ const FIELDS: { group: string; icon: any; fields: Field[] }[] = [
 /** 所有带整数上下界的字段，用于保存前的范围校验（不限分组）。 */
 const ALL_INT_FIELDS: Field[] = FIELDS.flatMap((group) => group.fields);
 
+/**
+ * 轮询等待 Core 重新应答。
+ *
+ * 重启 Core 会杀掉正在处理本请求的进程，所以接口必须先返回「正在重启」、
+ * 再由后台真正重启。Core 重新初始化要十几秒（加载追踪归档、恢复索引），
+ * 期间所有接口都连不上——这里按秒轮询，直到它真的回来。
+ */
+async function waitForCore(timeoutMs = 90_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    try {
+      await api.status();
+      return true;
+    } catch {
+      // Core 还没起来，继续等。
+    }
+  }
+  return false;
+}
+
 function FieldRow({ field, value, onChange, pending }: {
   field: Field;
   value: string;
@@ -246,8 +267,16 @@ function RuntimeConfig() {
     setMsg(null);
     try {
       const r = await api.configRestart();
-      setMsg({ type: 'ok', text: r.message || 'Core 已重启' });
-      setTimeout(load, 1500);
+      setMsg({ type: 'ok', text: r.message || 'Core 正在重启…' });
+      // Core 重启要重新初始化（加载追踪归档、恢复索引），实测要十几秒。
+      // 固定等 1.5 秒就刷新必然落在 Core 还没起来的窗口里，配置页会一直挂
+      // 「加载配置失败」且不会自愈——全局轮询能恢复，这一页不能。改成轮询等它回来。
+      if (await waitForCore()) {
+        await load();
+        setMsg({ type: 'ok', text: 'Core 已重启，配置已重新载入。' });
+      } else {
+        setMsg({ type: 'err', text: 'Core 重启后未在预期时间内恢复，请刷新页面重试。' });
+      }
     } catch (e: any) {
       setMsg({ type: 'err', text: `重启失败：${e?.message || e}` });
     } finally {

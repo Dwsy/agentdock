@@ -43,7 +43,6 @@
     <Compile Include="../shared/UiText.cs" Link="Shared/UiText.cs" />
     <Compile Include="../shared/Models/RuntimeModels.cs" Link="Shared/RuntimeModels.cs" />
     <Compile Include="../shared/Services/RuntimeService.cs" Link="Shared/RuntimeService.cs" />
-    <Compile Include="../shared/Services/AcpAdapterResolver.cs" Link="Shared/AcpAdapterResolver.cs" />
     <Compile Include="../shared/Services/ControlPanelDiagnostics.cs" Link="Shared/ControlPanelDiagnostics.cs" />
     <Compile Include="../shared/Services/KillOnCloseJob.cs" Link="Shared/KillOnCloseJob.cs" />
     <Compile Include="../shared/Services/TaskAdminService.cs" Link="Shared/TaskAdminService.cs" />

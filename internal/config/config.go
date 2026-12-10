@@ -1,7 +1,6 @@
 package config
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -188,11 +187,6 @@ type Config struct {
 	NexusEndpoint                string
 	NexusDeviceToken             string
 	MCPAppsMode                  MCPAppsMode
-	BrowserEnabled               bool
-	BrowserExecutablePath        string
-	BrowserCDPURL                string
-	BrowserReuseExistingCDP      bool
-	ACPEnabled                   bool
 	ManualLLMEnabled             bool
 	ManualLLMPrivacyEnabled      bool
 	ManualLLMPrivacyModelDir     string
@@ -207,10 +201,6 @@ type Config struct {
 	ManualLLMCacheTTLSec         int
 	ManualLLMKeepaliveMS         int
 	ManualLLMCacheMaxImageMB     int
-	ACPProfiles                  []ACPProfile
-	ACPDefaultProfile            string
-	ACPMaxPrompts                int
-	ACPInteractionMS             int
 	Stdio                        bool
 	TrustedProxyCIDRs            []string
 	TraceMode                    TraceMode
@@ -229,18 +219,6 @@ type Config struct {
 	// TaskIDRequired 打开后，所有带 task_id 的工具都必须携带任务 ID：
 	// 缺失即拒绝调用，不再是「可有可无的关联键」。
 	TaskIDRequired bool
-}
-
-// ACPProfile 表示一个可独立运行、独立持久化会话的 ACP 实例。
-// 内置类型使用固定 ID（codex/claude/grok）保持单实例；custom 使用自定义 ID 支持多个实例。
-type ACPProfile struct {
-	ID          string            `json:"id"`
-	DisplayName string            `json:"display_name,omitempty"`
-	Kind        string            `json:"kind"`
-	Command     string            `json:"command"`
-	Args        []string          `json:"args,omitempty"`
-	EnvFromEnv  map[string]string `json:"env_from_env,omitempty"`
-	Enabled     bool              `json:"enabled"`
 }
 
 func FromEnv() (Config, error) {
@@ -265,14 +243,6 @@ func FromEnv() (Config, error) {
 		return Config{}, err
 	}
 	rtkReadLevel, err := getenvRTKReadLevel("AGENTDOCK_RTK_READ_LEVEL")
-	if err != nil {
-		return Config{}, err
-	}
-	browserEnabled, err := getenvBool("AGENTDOCK_BROWSER_ENABLED", false)
-	if err != nil {
-		return Config{}, err
-	}
-	browserReuseExistingCDP, err := getenvBool("AGENTDOCK_BROWSER_REUSE_EXISTING_CDP", false)
 	if err != nil {
 		return Config{}, err
 	}
@@ -349,10 +319,6 @@ func FromEnv() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	acpEnabled, err := getenvBool("AGENTDOCK_ACP_ENABLED", false)
-	if err != nil {
-		return Config{}, err
-	}
 	manualLLMEnabled, err := getenvBool("AGENTDOCK_MANUAL_LLM_ENABLED", false)
 	if err != nil {
 		return Config{}, err
@@ -405,36 +371,6 @@ func FromEnv() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	var acpProfiles []ACPProfile
-	acpDefaultProfile := ""
-	acpMaxPrompts := 2
-	acpInteractionMS := 300000
-	if acpEnabled {
-		profilesJSON := strings.TrimSpace(os.Getenv("AGENTDOCK_ACP_PROFILES_JSON"))
-		if profilesJSON != "" {
-			if err := json.Unmarshal([]byte(profilesJSON), &acpProfiles); err != nil {
-				return Config{}, fmt.Errorf("AGENTDOCK_ACP_PROFILES_JSON: %w", err)
-			}
-			acpDefaultProfile = strings.TrimSpace(os.Getenv("AGENTDOCK_ACP_DEFAULT_PROFILE"))
-		} else {
-			// 旧单 ACP 环境变量只在配置入口存在：读取后立即转换成 Profile。
-			// 旧 custom 保持 ID=custom，因此原 session store identity 不变。
-			legacyProfile, legacyErr := legacyACPProfileFromEnv()
-			if legacyErr != nil {
-				return Config{}, legacyErr
-			}
-			acpProfiles = []ACPProfile{legacyProfile}
-			acpDefaultProfile = legacyProfile.ID
-		}
-		acpMaxPrompts, err = getenvInt("AGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS", acpMaxPrompts)
-		if err != nil {
-			return Config{}, err
-		}
-		acpInteractionMS, err = getenvInt("AGENTDOCK_ACP_INTERACTION_TIMEOUT_MS", acpInteractionMS)
-		if err != nil {
-			return Config{}, err
-		}
-	}
 	return Config{
 		AgentDockHome:                strings.TrimSpace(os.Getenv("AGENTDOCK_HOME")),
 		AgentDockDefaultDir:          strings.TrimSpace(os.Getenv("AGENTDOCK_DEFAULT_DIR")),
@@ -457,11 +393,6 @@ func FromEnv() (Config, error) {
 		RemoteAuthPublicURL:          strings.TrimSpace(os.Getenv("AGENTDOCK_REMOTE_AUTH_PUBLIC_URL")),
 		LogLevel:                     getenv("AGENTDOCK_LOG_LEVEL", "info"),
 		MCPAppsMode:                  mcpAppsMode,
-		BrowserEnabled:               browserEnabled,
-		BrowserExecutablePath:        os.Getenv("AGENTDOCK_BROWSER_EXECUTABLE_PATH"),
-		BrowserCDPURL:                strings.TrimSpace(os.Getenv("AGENTDOCK_BROWSER_CDP_URL")),
-		BrowserReuseExistingCDP:      browserReuseExistingCDP,
-		ACPEnabled:                   acpEnabled,
 		ManualLLMEnabled:             manualLLMEnabled,
 		ManualLLMPrivacyEnabled:      manualLLMPrivacyEnabled,
 		ManualLLMPrivacyModelDir:     strings.TrimSpace(os.Getenv("AGENTDOCK_MANUAL_LLM_PRIVACY_MODEL_DIR")),
@@ -476,10 +407,6 @@ func FromEnv() (Config, error) {
 		ManualLLMCacheTTLSec:         manualLLMCacheTTLSec,
 		ManualLLMKeepaliveMS:         manualLLMKeepaliveMS,
 		ManualLLMCacheMaxImageMB:     manualLLMCacheMaxImageMB,
-		ACPProfiles:                  acpProfiles,
-		ACPDefaultProfile:            acpDefaultProfile,
-		ACPMaxPrompts:                acpMaxPrompts,
-		ACPInteractionMS:             acpInteractionMS,
 		Stdio:                        stdio,
 		TrustedProxyCIDRs:            splitCommaSeparated(os.Getenv("AGENTDOCK_TRUSTED_PROXY_CIDRS")),
 		TraceMode:                    traceMode,
@@ -600,30 +527,8 @@ func (c *Config) Normalize() error {
 	if c.TraceMaxRecords != 0 && (c.TraceMaxRecords < 100 || c.TraceMaxRecords > 50000) {
 		return fmt.Errorf("AGENTDOCK_TRACE_MAX_RECORDS must be 0 or between 100 and 50000: %d", c.TraceMaxRecords)
 	}
-	c.BrowserExecutablePath = strings.TrimSpace(c.BrowserExecutablePath)
-	if c.BrowserExecutablePath != "" {
-		c.BrowserExecutablePath = filepath.Clean(c.BrowserExecutablePath)
-		if !filepath.IsAbs(c.BrowserExecutablePath) {
-			return fmt.Errorf("BrowserExecutablePath must resolve to an absolute path: %s", c.BrowserExecutablePath)
-		}
-	}
-	c.BrowserCDPURL = strings.TrimSpace(c.BrowserCDPURL)
-	if c.BrowserCDPURL != "" {
-		parsed, err := url.Parse(c.BrowserCDPURL)
-		if err != nil || parsed.Host == "" {
-			return fmt.Errorf("BrowserCDPURL must be an absolute CDP endpoint URL: %s", c.BrowserCDPURL)
-		}
-		switch strings.ToLower(parsed.Scheme) {
-		case "http", "https", "ws", "wss":
-		default:
-			return fmt.Errorf("BrowserCDPURL must use http, https, ws, or wss: %s", c.BrowserCDPURL)
-		}
-	}
 	if err := validateEnvironmentMapping(c.CommandEnvFromEnv); err != nil {
 		return fmt.Errorf("AGENTDOCK_COMMAND_ENV_FROM_ENV_JSON: %w", err)
-	}
-	if err := c.normalizeACP(); err != nil {
-		return err
 	}
 	c.Host = strings.TrimSpace(c.Host)
 	if c.Host == "" {
@@ -845,165 +750,6 @@ func splitCommaSeparated(value string) []string {
 	return result
 }
 
-func (c *Config) normalizeACP() error {
-	if !c.ACPEnabled {
-		c.ACPProfiles = nil
-		c.ACPDefaultProfile = ""
-		c.ACPMaxPrompts = 2
-		c.ACPInteractionMS = 300000
-		return nil
-	}
-	if c.ACPMaxPrompts == 0 {
-		c.ACPMaxPrompts = 2
-	}
-	if c.ACPInteractionMS == 0 {
-		c.ACPInteractionMS = 300000
-	}
-	if c.ACPMaxPrompts < 1 || c.ACPMaxPrompts > 8 {
-		return fmt.Errorf("AGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS must be between 1 and 8: %d", c.ACPMaxPrompts)
-	}
-	if c.ACPInteractionMS < 1000 || c.ACPInteractionMS > 3600000 {
-		return fmt.Errorf("AGENTDOCK_ACP_INTERACTION_TIMEOUT_MS must be between 1000 and 3600000: %d", c.ACPInteractionMS)
-	}
-	return c.normalizeACPProfiles()
-}
-
-func (c *Config) normalizeACPProfiles() error {
-	seen := make(map[string]struct{}, len(c.ACPProfiles))
-	enabled := make(map[string]struct{}, len(c.ACPProfiles))
-	firstEnabled := ""
-
-	for index := range c.ACPProfiles {
-		profile := &c.ACPProfiles[index]
-		profile.ID = strings.TrimSpace(profile.ID)
-		profile.Kind = strings.ToLower(strings.TrimSpace(profile.Kind))
-		if !validACPAgentName(profile.ID) {
-			return fmt.Errorf("AGENTDOCK_ACP_PROFILES_JSON profile id must be a 1-64 character identifier using letters, numbers, dot, underscore, or hyphen: %q", profile.ID)
-		}
-		if _, exists := seen[profile.ID]; exists {
-			return fmt.Errorf("AGENTDOCK_ACP_PROFILES_JSON contains duplicate profile id %q", profile.ID)
-		}
-		seen[profile.ID] = struct{}{}
-
-		switch profile.Kind {
-		case "codex", "claude", "grok":
-			if profile.ID != profile.Kind {
-				return fmt.Errorf("built-in ACP profile %q must use id %q", profile.Kind, profile.Kind)
-			}
-		case "custom":
-			if profile.ID == "codex" || profile.ID == "claude" || profile.ID == "grok" {
-				return fmt.Errorf("custom ACP profile id %q is reserved for the built-in profile", profile.ID)
-			}
-		default:
-			return fmt.Errorf("unsupported ACP profile kind %q", profile.Kind)
-		}
-
-		if err := validateACPArguments(profile.Args); err != nil {
-			return fmt.Errorf("AGENTDOCK_ACP_PROFILES_JSON profile %q args: %w", profile.ID, err)
-		}
-		if err := validateEnvironmentMapping(profile.EnvFromEnv); err != nil {
-			return fmt.Errorf("AGENTDOCK_ACP_PROFILES_JSON profile %q env_from_env: %w", profile.ID, err)
-		}
-
-		profile.Command = strings.TrimSpace(profile.Command)
-		if profile.Command != "" {
-			profile.Command = filepath.Clean(profile.Command)
-			if !filepath.IsAbs(profile.Command) {
-				return fmt.Errorf("ACP profile %q command must be an absolute executable path: %s", profile.ID, profile.Command)
-			}
-		}
-		if !profile.Enabled {
-			continue
-		}
-		if profile.Command == "" {
-			return fmt.Errorf("enabled ACP profile %q requires a command", profile.ID)
-		}
-		info, err := os.Stat(profile.Command)
-		if err != nil {
-			return fmt.Errorf("stat ACP profile %q command %s: %w", profile.ID, profile.Command, err)
-		}
-		if info.IsDir() {
-			return fmt.Errorf("ACP profile %q command is not a file: %s", profile.ID, profile.Command)
-		}
-		if err := validateACPCommandPlatform(profile.Command, info); err != nil {
-			return fmt.Errorf("ACP profile %q: %w", profile.ID, err)
-		}
-		enabled[profile.ID] = struct{}{}
-		if firstEnabled == "" {
-			firstEnabled = profile.ID
-		}
-	}
-
-	if len(enabled) == 0 {
-		return errors.New("AGENTDOCK_ACP_PROFILES_JSON must contain at least one enabled ACP profile")
-	}
-	c.ACPDefaultProfile = strings.TrimSpace(c.ACPDefaultProfile)
-	if c.ACPDefaultProfile == "" {
-		c.ACPDefaultProfile = firstEnabled
-	}
-	if _, exists := enabled[c.ACPDefaultProfile]; !exists {
-		return fmt.Errorf("AGENTDOCK_ACP_DEFAULT_PROFILE must reference an enabled ACP profile: %q", c.ACPDefaultProfile)
-	}
-	return nil
-}
-
-// EffectiveACPProfiles 返回 Runtime 实际需要启动的 ACP profile。
-func (c Config) EffectiveACPProfiles() []ACPProfile {
-	if !c.ACPEnabled {
-		return nil
-	}
-	profiles := make([]ACPProfile, 0, len(c.ACPProfiles))
-	for _, profile := range c.ACPProfiles {
-		if profile.Enabled {
-			profiles = append(profiles, profile)
-		}
-	}
-	return profiles
-}
-
-func (c Config) EffectiveACPDefaultProfile() string {
-	return c.ACPDefaultProfile
-}
-
-func legacyACPProfileKind(agent string) string {
-	agent = strings.ToLower(strings.TrimSpace(agent))
-	switch agent {
-	case "codex", "claude", "grok":
-		return agent
-	default:
-		return "custom"
-	}
-}
-
-func legacyACPProfileFromEnv() (ACPProfile, error) {
-	agent := strings.TrimSpace(getenv("AGENTDOCK_ACP_AGENT", "claude"))
-	if !validACPAgentName(agent) {
-		return ACPProfile{}, fmt.Errorf("AGENTDOCK_ACP_AGENT must be a 1-64 character identifier using letters, numbers, dot, underscore, or hyphen: %q", agent)
-	}
-	args, err := getenvStringSliceJSON("AGENTDOCK_ACP_ARGS_JSON")
-	if err != nil {
-		return ACPProfile{}, err
-	}
-	if err := validateACPArguments(args); err != nil {
-		return ACPProfile{}, fmt.Errorf("AGENTDOCK_ACP_ARGS_JSON: %w", err)
-	}
-	envFromEnv, err := getenvStringMapJSON("AGENTDOCK_ACP_ENV_FROM_ENV_JSON")
-	if err != nil {
-		return ACPProfile{}, err
-	}
-	if err := validateEnvironmentMapping(envFromEnv); err != nil {
-		return ACPProfile{}, fmt.Errorf("AGENTDOCK_ACP_ENV_FROM_ENV_JSON: %w", err)
-	}
-	return ACPProfile{
-		ID:         agent,
-		Kind:       legacyACPProfileKind(agent),
-		Command:    os.Getenv("AGENTDOCK_ACP_COMMAND"),
-		Args:       args,
-		EnvFromEnv: envFromEnv,
-		Enabled:    true,
-	}, nil
-}
-
 func getenv(key, fallback string) string {
 	if value := os.Getenv(key); value != "" {
 		return value
@@ -1097,55 +843,6 @@ func parseOAuthAccessTokenTTL(value string) (seconds int64, never bool, err erro
 		return 0, false, errors.New("value must use whole seconds")
 	}
 	return int64(parsed / time.Second), false, nil
-}
-
-func getenvStringSliceJSON(key string) ([]string, error) {
-	value := strings.TrimSpace(os.Getenv(key))
-	if value == "" {
-		return nil, nil
-	}
-	var result []string
-	if err := json.Unmarshal([]byte(value), &result); err != nil {
-		return nil, fmt.Errorf("parse %s as JSON string array: %w", key, err)
-	}
-	if err := validateACPArguments(result); err != nil {
-		return nil, fmt.Errorf("%s: %w", key, err)
-	}
-	return result, nil
-}
-
-func validateACPArguments(arguments []string) error {
-	if len(arguments) > 128 {
-		return fmt.Errorf("contains %d arguments; maximum is 128", len(arguments))
-	}
-	totalBytes := 0
-	for _, argument := range arguments {
-		if strings.ContainsRune(argument, 0) {
-			return errors.New("contains an argument with an invalid NUL byte")
-		}
-		totalBytes += len(argument)
-	}
-	if totalBytes > 64<<10 {
-		return errors.New("argument payload exceeds 65536 bytes")
-	}
-	return nil
-}
-
-func validACPAgentName(value string) bool {
-	if len(value) == 0 || len(value) > 64 {
-		return false
-	}
-	for _, char := range value {
-		switch {
-		case char >= 'a' && char <= 'z':
-		case char >= 'A' && char <= 'Z':
-		case char >= '0' && char <= '9':
-		case char == '.', char == '_', char == '-':
-		default:
-			return false
-		}
-	}
-	return true
 }
 
 func (c *Config) normalizeManualLLM() error {

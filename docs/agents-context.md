@@ -1,6 +1,6 @@
 # Workspace 上下文
 
-AgentDock 把设备级能力总览与项目级规则分开处理：`agentdock_context` 只返回 Runtime、Skill、动态 MCP、Workflow、Recall、ACP 和稳定操作规则；项目规则与工作区 Skill 由独立的 `workspace_context` 按请求读取。
+AgentDock 把设备级能力总览与项目级规则分开处理：`agentdock_context` 只返回 Runtime、Skill、动态 MCP、Workflow、Recall 和稳定操作规则；项目规则与工作区 Skill 由独立的 `workspace_context` 按请求读取。
 
 ## 规则文件
 

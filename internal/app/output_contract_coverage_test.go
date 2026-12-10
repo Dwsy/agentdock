@@ -26,9 +26,6 @@ var outputContractCoverageInventory = map[string]outputContractCoverageEntry{
 	"session_act":              {Variants: []string{"kill_all"}},
 	"task_create":              {Variants: []string{"success"}},
 	"task_manage":              {Variants: []string{"list"}},
-	"acp_session":              {Variants: []string{"info", "list", "new", "open", "update"}},
-	"acp_prompt":               {Variants: []string{"start", "events"}},
-	"acp_interaction":          {Variants: []string{"list"}},
 	"workflow_template_manage": {Variants: []string{"match", "vector_index"}},
 	"skill_manage":             {Variants: []string{"install", "remove", "env_set", "env_unset", "env_list"}},
 	"plugin_manage":            {Variants: []string{"inspect", "validate", "install", "update", "enable", "disable", "remove"}},
@@ -43,11 +40,7 @@ var outputContractCoverageInventory = map[string]outputContractCoverageEntry{
 	"recall_write":             {Variants: []string{"plan", "create", "replace", "append", "patch", "update_fact", "diff", "delete"}},
 	"recall_maintain":          {Variants: []string{"list"}},
 	"private_note_manage":      {Variants: []string{"search", "read", "write", "delete", "status", "maintain"}},
-	// Browser 成功路径需要真实 Chromium；默认 CI 校验覆盖登记，browser_integration 再执行真实 runtime schema 校验。
-	"browser_session":  {Variants: []string{"start"}, IntegrationOnly: true},
-	"browser_act":      {Variants: []string{"success"}, IntegrationOnly: true},
-	"browser_snapshot": {Variants: []string{"success"}, IntegrationOnly: true},
-	"file_publish":     {Variants: []string{"success"}},
+	"file_publish":             {Variants: []string{"success"}},
 }
 
 func TestOutputContractCoverageMatchesPublicTools(t *testing.T) {
@@ -92,9 +85,8 @@ func outputContractCoverageFindings(definitions []ToolDefinition, inventory map[
 			findings = append(findings, definition.Name+": coverage has no success variants")
 			continue
 		}
-		// 默认 CI 不允许随意把普通工具降级成 integration-only；当前唯一合理例外是需要真实 Chromium 的 Browser 工具。
-		if entry.IntegrationOnly && !strings.HasPrefix(definition.Name, "browser_") {
-			findings = append(findings, definition.Name+": integration-only coverage is only allowed for browser tools")
+		if entry.IntegrationOnly {
+			findings = append(findings, definition.Name+": integration-only coverage is not allowed")
 		}
 		findings = append(findings, outputContractVariantFindings(definition.Name, entry.Variants)...)
 	}

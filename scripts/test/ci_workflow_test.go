@@ -51,12 +51,7 @@ func TestCIWorkflowUsesFreshBoundedGoTests(t *testing.T) {
 	for _, want := range []string{
 		"timeout-minutes: 20",
 		"go test ./... -count=1 -timeout=3m",
-		"name: ACP prompt and steering race regression",
-		"-count=20",
-		"-timeout=90s",
 		"go test -race ./... -count=1 -timeout=3m",
-		"go test -race -tags browser_integration ./internal/tool/browser ./internal/app -count=1 -timeout=3m",
-		"timeout-minutes: 15",
 		"name: Detect container-relevant changes",
 		"if: steps.changes.outputs.relevant == 'true'",
 		".dockerignore",
@@ -451,8 +446,7 @@ func TestReleaseWorkflowGatesBeforePublication(t *testing.T) {
 	}
 
 	if strings.Contains(workflow, "type=raw,value=latest") ||
-		strings.Contains(workflow, "type=raw,value=dev-latest") ||
-		strings.Contains(workflow, "type=raw,value=browser-latest") {
+		strings.Contains(workflow, "type=raw,value=dev-latest") {
 		t.Fatal("container build/push must not move mutable aliases before versioned registry images pass verification")
 	}
 	if strings.Contains(workflow, "releases/tags/$RELEASE_TAG\" --jq .draft 2>/dev/null || true") {

@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/uvwt/agentdock/internal/config"
-	toolacp "github.com/uvwt/agentdock/internal/tool/acp"
 	"github.com/uvwt/agentdock/internal/tool/coderun"
 	toolcommand "github.com/uvwt/agentdock/internal/tool/command"
 	toolcontract "github.com/uvwt/agentdock/internal/tool/contract"
@@ -21,9 +20,7 @@ import (
 
 func TestAllToolDefinitionsHaveStrictCompilableInputContracts(t *testing.T) {
 	cfg := config.Config{
-		NexusEndpoint:  "http://127.0.0.1:18777",
-		BrowserEnabled: true,
-		ACPEnabled:     true,
+		NexusEndpoint: "http://127.0.0.1:18777",
 	}
 	for _, definition := range toolDefinitionsForConfig(cfg) {
 		if got := definition.InputSchema["additionalProperties"]; got != false {
@@ -80,9 +77,6 @@ func TestTypedToolRequestFieldsMatchPublishedSchemas(t *testing.T) {
 		{name: toolcommand.ToolSessionAct, request: toolcommand.SessionActRequest{}, exact: true},
 		{name: tooltask.ToolTaskManage, request: tooltask.ManageRequest{}, exact: true},
 		{name: "workflow_template_manage", request: tooltask.WorkflowRequest{}},
-		{name: toolacp.ToolSession, request: toolacp.SessionRequest{}, exact: true},
-		{name: toolacp.ToolPrompt, request: toolacp.PromptRequest{}, exact: true},
-		{name: toolacp.ToolInteraction, request: toolacp.InteractionRequest{}, exact: true},
 		{name: toolskill.ToolManage, request: toolskill.ManageRequest{}, exact: true},
 		{name: toolmcp.ToolManage, request: toolmcp.ManageRequest{}, exact: true},
 		{name: toolmcp.ToolSearch, request: toolmcp.SearchRequest{}, exact: true},

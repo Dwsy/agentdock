@@ -60,9 +60,6 @@ func assertToolAnnotation(t *testing.T, descriptor map[string]any, readOnly, des
 }
 
 func TestOpenAIReviewedToolDescriptorsMatchBehavior(t *testing.T) {
-	browser := toolDescriptorsForConfig(t, []string{"browser_snapshot"}, config.Config{BrowserEnabled: true})[0]
-	assertToolAnnotation(t, browser, false, false, true)
-
 	plugin := toolDescriptorsForConfig(t, []string{"plugin_manage"}, config.Config{})[0]
 	description, _ := plugin["description"].(string)
 	for _, forbidden := range []string{"Git", "catalog"} {

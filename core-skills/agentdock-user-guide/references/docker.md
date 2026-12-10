@@ -73,12 +73,6 @@ ports:
 
 不要只改一侧。
 
-## 浏览器镜像
-
-官方 Dockerfile 的 browser 变体会启用浏览器并把 Chromium 路径配置为 `/usr/bin/chromium`。普通 runtime 镜像没有同样的浏览器依赖保证。
-
-用户询问“为什么 Docker 里启用 browser 仍不可用”时，先确认实际镜像变体和容器内浏览器可执行文件，不要只把 `AGENTDOCK_BROWSER_ENABLED=true` 作为充分条件。
-
 ## 验证
 
 先看容器是否基于新配置被重新创建，再检查：

@@ -149,9 +149,7 @@ func TestRuntimeTaskActivityUnknownTaskReturnsEmptyWindow(t *testing.T) {
 
 func TestAllNonTaskToolsExposeOptionalTaskIDAndAssociateCalls(t *testing.T) {
 	fullCfg := config.Config{
-		NexusEndpoint:  "http://127.0.0.1:18777",
-		BrowserEnabled: true,
-		ACPEnabled:     true,
+		NexusEndpoint: "http://127.0.0.1:18777",
 	}
 	for _, def := range toolDefinitionsForConfig(fullCfg) {
 		props, _ := def.InputSchema["properties"].(map[string]any)

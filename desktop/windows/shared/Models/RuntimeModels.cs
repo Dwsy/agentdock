@@ -71,30 +71,6 @@ internal static class AgentDockStatePaths
         System.IO.Path.Combine(ResolveHome(manifest, environmentHome, userHome), "nexus", "device.json");
 }
 
-public sealed class AcpProfileSettings
-{
-    [JsonPropertyName("id")]
-    public string Id { get; set; } = "";
-
-    [JsonPropertyName("display_name")]
-    public string DisplayName { get; set; } = "";
-
-    [JsonPropertyName("kind")]
-    public string Kind { get; set; } = "custom";
-
-    [JsonPropertyName("command")]
-    public string Command { get; set; } = "";
-
-    [JsonPropertyName("args")]
-    public List<string> Args { get; set; } = [];
-
-    [JsonPropertyName("env_from_env")]
-    public Dictionary<string, string>? EnvFromEnv { get; set; }
-
-    [JsonPropertyName("enabled")]
-    public bool Enabled { get; set; } = true;
-}
-
 public sealed class ControlPanelSettings
 {
     [JsonPropertyName("port")]
@@ -113,36 +89,6 @@ public sealed class ControlPanelSettings
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? LegacyMcpAppsEnabled { get; set; }
 
-    [JsonPropertyName("browser_enabled")]
-    public bool BrowserEnabled { get; set; }
-
-    [JsonPropertyName("browser_cdp_url")]
-    public string BrowserCdpUrl { get; set; } = "";
-
-    [JsonPropertyName("browser_reuse_existing_cdp")]
-    public bool BrowserReuseExistingCdp { get; set; }
-
-    [JsonPropertyName("acp_enabled")]
-    public bool AcpEnabled { get; set; }
-
-    [JsonPropertyName("acp_profiles")]
-    public List<AcpProfileSettings> AcpProfiles { get; set; } = [];
-
-    [JsonPropertyName("acp_default_profile")]
-    public string AcpDefaultProfile { get; set; } = "";
-}
-
-
-internal sealed class LegacyAcpControlPanelSettings
-{
-    [JsonPropertyName("acp_agent")]
-    public string AcpAgent { get; set; } = "";
-
-    [JsonPropertyName("acp_command")]
-    public string AcpCommand { get; set; } = "";
-
-    [JsonPropertyName("acp_args")]
-    public List<string> AcpArgs { get; set; } = [];
 }
 
 public sealed class CoreVersionInfo
@@ -687,5 +633,3 @@ internal sealed class UpdateUiHandoffAck
     [JsonPropertyName("transaction_id")]
     public string TransactionId { get; set; } = "";
 }
-
-public sealed record AcpAdapterResolution(bool Available, string Command, IReadOnlyList<string> Arguments, string Message);

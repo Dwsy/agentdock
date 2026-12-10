@@ -418,14 +418,14 @@ func TestWriteCoreEnvironmentPreservesOAuthOnRepair(t *testing.T) {
 	if secondValues["AGENTDOCK_HOST"] != "127.0.0.2" {
 		t.Fatal("host should update while oauth is preserved")
 	}
-	if secondValues["AGENTDOCK_BROWSER_ENABLED"] != "" {
-		t.Fatal("unexpected browser key")
+	if secondValues["AGENTDOCK_EXAMPLE_ENABLED"] != "" {
+		t.Fatal("unexpected non-managed key")
 	}
 }
 
 func TestWriteCoreEnvironmentPreservesUnmanagedKeys(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "agentdock.env")
-	if err := os.WriteFile(path, []byte("AGENTDOCK_HOST=127.0.0.9\nAGENTDOCK_BROWSER_ENABLED=true\nAGENTDOCK_NEXUS_TOKEN=legacy\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("AGENTDOCK_HOST=127.0.0.9\nAGENTDOCK_EXAMPLE_ENABLED=true\nAGENTDOCK_NEXUS_TOKEN=legacy\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := writeCoreEnvironment(path, Request{
@@ -443,8 +443,8 @@ func TestWriteCoreEnvironmentPreservesUnmanagedKeys(t *testing.T) {
 	if values["AGENTDOCK_HOST"] != "127.0.0.1" {
 		t.Fatalf("host=%s", values["AGENTDOCK_HOST"])
 	}
-	if values["AGENTDOCK_BROWSER_ENABLED"] != "true" {
-		t.Fatal("unmanaged browser setting was dropped")
+	if values["AGENTDOCK_EXAMPLE_ENABLED"] != "true" {
+		t.Fatal("unmanaged setting was dropped")
 	}
 	if _, ok := values["AGENTDOCK_NEXUS_TOKEN"]; ok {
 		t.Fatal("legacy Nexus token must be removed")

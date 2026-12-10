@@ -67,20 +67,6 @@ func (r *Runtime) agentDockContext(ctx context.Context, nexusLocalOnly bool) (Re
 		contextResult.Warnings = append(contextResult.Warnings, capabilityWarning{Source: "plugins", Message: "Plugin 索引暂不可用。"})
 	}
 
-	if requiresACP(r.cfg) {
-		profiles := make([]capabilityACPProfileContext, 0, len(r.cfg.EffectiveACPProfiles()))
-		for _, profile := range r.cfg.EffectiveACPProfiles() {
-			profiles = append(profiles, capabilityACPProfileContext{ID: profile.ID, Kind: profile.Kind})
-		}
-		contextResult.ACP = &capabilityACPContext{
-			Enabled:        true,
-			DefaultProfile: r.cfg.EffectiveACPDefaultProfile(),
-			Profiles:       profiles,
-			Description: "本机 Coding Agent 通道（Agent Client Protocol）。仅当用户明确要求时使用，可用来获取独特见解与编排任务；" +
-				"不是动态 MCP，不要用 mcp_tool_*。",
-		}
-	}
-
 	if requiresNexus(r.cfg) && !nexusLocalOnly {
 		// Workflow 与 Recall 都来自同一个 Nexus，但彼此独立；并行读取避免把两段网络 RTT 串行累加。
 		// 两侧分别保留错误，任一索引失败都只降级自身，不影响另一侧继续返回。
@@ -147,7 +133,6 @@ type capabilityContext struct {
 	CommonSkills      *capabilityCommonSkillIndex `json:"common_skills,omitempty"`
 	Plugins           []capabilityPluginItem      `json:"plugins"`
 	DynamicMCP        []capabilityDynamicMCPItem  `json:"dynamic_mcp"`
-	ACP               *capabilityACPContext       `json:"acp,omitempty"`
 	WorkflowTemplates []capabilityTemplateItem    `json:"workflow_templates"`
 	Recall            *capabilityRecallContext    `json:"recall,omitempty"`
 	Rules             []string                    `json:"rules"`
@@ -207,18 +192,6 @@ type capabilityDynamicMCPItem struct {
 	Status        string `json:"status"`
 	ToolCount     int    `json:"tool_count"`
 	LastErrorCode string `json:"last_error_code,omitempty"`
-}
-
-type capabilityACPContext struct {
-	Enabled        bool                          `json:"enabled"`
-	DefaultProfile string                        `json:"default_profile"`
-	Profiles       []capabilityACPProfileContext `json:"profiles"`
-	Description    string                        `json:"description"`
-}
-
-type capabilityACPProfileContext struct {
-	ID   string `json:"id"`
-	Kind string `json:"kind"`
 }
 
 type capabilityTemplateItem struct {

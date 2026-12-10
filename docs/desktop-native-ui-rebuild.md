@@ -1,5 +1,7 @@
 # AgentDock Native Desktop UI 重构方案
 
+> 注：Browser 与 ACP/Coding Agent 能力已于 2026-12-10 移除，以下历史记录仅供参考。
+
 > 状态：开发基线  
 > 建立日期：2026-10-04  
 > 基线分支：`origin/main@2de2f3d`  

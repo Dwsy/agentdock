@@ -86,34 +86,4 @@ ENV PATH=/usr/local/go/bin:${PATH} \
 
 USER agentdock:agentdock
 
-FROM runtime-base AS browser
-
-USER root
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-      chromium \
-      fonts-liberation \
-      fonts-noto-cjk \
-    && printf '%s\n' 'CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox"' > /etc/chromium.d/agentdock \
-    && rm -rf /var/lib/apt/lists/*
-
-ENV AGENTDOCK_BROWSER_ENABLED=true \
-    AGENTDOCK_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium
-
-USER agentdock:agentdock
-
-FROM browser AS browser-test
-
-USER root
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends xauth xvfb \
-    && rm -rf /var/lib/apt/lists/*
-COPY --from=build /usr/local/go /usr/local/go
-COPY --from=build /src /src
-ENV PATH=/usr/local/go/bin:$PATH
-WORKDIR /src
-USER agentdock:agentdock
-RUN CGO_ENABLED=0 xvfb-run -a env AGENTDOCK_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium \
-    go test -tags browser_integration ./internal/tool/browser ./internal/app -count=1
-
 FROM runtime-base AS runtime

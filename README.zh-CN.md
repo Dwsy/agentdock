@@ -34,7 +34,7 @@
 
 AgentDock 是连接 AI 助手与真实设备的桥梁，让 AI 在你的电脑和服务器上执行任务。
 
-它为本地电脑、远程服务器与容器环境提供统一、安全、可控的文件、命令、Git、Skill、MCP、浏览器自动化和任务执行能力。配置多台 AgentDock，还能跨设备协同，把原本要在多机之间来回切换的工作，收敛到一次对话里完成。
+它为本地电脑、远程服务器与容器环境提供统一、安全、可控的文件、命令、Git、Skill、MCP 和任务执行能力。配置多台 AgentDock，还能跨设备协同，把原本要在多机之间来回切换的工作，收敛到一次对话里完成。
 
 ```text
               ChatGPT / Claude / Codex
@@ -108,9 +108,7 @@ AgentDock 使用 MCP Streamable HTTP。下面是本地连接的通用配置示�
 
 - **文件与命令**：在设备上读写文件、搜索代码、执行命令。
 - **多设备管理**：连接本机、服务器和容器，跨设备完成任务；可搭配 NexusDock 统一接入并保存项目记忆。
-- **浏览器与桌面**：操作网页、复用登录状态、截图，以及控制 macOS 桌面应用。
 - **能力扩展**：通过 Skills 和 MCP 接入更多工具，官方与社区 Skills 见 [agentdock-skills](https://github.com/uvwt/agentdock-skills)。
-- **编程助手**：连接 Codex、Claude 等受支持的编程助手，在设备上开发项目。
 - **任务恢复**：保存进度和检查点，让长时间任务在中断后继续执行。
 
 配置与使用详情见[在线文档](https://docs.nexusdock.co/agentdock/)。

@@ -1,9 +1,8 @@
-.PHONY: fmt fmt-check test test-scripts test-scripts-macos vet race build dashboard check run docker-build docker-dev-build docker-browser-build docker-up docker-browser-up docker-down smoke-docker logs clean clean-local-artifacts install install-linux install-macos uninstall-macos test-install-macos deploy-macos-source restart-macos
+.PHONY: fmt fmt-check test test-scripts test-scripts-macos vet race build dashboard check run docker-build docker-dev-build docker-up docker-down smoke-docker logs clean clean-local-artifacts install install-linux install-macos uninstall-macos test-install-macos deploy-macos-source restart-macos
 
 APP := agentdock
 IMAGE := agentdock:local
 DEV_IMAGE := agentdock:dev
-BROWSER_IMAGE := agentdock:browser
 HOST ?= 127.0.0.1
 PORT ?= 8765
 LOG_LEVEL ?= info
@@ -73,14 +72,8 @@ docker-build:
 docker-dev-build:
 	docker build $(DOCKER_BUILD_ARGS) --target dev -t $(DEV_IMAGE) .
 
-docker-browser-build:
-	docker build $(DOCKER_BUILD_ARGS) --target browser -t $(BROWSER_IMAGE) .
-
 docker-up:
 	AGENTDOCK_IMAGE=$(IMAGE) docker compose up -d
-
-docker-browser-up:
-	AGENTDOCK_IMAGE=$(BROWSER_IMAGE) AGENTDOCK_BROWSER_ENABLED=true docker compose up -d
 
 docker-down:
 	docker compose down

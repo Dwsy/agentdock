@@ -1144,36 +1144,8 @@ private struct HomeView: View {
     private var capabilityItems: [HomeCapabilityItem] {
         guard let configuration = model.status.configuration else {
             return [
-                HomeCapabilityItem(title: L10n.text("Browser"), detail: L10n.text("Not enabled yet"), state: .disabled),
-                HomeCapabilityItem(title: L10n.text("Coding Agent"), detail: L10n.text("Not enabled yet"), state: .disabled),
                 HomeCapabilityItem(title: L10n.text("MCP Apps"), detail: L10n.text("Off"), state: .disabled),
             ]
-        }
-
-        let browserDetail: String
-        if !configuration.browserEnabled {
-            browserDetail = L10n.text("Not enabled yet")
-        } else if !configuration.browserCDPURL.isEmpty {
-            browserDetail = L10n.text("Use the configured CDP browser")
-        } else if configuration.browserReuseExistingCDP {
-            browserDetail = L10n.text("Prefer an existing local browser")
-        } else {
-            browserDetail = L10n.text("Use an isolated browser")
-        }
-
-        let enabledProfiles = configuration.acpProfiles.filter(\.enabled)
-        let codingAgentState: HomeCapabilityState
-        let codingAgentDetail: String
-        if !configuration.acpEnabled {
-            codingAgentState = .disabled
-            codingAgentDetail = L10n.text("Not enabled yet")
-        } else if let defaultProfile = enabledProfiles.first(where: { $0.id == configuration.acpDefaultProfile }) {
-            codingAgentState = .enabled
-            let name = defaultProfile.displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
-            codingAgentDetail = L10n.format("%@ · default", (name?.isEmpty == false ? name! : defaultProfile.id))
-        } else {
-            codingAgentState = .attention
-            codingAgentDetail = L10n.text("Needs attention")
         }
 
         let mcpAppsState: HomeCapabilityState = configuration.mcpAppsMode == .off ? .disabled : .enabled
@@ -1185,16 +1157,6 @@ private struct HomeView: View {
         }
 
         return [
-            HomeCapabilityItem(
-                title: L10n.text("Browser"),
-                detail: browserDetail,
-                state: configuration.browserEnabled ? .enabled : .disabled
-            ),
-            HomeCapabilityItem(
-                title: L10n.text("Coding Agent"),
-                detail: codingAgentDetail,
-                state: codingAgentState
-            ),
             HomeCapabilityItem(
                 title: L10n.text("MCP Apps"),
                 detail: mcpAppsDetail,
@@ -1605,16 +1567,7 @@ private struct NexusConnectionRow: View {
 
 private struct CapabilitiesView: View {
     @ObservedObject var model: ControlPanelModel
-    @State private var browserEnabled = false
-    @State private var browserMode = 0
-    @State private var browserCDPURL = ""
-    @State private var acpEnabled = false
-    @State private var profiles: [ACPProfileConfiguration] = []
-    @State private var defaultProfile = ""
     @State private var selectedMCPAppsMode: MCPAppsMode = .full
-    @State private var customName = ""
-    @State private var customCommand = ""
-    @State private var customArguments = ""
     @State private var configurationInitialized = false
 
     private var configuration: ServiceConfiguration? { model.status.configuration }
@@ -1658,84 +1611,6 @@ private struct CapabilitiesView: View {
                         .foregroundStyle(.secondary)
 
                     SettingsCard {
-                        SettingsRow(L10n.text("Browser"), detail: L10n.text("Browser automation and web operations")) {
-                            Toggle(L10n.text("Browser"), isOn: $browserEnabled)
-                                .labelsHidden()
-                                .toggleStyle(.switch)
-                        }
-                        VStack(alignment: .leading, spacing: 8) {
-                            Picker(L10n.text("Browser connection"), selection: $browserMode) {
-                                Text(L10n.text("Isolated browser")).tag(0)
-                                Text(L10n.text("Reuse local browser")).tag(1)
-                                Text(L10n.text("Specified CDP")).tag(2)
-                            }
-                            .pickerStyle(.segmented)
-
-                            TextField("http://127.0.0.1:9222", text: $browserCDPURL)
-                                .textFieldStyle(.roundedBorder)
-                                .opacity(browserMode == 2 ? 1 : 0)
-                                .disabled(browserMode != 2)
-                                .allowsHitTesting(browserMode == 2)
-                                .accessibilityHidden(browserMode != 2)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 13)
-                        .padding(.bottom, 12)
-                    }
-
-                    SettingsCard {
-                        SettingsRow(L10n.text("Coding Agent"), detail: codingAgentDetail) {
-                            Toggle(L10n.text("Coding Agent"), isOn: $acpEnabled)
-                                .labelsHidden()
-                                .toggleStyle(.switch)
-                        }
-                        VStack(alignment: .leading, spacing: 8) {
-                            if !enabledProfiles.isEmpty {
-                                Picker(L10n.text("Default Coding Agent"), selection: $defaultProfile) {
-                                    ForEach(enabledProfiles, id: \.id) { profile in
-                                        Text(profileTitle(profile)).tag(profile.id)
-                                    }
-                                }
-                                .frame(width: 260, alignment: .leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-
-                            VStack(alignment: .leading, spacing: 8) {
-                                ForEach(profiles.indices, id: \.self) { index in
-                                    HStack(spacing: 0) {
-                                        Toggle(profileTitle(profiles[index]), isOn: $profiles[index].enabled)
-                                            .labelsHidden()
-                                            .toggleStyle(.checkbox)
-                                            .frame(width: 18, alignment: .leading)
-                                        Text(profileTitle(profiles[index]))
-                                            .padding(.leading, 22)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                            }
-                            .frame(width: 260, alignment: .leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                            DisclosureGroup(L10n.text("Add custom Coding Agent")) {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    TextField(L10n.text("Name"), text: $customName).textFieldStyle(.roundedBorder)
-                                    TextField(L10n.text("Command"), text: $customCommand).textFieldStyle(.roundedBorder)
-                                    TextField(L10n.text("Args JSON"), text: $customArguments).textFieldStyle(.roundedBorder)
-                                    Button(L10n.text("Add")) { addCustomProfile() }
-                                        .disabled(customName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                        .frame(maxWidth: .infinity, alignment: .trailing)
-                                }.padding(.top, 8)
-                            }
-                            .frame(width: 260, alignment: .leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 13)
-                        .padding(.bottom, 12)
-                    }
-
-                    SettingsCard {
                         SettingsRow(L10n.text("MCP Apps"), detail: L10n.text("Interactive MCP app presentation")) {
                             Picker(L10n.text("MCP Apps"), selection: $selectedMCPAppsMode) {
                                 Text(L10n.text("Full")).tag(MCPAppsMode.full)
@@ -1751,12 +1626,6 @@ private struct CapabilitiesView: View {
                         port: configuration?.port ?? 8765,
                         logLevel: configuration?.logLevel ?? "info",
                         mcpAppsMode: selectedMCPAppsMode,
-                        browserEnabled: browserEnabled,
-                        browserCDPURL: browserMode == 2 ? browserCDPURL : "",
-                        browserReuseExistingCDP: browserMode == 1,
-                        acpEnabled: acpEnabled,
-                        acpProfiles: profiles,
-                        acpDefaultProfile: defaultProfile,
                         traceMode: configuration?.traceMode ?? .disk,
                         traceRetentionDays: configuration?.traceRetentionDays ?? 0,
                         networkCaptureEnabled: configuration?.networkCaptureEnabled ?? false,
@@ -1777,67 +1646,12 @@ private struct CapabilitiesView: View {
         .task(id: model.statusUpdatedAt) {
             if !configurationInitialized { loadConfiguration() }
         }
-        .onChange(of: profiles.map(\.enabled)) { _ in
-            if !enabledProfiles.contains(where: { $0.id == defaultProfile }) {
-                defaultProfile = enabledProfiles.first?.id ?? ""
-            }
-        }
     }
 
-    private var enabledProfiles: [ACPProfileConfiguration] { profiles.filter(\.enabled) }
-    private var codingAgentDetail: String {
-        let enabledCount = profiles.filter(\.enabled).count
-        guard enabledCount > 0 else { return L10n.text("No profiles configured") }
-        let defaultTitle = profiles.first(where: { $0.id == defaultProfile }).map(profileTitle) ?? defaultProfile
-        return L10n.format("%d enabled · default %@", enabledCount, defaultTitle)
-    }
-    private func profileTitle(_ profile: ACPProfileConfiguration) -> String {
-        if let displayName = profile.displayName, !displayName.isEmpty {
-            return displayName
-        }
-        if profile.kind != .custom {
-            return profile.kind.title
-        }
-        return profile.id
-    }
     private func loadConfiguration() {
         guard let configuration else { return }
-        browserEnabled = configuration.browserEnabled
-        browserCDPURL = configuration.browserCDPURL
-        browserMode = !configuration.browserCDPURL.isEmpty ? 2 : (configuration.browserReuseExistingCDP ? 1 : 0)
-        acpEnabled = configuration.acpEnabled
-        profiles = configuration.acpProfiles
-        for preset in [ACPAgentPreset.codex, .claude, .grok] where !profiles.contains(where: { $0.id == preset.rawValue }) {
-            profiles.append(ACPProfileConfiguration(
-                id: preset.rawValue,
-                kind: preset,
-                command: "",
-                args: [],
-                envFromEnv: nil,
-                enabled: false
-            ))
-        }
-        defaultProfile = configuration.acpDefaultProfile
         selectedMCPAppsMode = configuration.mcpAppsMode
         configurationInitialized = true
-    }
-
-    private func addCustomProfile() {
-        let name = customName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
-        let id = ACPDesktopConfiguration.customProfileID(name: name, existingIDs: profiles.map(\.id))
-        let args = (try? ACPDesktopConfiguration.decodeArguments(customArguments)) ?? []
-        profiles.append(ACPProfileConfiguration(
-            id: id,
-            displayName: name,
-            kind: .custom,
-            command: customCommand.trimmingCharacters(in: .whitespacesAndNewlines),
-            args: args,
-            envFromEnv: nil,
-            enabled: true
-        ))
-        if defaultProfile.isEmpty { defaultProfile = id }
-        customName = ""; customCommand = ""; customArguments = ""
     }
 }
 
@@ -2050,7 +1864,7 @@ private struct ActivityView: View {
     }
 }
 
-/// 追踪是运行期可观测性开关，与浏览器/ACP 这类能力开关分开：单独一页，只提交追踪字段。
+/// 追踪是运行期可观测性开关，单独一页，只提交追踪字段。
 private struct SettingsTracesView: View {
     @ObservedObject var model: ControlPanelModel
     @State private var traceMode: TraceMode = .disk
@@ -2122,12 +1936,6 @@ private struct SettingsTracesView: View {
             port: current?.port ?? 8765,
             logLevel: current?.logLevel ?? "info",
             mcpAppsMode: current?.mcpAppsMode ?? .full,
-            browserEnabled: current?.browserEnabled ?? false,
-            browserCDPURL: current?.browserCDPURL ?? "",
-            browserReuseExistingCDP: current?.browserReuseExistingCDP ?? false,
-            acpEnabled: current?.acpEnabled ?? false,
-            acpProfiles: current?.acpProfiles ?? [],
-            acpDefaultProfile: current?.acpDefaultProfile ?? "",
             traceMode: traceMode,
             traceRetentionDays: traceRetentionDays,
             // HTTP 抓包不是本页的编辑范围：从当前配置回填，避免覆盖用户的抓包设置。
@@ -2216,12 +2024,6 @@ private struct SettingsNetworkView: View {
             port: current?.port ?? 8765,
             logLevel: current?.logLevel ?? "info",
             mcpAppsMode: current?.mcpAppsMode ?? .full,
-            browserEnabled: current?.browserEnabled ?? false,
-            browserCDPURL: current?.browserCDPURL ?? "",
-            browserReuseExistingCDP: current?.browserReuseExistingCDP ?? false,
-            acpEnabled: current?.acpEnabled ?? false,
-            acpProfiles: current?.acpProfiles ?? [],
-            acpDefaultProfile: current?.acpDefaultProfile ?? "",
             traceMode: current?.traceMode ?? .disk,
             traceRetentionDays: current?.traceRetentionDays ?? 0,
             networkCaptureEnabled: captureEnabled,
@@ -2445,7 +2247,7 @@ private struct SettingsView: View {
             VStack(alignment: .leading, spacing: 20) {
                 PageHeader(title: L10n.text("Permissions"), detail: L10n.text("Review macOS permissions required by enabled capabilities."))
                 SettingsSection(L10n.text("System permissions")) {
-                    SettingsRow(L10n.text("AgentDock permissions"), detail: L10n.text("Screen, accessibility and file access are managed by macOS.")) {
+                    SettingsRow(L10n.text("AgentDock permissions"), detail: L10n.text("Screen and file access are managed by macOS.")) {
                         Button(L10n.text("Check permissions")) {
                             NotificationCenter.default.post(name: .agentDockOpenPermissions, object: nil)
                         }.controlSize(.small)
@@ -2608,12 +2410,6 @@ private struct SettingsView: View {
                                         port: port,
                                         logLevel: configuration.logLevel,
                                         mcpAppsMode: configuration.mcpAppsMode,
-                                        browserEnabled: configuration.browserEnabled,
-                                        browserCDPURL: configuration.browserCDPURL,
-                                        browserReuseExistingCDP: configuration.browserReuseExistingCDP,
-                                        acpEnabled: configuration.acpEnabled,
-                                        acpProfiles: configuration.acpProfiles,
-                                        acpDefaultProfile: configuration.acpDefaultProfile,
                                         traceMode: configuration.traceMode,
                                         traceRetentionDays: configuration.traceRetentionDays,
                                         networkCaptureEnabled: configuration.networkCaptureEnabled,
@@ -2829,12 +2625,6 @@ private struct SettingsView: View {
             port: configuration.port,
             logLevel: value,
             mcpAppsMode: configuration.mcpAppsMode,
-            browserEnabled: configuration.browserEnabled,
-            browserCDPURL: configuration.browserCDPURL,
-            browserReuseExistingCDP: configuration.browserReuseExistingCDP,
-            acpEnabled: configuration.acpEnabled,
-            acpProfiles: configuration.acpProfiles,
-            acpDefaultProfile: configuration.acpDefaultProfile,
             traceMode: configuration.traceMode,
             traceRetentionDays: configuration.traceRetentionDays,
             networkCaptureEnabled: configuration.networkCaptureEnabled,

@@ -21,14 +21,12 @@ enum DesktopPermissionState: Equatable {
 }
 
 enum DesktopPermissionKind: Int, CaseIterable {
-    case accessibility
     case screenRecording
     case systemEventsAutomation
     case finderAutomation
 
     var title: String {
         switch self {
-        case .accessibility: return L10n.text("Accessibility")
         case .screenRecording: return L10n.text("Screen Recording")
         case .systemEventsAutomation: return L10n.text("Automation · System Events")
         case .finderAutomation: return L10n.text("Automation · Finder")
@@ -37,8 +35,6 @@ enum DesktopPermissionKind: Int, CaseIterable {
 
     var detail: String {
         switch self {
-        case .accessibility:
-            return L10n.text("Used for keyboard, mouse, and accessibility-protected UI operations.")
         case .screenRecording:
             return L10n.text("Used for screenshots and reading screen content.")
         case .systemEventsAutomation:
@@ -50,7 +46,6 @@ enum DesktopPermissionKind: Int, CaseIterable {
 
     var settingsPane: String {
         switch self {
-        case .accessibility: return "Privacy_Accessibility"
         case .screenRecording: return "Privacy_ScreenCapture"
         case .systemEventsAutomation, .finderAutomation: return "Privacy_Automation"
         }
@@ -68,7 +63,6 @@ struct DesktopPermissionSnapshot {
 enum DesktopPermissionChecker {
     static func snapshot() -> DesktopPermissionSnapshot {
         DesktopPermissionSnapshot(states: [
-            .accessibility: AXIsProcessTrusted() ? .granted : .notGranted,
             .screenRecording: CGPreflightScreenCaptureAccess() ? .granted : .notGranted,
             .systemEventsAutomation: automationState(bundleID: "com.apple.systemevents"),
             .finderAutomation: automationState(bundleID: "com.apple.finder"),
@@ -77,9 +71,6 @@ enum DesktopPermissionChecker {
 
     static func request(_ kind: DesktopPermissionKind) {
         switch kind {
-        case .accessibility:
-            let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-            _ = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
         case .screenRecording:
             _ = CGRequestScreenCaptureAccess()
         case .systemEventsAutomation:

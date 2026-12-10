@@ -144,12 +144,8 @@ type statusPageData struct {
 	ToolCount        int
 	PluginCount      string
 	MCPEndpoint      string
-	ACPEnabled       bool
-	ACPStatus        string
 	RecallEnabled    bool
 	RecallStatus     string
-	BrowserEnabled   bool
-	BrowserStatus    string
 	AuthEnabled      bool
 	AuthStatus       string
 	RepositoryURL    string
@@ -190,12 +186,8 @@ func statusPageHandler(server *mcp.Server, runtime runtimeapi.Runtime, cfg confi
 			ToolCount:        len(server.ToolNames()),
 			PluginCount:      pluginCount,
 			MCPEndpoint:      issuerFor(cfg, r) + "/mcp",
-			ACPEnabled:       cfg.ACPEnabled,
-			ACPStatus:        enabledLabel(text, cfg.ACPEnabled),
 			RecallEnabled:    recallEnabled,
 			RecallStatus:     enabledLabel(text, recallEnabled),
-			BrowserEnabled:   cfg.BrowserEnabled,
-			BrowserStatus:    enabledLabel(text, cfg.BrowserEnabled),
 			AuthEnabled:      authEnabled,
 			AuthStatus:       authLabel(text, cfg),
 			RepositoryURL:    agentDockRepositoryURL,

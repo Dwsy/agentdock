@@ -432,9 +432,7 @@
         <div class="capability"><strong>{{.Text.Tools}}</strong><span class="state-count">{{.ToolCount}}</span></div>
         <div class="capability"><strong>{{.Text.Plugins}}</strong><span class="state-count">{{.PluginCount}}</span></div>
         <div class="capability"><strong>MCP</strong><span class="state-ready">{{.Text.MCPReady}}</span></div>
-        <div class="capability"><strong>ACP</strong><span class="{{if .ACPEnabled}}state-enabled{{else}}state-disabled{{end}}">{{.ACPStatus}}</span></div>
         <div class="capability"><strong>Recall</strong><span class="{{if .RecallEnabled}}state-enabled{{else}}state-disabled{{end}}">{{.RecallStatus}}</span></div>
-        <div class="capability"><strong>{{.Text.Browser}}</strong><span class="{{if .BrowserEnabled}}state-enabled{{else}}state-disabled{{end}}">{{.BrowserStatus}}</span></div>
         <div class="capability"><strong>{{.Text.Auth}}</strong><span class="{{if .AuthEnabled}}state-auth{{else}}state-disabled{{end}}">{{.AuthStatus}}</span></div>
       </div>
     </section>

@@ -30,9 +30,6 @@ func TestNormalizeDefaultsToUserDirectories(t *testing.T) {
 	if cfg.AgentDockDefaultDir != wantDefault {
 		t.Fatalf("AgentDockDefaultDir = %q, want %q", cfg.AgentDockDefaultDir, wantDefault)
 	}
-	if cfg.BrowserExecutablePath != "" {
-		t.Fatalf("BrowserExecutablePath = %q, want empty auto-detection", cfg.BrowserExecutablePath)
-	}
 }
 
 func TestTraceStorageDefaultsAndExplicitSettings(t *testing.T) {
@@ -412,8 +409,6 @@ func TestFromEnvRejectsInvalidTypedValues(t *testing.T) {
 		value string
 	}{
 		{name: "port", key: "AGENTDOCK_PORT", value: "not-a-number"},
-		{name: "browser enabled", key: "AGENTDOCK_BROWSER_ENABLED", value: "sometimes"},
-		{name: "browser reuse existing cdp", key: "AGENTDOCK_BROWSER_REUSE_EXISTING_CDP", value: "sometimes"},
 		{name: "oauth enabled", key: "AGENTDOCK_OAUTH_ENABLED", value: "enabled"},
 		{name: "oauth access token ttl", key: "AGENTDOCK_OAUTH_ACCESS_TOKEN_TTL", value: "one-day"},
 		{name: "remote auth enabled", key: "AGENTDOCK_REMOTE_AUTH_ENABLED", value: "enabled"},
@@ -423,8 +418,6 @@ func TestFromEnvRejectsInvalidTypedValues(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("AGENTDOCK_PORT", "")
-			t.Setenv("AGENTDOCK_BROWSER_ENABLED", "")
-			t.Setenv("AGENTDOCK_BROWSER_REUSE_EXISTING_CDP", "")
 			t.Setenv("AGENTDOCK_OAUTH_ENABLED", "")
 			t.Setenv("AGENTDOCK_OAUTH_ACCESS_TOKEN_TTL", "")
 			t.Setenv("AGENTDOCK_REMOTE_AUTH_ENABLED", "")
@@ -439,13 +432,7 @@ func TestFromEnvRejectsInvalidTypedValues(t *testing.T) {
 }
 
 func TestFromEnvParsesTypedValues(t *testing.T) {
-	tempDir := t.TempDir()
-	browserPath := filepath.Join(tempDir, "chromium")
 	t.Setenv("AGENTDOCK_PORT", " 9876 ")
-	t.Setenv("AGENTDOCK_BROWSER_ENABLED", "true")
-	t.Setenv("AGENTDOCK_BROWSER_EXECUTABLE_PATH", browserPath)
-	t.Setenv("AGENTDOCK_BROWSER_CDP_URL", "http://127.0.0.1:9222")
-	t.Setenv("AGENTDOCK_BROWSER_REUSE_EXISTING_CDP", "true")
 	t.Setenv("AGENTDOCK_OAUTH_ENABLED", "true")
 	t.Setenv("AGENTDOCK_OAUTH_ACCESS_TOKEN_TTL", "24h")
 	t.Setenv("AGENTDOCK_STDIO", "1")
@@ -453,8 +440,7 @@ func TestFromEnvParsesTypedValues(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FromEnv() error = %v", err)
 	}
-	if cfg.Port != 9876 || !cfg.BrowserEnabled || !cfg.OAuthEnabled || !cfg.Stdio || cfg.OAuthAccessTokenTTLSeconds != int64(24*time.Hour/time.Second) ||
-		cfg.BrowserExecutablePath != browserPath || cfg.BrowserCDPURL != "http://127.0.0.1:9222" || !cfg.BrowserReuseExistingCDP {
+	if cfg.Port != 9876 || !cfg.OAuthEnabled || !cfg.Stdio || cfg.OAuthAccessTokenTTLSeconds != int64(24*time.Hour/time.Second) {
 		t.Fatalf("config = %#v", cfg)
 	}
 }
@@ -514,15 +500,6 @@ func TestNormalizeValidatesOAuthAccessTokenTTL(t *testing.T) {
 				t.Fatalf("Normalize() error = %v, want OAuth access token TTL error", err)
 			}
 		})
-	}
-}
-
-func TestNormalizeRejectsRelativeBrowserExecutablePath(t *testing.T) {
-	home := t.TempDir()
-	setTestUserHome(t, home)
-	cfg := Config{BrowserExecutablePath: "relative/chromium"}
-	if err := cfg.Normalize(); err == nil || !strings.Contains(err.Error(), "BrowserExecutablePath must resolve to an absolute path") {
-		t.Fatalf("Normalize() error = %v, want absolute BrowserExecutablePath error", err)
 	}
 }
 

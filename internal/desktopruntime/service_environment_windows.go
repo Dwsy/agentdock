@@ -28,19 +28,6 @@ var managedCoreEnvironment = []string{
 	// 仅用于清除旧服务环境，核心不再读取这两个配置。
 	"AGENTDOCK_NEXUS_ENDPOINT",
 	"AGENTDOCK_NEXUS_TOKEN",
-	"AGENTDOCK_BROWSER_ENABLED",
-	"AGENTDOCK_BROWSER_CDP_URL",
-	"AGENTDOCK_BROWSER_REUSE_EXISTING_CDP",
-	"AGENTDOCK_ACP_ENABLED",
-	"AGENTDOCK_ACP_PROFILES_JSON",
-	"AGENTDOCK_ACP_DEFAULT_PROFILE",
-	"AGENTDOCK_ACP_AGENT",
-	"AGENTDOCK_ACP_COMMAND",
-	"AGENTDOCK_ACP_ARGS_JSON",
-	"AGENTDOCK_ACP_ENV_FROM_ENV_JSON",
-	"AGENTDOCK_ACP_ALLOWED_ROOTS",
-	"AGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS",
-	"AGENTDOCK_ACP_INTERACTION_TIMEOUT_MS",
 	"AGENTDOCK_SERVER_URL",
 	"AGENTDOCK_OAUTH_ENABLED",
 	"AGENTDOCK_OAUTH_PASSWORD",
@@ -68,16 +55,10 @@ var managedCoreEnvironment = []string{
 }
 
 type controlPanelSettings struct {
-	Port                    int                      `json:"port"`
-	LogLevel                string                   `json:"log_level"`
-	OAuthAccessTokenTTL     string                   `json:"oauth_access_token_ttl,omitempty"`
-	MCPAppsMode             agentconfig.MCPAppsMode  `json:"mcp_apps_mode,omitempty"`
-	BrowserEnabled          bool                     `json:"browser_enabled"`
-	BrowserCDPURL           string                   `json:"browser_cdp_url"`
-	BrowserReuseExistingCDP bool                     `json:"browser_reuse_existing_cdp"`
-	ACPEnabled              bool                     `json:"acp_enabled"`
-	ACPProfiles             []agentconfig.ACPProfile `json:"acp_profiles,omitempty"`
-	ACPDefaultProfile       string                   `json:"acp_default_profile,omitempty"`
+	Port                int                     `json:"port"`
+	LogLevel            string                  `json:"log_level"`
+	OAuthAccessTokenTTL string                  `json:"oauth_access_token_ttl,omitempty"`
+	MCPAppsMode         agentconfig.MCPAppsMode `json:"mcp_apps_mode,omitempty"`
 }
 
 func platformPrepareCoreEnvironment(runtimeRoot string) error {
@@ -107,15 +88,12 @@ func platformPrepareCoreEnvironment(runtimeRoot string) error {
 	}
 
 	managed := map[string]string{
-		"AGENTDOCK_RUNTIME_ROOT":               root,
-		"AGENTDOCK_AUTH_TOKEN":                 authToken,
-		"AGENTDOCK_HOST":                       "127.0.0.1",
-		"AGENTDOCK_PORT":                       strconv.Itoa(settings.Port),
-		"AGENTDOCK_LOG_LEVEL":                  settings.LogLevel,
-		"AGENTDOCK_MCP_APPS_MODE":              string(settings.MCPAppsMode),
-		"AGENTDOCK_BROWSER_ENABLED":            strconv.FormatBool(settings.BrowserEnabled),
-		"AGENTDOCK_BROWSER_REUSE_EXISTING_CDP": strconv.FormatBool(settings.BrowserReuseExistingCDP),
-		"AGENTDOCK_ACP_ENABLED":                strconv.FormatBool(settings.ACPEnabled),
+		"AGENTDOCK_RUNTIME_ROOT":  root,
+		"AGENTDOCK_AUTH_TOKEN":    authToken,
+		"AGENTDOCK_HOST":          "127.0.0.1",
+		"AGENTDOCK_PORT":          strconv.Itoa(settings.Port),
+		"AGENTDOCK_LOG_LEVEL":     settings.LogLevel,
+		"AGENTDOCK_MCP_APPS_MODE": string(settings.MCPAppsMode),
 	}
 	if path := strings.TrimSpace(manifest.AgentDockHome); path != "" {
 		managed["AGENTDOCK_HOME"] = filepath.Clean(path)
@@ -123,33 +101,6 @@ func platformPrepareCoreEnvironment(runtimeRoot string) error {
 	if path := strings.TrimSpace(manifest.AgentDockDefaultDir); path != "" {
 		managed["AGENTDOCK_DEFAULT_DIR"] = filepath.Clean(path)
 	}
-	if settings.BrowserCDPURL != "" {
-		managed["AGENTDOCK_BROWSER_CDP_URL"] = settings.BrowserCDPURL
-	}
-	if settings.ACPEnabled {
-		if len(settings.ACPProfiles) == 0 {
-			return errors.New("启用 Coding Agent 时至少需要一个 ACP Profile")
-		}
-		for _, profile := range settings.ACPProfiles {
-			if !profile.Enabled {
-				continue
-			}
-			info, statErr := os.Stat(profile.Command)
-			if statErr != nil {
-				return fmt.Errorf("读取 ACP Profile %s 命令失败 %s: %w", profile.ID, profile.Command, statErr)
-			}
-			if !info.Mode().IsRegular() {
-				return fmt.Errorf("ACP Profile %s 命令不是普通文件: %s", profile.ID, profile.Command)
-			}
-		}
-		profilesJSON, marshalErr := json.Marshal(settings.ACPProfiles)
-		if marshalErr != nil {
-			return fmt.Errorf("编码 ACP Profiles 失败: %w", marshalErr)
-		}
-		managed["AGENTDOCK_ACP_PROFILES_JSON"] = string(profilesJSON)
-		managed["AGENTDOCK_ACP_DEFAULT_PROFILE"] = settings.ACPDefaultProfile
-	}
-
 	serverURL, err := readTrimmedText(filepath.Join(root, "server-url.txt"))
 	if err != nil {
 		return err
@@ -242,54 +193,6 @@ func loadControlPanelSettings(runtimeRoot string, fallbackPort int) (controlPane
 	if settings.OAuthAccessTokenTTL != "" {
 		if err := agentconfig.ValidateOAuthAccessTokenTTL(settings.OAuthAccessTokenTTL); err != nil {
 			return controlPanelSettings{}, fmt.Errorf("OAuth Access Token 有效期无效: %w", err)
-		}
-	}
-	if len(settings.ACPProfiles) == 0 {
-		// 旧 control-panel-settings.json 只在读取边界迁移一次；新文件只保存 Profiles。
-		var legacy struct {
-			Agent   string   `json:"acp_agent"`
-			Command string   `json:"acp_command"`
-			Args    []string `json:"acp_args"`
-		}
-		if err := json.Unmarshal(data, &legacy); err != nil {
-			return controlPanelSettings{}, fmt.Errorf("解析旧 ACP 控制面板设置失败: %w", err)
-		}
-		legacy.Agent = strings.ToLower(strings.TrimSpace(legacy.Agent))
-		if legacy.Agent != "" {
-			if legacy.Agent != "codex" && legacy.Agent != "claude" && legacy.Agent != "grok" && legacy.Agent != "custom" {
-				return controlPanelSettings{}, fmt.Errorf("不支持的 Coding Agent: %s", legacy.Agent)
-			}
-			settings.ACPProfiles = []agentconfig.ACPProfile{{
-				ID: legacy.Agent, Kind: legacy.Agent, Command: strings.TrimSpace(legacy.Command),
-				Args: append([]string(nil), legacy.Args...), Enabled: true,
-			}}
-			settings.ACPDefaultProfile = legacy.Agent
-		}
-	}
-	if len(settings.ACPProfiles) > 0 {
-		firstEnabled := ""
-		for index := range settings.ACPProfiles {
-			profile := &settings.ACPProfiles[index]
-			profile.ID = strings.TrimSpace(profile.ID)
-			profile.Kind = strings.ToLower(strings.TrimSpace(profile.Kind))
-			profile.Command = strings.TrimSpace(profile.Command)
-			if profile.Command != "" {
-				profile.Command = filepath.Clean(profile.Command)
-			}
-			if profile.Enabled && firstEnabled == "" {
-				firstEnabled = profile.ID
-			}
-		}
-		settings.ACPDefaultProfile = strings.TrimSpace(settings.ACPDefaultProfile)
-		if settings.ACPDefaultProfile == "" {
-			settings.ACPDefaultProfile = firstEnabled
-		}
-		request := ConfigUpdateRequest{
-			RuntimeRoot: runtimeRoot, Port: settings.Port, LogLevel: settings.LogLevel,
-			ACPEnabled: settings.ACPEnabled, ACPProfiles: settings.ACPProfiles, ACPDefaultProfile: settings.ACPDefaultProfile,
-		}
-		if err := validateConfigACPProfiles(request); err != nil {
-			return controlPanelSettings{}, err
 		}
 	}
 	return settings, nil

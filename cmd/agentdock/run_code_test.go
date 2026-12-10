@@ -39,7 +39,7 @@ func TestRunCodeMCPStdio(t *testing.T) {
 	defer upstream.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	server := exec.CommandContext(ctx, exe, "--stdio", "--browser-enabled=false", "--usage-count-mode=chars")
+	server := exec.CommandContext(ctx, exe, "--stdio", "--usage-count-mode=chars")
 	server.Env = []string{
 		"HOME=" + root, "USERPROFILE=" + root,
 		"AGENTDOCK_HOME=" + filepath.Join(root, ".agentdock"),

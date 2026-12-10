@@ -94,9 +94,6 @@ func TestInputSchemaPublishesRuntimeBounds(t *testing.T) {
 		{tool: "view_image", property: "max_bytes", minimum: 1, maximum: 2 * 1024 * 1024},
 		{tool: "view_image", property: "quality", minimum: 35, maximum: 95},
 		{tool: "file_publish", property: "retention_seconds", minimum: 0, maximum: 7 * 24 * 60 * 60},
-		{tool: "browser_session", property: "timeout_ms", minimum: 1, maximum: 300000},
-		{tool: "browser_act", property: "timeout_ms", minimum: 1, maximum: 300000},
-		{tool: "browser_snapshot", property: "timeout_ms", minimum: 1, maximum: 300000},
 		{tool: "private_note_manage", property: "max_results", minimum: 1, maximum: toolrecall.MaxPrivateNoteSearchResults},
 		{tool: "private_note_manage", property: "max_bytes", minimum: 1, maximum: toolrecall.MaxPrivateNoteReadBytes},
 	}
@@ -147,86 +144,6 @@ func TestExecCommandOutputSchemaPublishesSessionGuidance(t *testing.T) {
 	sessionProperties := testOutputSchema("session_observe")["properties"].(map[string]any)
 	if _, exists := sessionProperties["session_reason"]; exists {
 		t.Fatal("session_observe output schema unexpectedly exposes bash session guidance")
-	}
-}
-
-func TestBrowserSchemasUseNativeCDPContract(t *testing.T) {
-	for _, tool := range []string{"browser_session", "browser_act", "browser_snapshot"} {
-		schema := testInputSchema(tool)
-		if schema["additionalProperties"] != false {
-			t.Fatalf("%s additionalProperties = %#v, want false", tool, schema["additionalProperties"])
-		}
-		properties := schema["properties"].(map[string]any)
-		for _, forbidden := range []string{"backend", "channel", "storage_state", "storage_state_path", "save_storage_state"} {
-			if _, exists := properties[forbidden]; exists {
-				t.Fatalf("%s input schema still exposes %s", tool, forbidden)
-			}
-		}
-		output := testOutputSchema(tool)["properties"].(map[string]any)
-		for _, forbidden := range []string{"backend", "cdp_url", "browser_ownership", "browser_launch", "suggested_retry", "stdout", "stderr", "storage_state_path"} {
-			if _, exists := output[forbidden]; exists {
-				t.Fatalf("%s output schema still exposes %s", tool, forbidden)
-			}
-		}
-	}
-	sessionProperties := testInputSchema("browser_session")["properties"].(map[string]any)
-	if _, exists := sessionProperties["cdp_url"]; !exists {
-		t.Fatal("browser_session input schema missing cdp_url")
-	}
-	if _, exists := sessionProperties["reuse_existing_cdp"]; exists {
-		t.Fatal("browser_session must not let a tool call enable automatic CDP reuse; it is a user configuration")
-	}
-	for _, tool := range []string{"browser_act", "browser_snapshot"} {
-		properties := testInputSchema(tool)["properties"].(map[string]any)
-		if _, exists := properties["cdp_url"]; exists {
-			t.Fatalf("%s must not expose cdp_url; CDP attachment belongs to browser_session", tool)
-		}
-	}
-}
-
-func TestBrowserSessionSchemaPublishesSupportedBrowsers(t *testing.T) {
-	properties := testInputSchema("browser_session")["properties"].(map[string]any)
-	browser := properties["browser"].(map[string]any)
-	values, ok := browser["enum"].([]string)
-	want := []string{"auto", "chrome", "chromium", "edge"}
-	if !ok || len(values) != len(want) {
-		t.Fatalf("browser enum = %#v", browser["enum"])
-	}
-	for index := range want {
-		if values[index] != want[index] {
-			t.Fatalf("browser enum = %#v, want %#v", values, want)
-		}
-	}
-}
-
-func TestBrowserActionSchemaIsStrictPerAction(t *testing.T) {
-	actions := testInputSchema("browser_act")["properties"].(map[string]any)["actions"].(map[string]any)
-	items := actions["items"].(map[string]any)
-	branches, ok := items["oneOf"].([]map[string]any)
-	if !ok || len(branches) != 14 {
-		t.Fatalf("browser action oneOf = %#v", items["oneOf"])
-	}
-	seen := map[string]map[string]any{}
-	for _, branch := range branches {
-		if branch["additionalProperties"] != false {
-			t.Fatalf("browser action branch is not strict: %#v", branch)
-		}
-		properties := branch["properties"].(map[string]any)
-		action := properties["action"].(map[string]any)["const"].(string)
-		seen[action] = properties
-	}
-	for _, action := range []string{"wait_for_url", "wait_for_text", "wait_for_response", "reload", "back", "forward"} {
-		if seen[action] == nil {
-			t.Fatalf("browser action schema missing %s", action)
-		}
-	}
-	if _, exists := seen["wait_for_text"]["value"]; exists {
-		t.Fatal("wait_for_text still exposes legacy value fallback")
-	}
-	state := seen["wait_for_text"]["state"].(map[string]any)
-	values := state["enum"].([]string)
-	if len(values) != 4 || values[0] != "visible" || values[1] != "hidden" || values[2] != "attached" || values[3] != "detached" {
-		t.Fatalf("wait_for_text state enum = %#v", values)
 	}
 }
 

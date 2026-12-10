@@ -43,10 +43,6 @@ func TestToolProfilesEnforceRuntimeCalls(t *testing.T) {
 			t.Errorf("unexpected default selection: %v", row)
 		}
 	}
-	if slices.Contains(rt.ToolNames(), "browser_snapshot") {
-		t.Fatal("default profile exposed a config-unavailable tool")
-	}
-
 	applyToolProfile(t, rt, `{"action":"toggle","name":"bash","enabled":false}`, "")
 	status := rt.RuntimeStatus()
 	if slices.Contains(status["tools"].([]string), "bash") || status["tool_count"] != len(baseline)-1 {

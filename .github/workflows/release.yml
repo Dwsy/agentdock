@@ -1411,38 +1411,6 @@ jobs:
             type=gha,scope=dev
           cache-to: type=gha,mode=max,scope=dev,ignore-error=true
 
-      - name: Prepare browser image metadata
-        id: meta-browser
-        uses: docker/metadata-action@v5
-        with:
-          images: |
-            ghcr.io/${{ github.repository }}
-            agentdockio/agentdock
-          flavor: latest=false
-          tags: |
-            type=raw,value=browser-${{ needs.source.outputs.tag }},priority=1000
-          labels: |
-            org.opencontainers.image.revision=${{ needs.source.outputs.commit }}
-
-      - name: Build and push browser image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: Dockerfile
-          target: browser
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta-browser.outputs.tags }}
-          labels: ${{ steps.meta-browser.outputs.labels }}
-          build-args: |
-            BUILD_VERSION=${{ needs.source.outputs.version }}
-            BUILD_COMMIT=${{ needs.source.outputs.commit }}
-            BUILD_DATE=${{ steps.build.outputs.date }}
-          cache-from: |
-            type=gha,scope=runtime
-            type=gha,scope=browser
-          cache-to: type=gha,mode=max,scope=browser,ignore-error=true
-
   verify-container:
     name: Verify versioned containers
     needs: [source, publish-container]
@@ -1471,7 +1439,6 @@ jobs:
           AGENTDOCK_TEST_BUILD: "false"
           AGENTDOCK_TEST_RUNTIME_IMAGE: ghcr.io/${{ github.repository }}:${{ needs.source.outputs.tag }}
           AGENTDOCK_TEST_DEV_IMAGE: ghcr.io/${{ github.repository }}:dev-${{ needs.source.outputs.tag }}
-          AGENTDOCK_TEST_BROWSER_IMAGE: ghcr.io/${{ github.repository }}:browser-${{ needs.source.outputs.tag }}
           AGENTDOCK_EXPECT_IMAGE_VERSION: ${{ needs.source.outputs.tag }}
         run: ./scripts/test/test-docker-images.sh
 
@@ -1480,7 +1447,6 @@ jobs:
           AGENTDOCK_TEST_BUILD: "false"
           AGENTDOCK_TEST_RUNTIME_IMAGE: agentdockio/agentdock:${{ needs.source.outputs.tag }}
           AGENTDOCK_TEST_DEV_IMAGE: agentdockio/agentdock:dev-${{ needs.source.outputs.tag }}
-          AGENTDOCK_TEST_BROWSER_IMAGE: agentdockio/agentdock:browser-${{ needs.source.outputs.tag }}
           AGENTDOCK_EXPECT_IMAGE_VERSION: ${{ needs.source.outputs.tag }}
         run: ./scripts/test/test-docker-images.sh
 
@@ -1535,11 +1501,9 @@ jobs:
 
           promote "ghcr.io/${{ github.repository }}:$RELEASE_TAG" "ghcr.io/${{ github.repository }}:latest"
           promote "ghcr.io/${{ github.repository }}:dev-$RELEASE_TAG" "ghcr.io/${{ github.repository }}:dev-latest"
-          promote "ghcr.io/${{ github.repository }}:browser-$RELEASE_TAG" "ghcr.io/${{ github.repository }}:browser-latest"
 
           promote "agentdockio/agentdock:$RELEASE_TAG" "agentdockio/agentdock:latest"
           promote "agentdockio/agentdock:dev-$RELEASE_TAG" "agentdockio/agentdock:dev-latest"
-          promote "agentdockio/agentdock:browser-$RELEASE_TAG" "agentdockio/agentdock:browser-latest"
 
       - name: Publish validated draft
         shell: bash

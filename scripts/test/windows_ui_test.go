@@ -100,13 +100,8 @@ func TestWindowsNativeControlPanelCarriesSettingsParity(t *testing.T) {
 			t.Fatalf("WinUI connections parity missing %q", want)
 		}
 	}
-	for _, want := range []string{
-		"BrowserEnabled", "BrowserReuseExistingCdp", "AcpEnabled", "AcpProfiles",
-		"ResolveAcpAdapter", "AddCustomProfile_Click", "AcpDefaultProfile", "McpAppsMode",
-	} {
-		if !strings.Contains(capabilities, want) {
-			t.Fatalf("WinUI capabilities parity missing %q", want)
-		}
+	if !strings.Contains(capabilities, "McpAppsMode") {
+		t.Fatal("WinUI capabilities parity missing McpAppsMode")
 	}
 }
 
@@ -490,10 +485,6 @@ func TestWindowsHomeUsesProductStatusAndAdaptiveCapabilities(t *testing.T) {
 		`x:Name="CoreCapabilitiesSection"`,
 		`x:Name="RecentActivitySection"`,
 		`x:Name="RecentActivityPanel"`,
-		`x:Name="BrowserCapabilityDetail"`,
-		`x:Name="BrowserCapabilityState"`,
-		`x:Name="CodingAgentCapabilityDetail"`,
-		`x:Name="CodingAgentCapabilityState"`,
 		`x:Name="McpAppsCapabilityDetail"`,
 		`x:Name="McpAppsCapabilityState"`,
 		"var serviceLoaded = _snapshot.CoreRunning",
@@ -504,9 +495,6 @@ func TestWindowsHomeUsesProductStatusAndAdaptiveCapabilities(t *testing.T) {
 		"dashboard.RecentCalls.Take(3)",
 		`Click="ActivityShortcut_Click"`,
 		`ShortcutRequested?.Invoke(this, "activity")`,
-		"settings.BrowserEnabled",
-		"settings.AcpEnabled",
-		"settings.AcpProfiles.Where(profile => profile.Enabled)",
 		`"off" => CapabilityState.Disabled`,
 		`"full" or "compact" => CapabilityState.Enabled`,
 		// 远程连接状态改读 nexus 连接快照：默认那条之外还要知道链接了几条。

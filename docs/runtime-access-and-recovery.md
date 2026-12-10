@@ -124,7 +124,7 @@ AgentDock 使用本机 CPU 推理，对置信度达到 0.8 的敏感文本进行
 下载在 Core 里后台跑，控制台显示已下载字节与总数、可随时取消；每一份都按大小和 SHA-256 校验，先写临时文件、校验通过才改名，失败不会留下半份权重。已完整的文件不重下，所以中断后再点一次是续传。
 
 - `POST /v1/responses` 在请求进入队列前对正文、指令、工具结果、工具描述及 JSON 架构字符串值做本机检测和替换。`llm_wait` 的认领、历史与提示词读取都使用替换后的内容，适用于 `/mcp/manual` 和 Nexus 的 manual 工具桥接。工具名、调用 ID、JSON 属性名等协议字段仍按原样传递，请勿在这些字段内放入敏感值。图片会被拒绝。
-- 响应端将同一会话中完整匹配的占位符恢复为原文。文本和推理占位符可以跨多个流式事件。工具参数及 JSON 输出保留 JSON 转义。该端点只支持 SSE。外部 ACP 进程自己发起模型请求不在本功能范围内；工具边界另有四条脱敏链路，见下文各条（`/v1/responses`、出站 MCP 调用、NexusBridge、`/mcp` 服务端）。
+- 响应端将同一会话中完整匹配的占位符恢复为原文。文本和推理占位符可以跨多个流式事件。工具参数及 JSON 输出保留 JSON 转义。该端点只支持 SSE。工具边界另有四条脱敏链路，见下文各条（`/v1/responses`、出站 MCP 调用、NexusBridge、`/mcp` 服务端）。
 - Core 使用 `previous_response_id` 或客户端提供的 conversation、prompt-cache/thread 路由识别会话。没有任何会话线索的请求开始新会话。`/v1/responses` 使用实例级访问控制。启用认证时接受实例的 Bearer token 或 OAuth 授权，关闭认证时仅接受本机回环直连。会话路由没有绑定到客户端或凭证。任何具有该端点访问权限的调用方，只要知道有效的路由标识，就可续用对应会话。如果响应方返回该会话的占位符，该调用方会收到还原后的原文。
 - `$AGENTDOCK_HOME/manual-llm-privacy` 以 AES-256-GCM 保存原文映射和会话 HMAC 密钥，密文与会话文件的相对路径绑定。Core 在首次使用时通过跨进程锁创建独立的本地主密钥 `master.key`，文件权限为 `0600`，Windows 使用私有 ACL。主密钥在重启后复用。路由索引单独保存，只包含标识符关联。完整对话历史继续由原有的内存缓存管理。
 - 全局只有一把 HMAC 密钥，所有会话与外发 MCP 调用共用，自创建起固定 30 天，过期后在首次成功处理请求时轮换（对齐 Magpie 的单 `redact.key`）。轮换不删除旧密钥：密钥环最多保留 13 把（约 13 个月），旧占位符仍可还原，已见过的值沿用已有占位符。占位符形如 `{{AD_PRIVATE_<6 位 base62>}}`：6 位取自 HMAC 摘要（数字 + 小写 + 大写，大小写敏感），不嵌 key id，恢复只靠本机加密会话映射。旧的长 hex 占位符不再识别。原文映射仍按会话隔离，各自加密保存。
@@ -140,12 +140,6 @@ AgentDock 使用本机 CPU 推理，对置信度达到 0.8 的敏感文本进行
 - 工具调用返回 `MCP_CONNECTION_FAILED` 时先清掉客户端和工具缓存并放开服务器锁，再关闭会话。会话终止的 HTTP DELETE 使用独立的 5 秒超时；关闭失败或超时不会把失效连接留在缓存里，也不会挡住下一次重连。当前调用不会自动重放，调用方应先确认有副作用的操作是否已执行。
 - 工具业务错误、请求超时以及保留逻辑连接的 `MCP_TRANSPORT_REJECTED` 不清理会话。
 - 清除 OAuth 授权会撤销同一存储键对应的流程和 TokenSource。清除前已开始的准备、换码或刷新不能重新写入或返回旧授权；新授权提交后，旧 TokenSource 同样失效。网络请求在管理锁外执行，保存与清除在锁内串行完成。
-
-## ACP 管道取消
-
-- 发送报文和等待写入队列均遵循请求截止时间，单次写入预算最多 30 秒；请求已取消且尚未开始写入时保留连接。
-- 请求等待响应期间取消后立即返回，后台尽力发送 `$/cancel_request`，通知预算为 1 秒。
-- 写入中途失败或取消时关闭连接，避免复用只有部分 JSON-RPC 报文的流；关闭连接也会取消正在进行的写入。Windows ACP 与桌面控制管道共用同步 I/O 取消实现。
 
 ## 命令初始输入
 
@@ -190,6 +184,6 @@ Windows 使用 `powershell -NoProfile -File scripts/test/test-install-windows.ps
 
 `go test ./internal/desktopruntime -run 'TestNamedTunnel|TestTunnelReady|TestTunnelHealth|TestTunnelRecovery|TestTunnelNetwork|TestTunnelMetrics|TestTunnelStatus'` 覆盖固定域名隧道的持续断线恢复、替代进程启动前回收旧进程、DNS 刷新与显式覆盖、健康连接保留、退避限流、主动停止取消、指标端口归属，以及过期或不同 supervisor 的快照拒绝。
 
-`go test ./internal/mcp/client ./internal/mcp/oauthclient ./internal/acp ./internal/tool/file` 覆盖跨源凭据保护、后台发现畸形工具、失效会话恢复、授权清除与准备/换码/刷新竞态、真实匿名管道阻塞与排队取消，以及回滚恢复窗口的并发文件冲突。
+`go test ./internal/mcp/client ./internal/mcp/oauthclient ./internal/tool/file` 覆盖跨源凭据保护、后台发现畸形工具、失效会话恢复、授权清除与准备/换码/刷新竞态，以及回滚恢复窗口的并发文件冲突。
 
 这些自动化测试使用隔离的临时目录和模拟服务，不等同于真实网络上的多日运行、睡眠唤醒或安装包升级验收。

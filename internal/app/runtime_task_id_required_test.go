@@ -59,8 +59,6 @@ func TestTaskIDNotRequiredByDefault(t *testing.T) {
 func TestTaskIDRequiredMarksTaskIDRequiredInSchema(t *testing.T) {
 	cfg := config.Config{
 		NexusEndpoint:  "http://127.0.0.1:18777",
-		BrowserEnabled: true,
-		ACPEnabled:     true,
 		TaskIDRequired: true,
 	}
 	for _, def := range toolDefinitionsForConfig(cfg) {

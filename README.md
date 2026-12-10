@@ -8,7 +8,7 @@ English | [简体中文](./README.zh-CN.md)
 
 **Give AI agents secure, controlled access to every machine you operate.**
 
-Open ChatGPT in your browser and manage multiple computers and servers from one conversation. Write code, change configuration, run commands, and deploy in the real environment where the work belongs—without consuming a dedicated Codex coding quota.
+Open ChatGPT in your browser and manage multiple computers and servers from one conversation. Change configuration, run commands, and deploy in the real environment where the work belongs—without consuming a dedicated Codex coding quota.
 
 <a href="https://trendshift.io/repositories/136526?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-136526" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/136526/daily?language=Go" alt="uvwt%2Fagentdock | Trendshift" width="250" height="55"/></a>
 
@@ -34,7 +34,7 @@ Open ChatGPT in your browser and manage multiple computers and servers from one 
 
 AgentDock connects AI assistants to your computers and servers so they can carry out tasks on your devices.
 
-It provides unified, secure, and controlled file, command, Git, Skill, MCP, browser automation, and task execution across local computers, remote servers, and containers. Connect multiple AgentDock instances to coordinate work across devices and finish multi-machine workflows in a single conversation.
+It provides unified, secure, and controlled file, command, Git, Skill, MCP, and task execution across local computers, remote servers, and containers. Connect multiple AgentDock instances to coordinate work across devices and finish multi-machine workflows in a single conversation.
 
 ```text
               ChatGPT / Claude / Codex
@@ -104,9 +104,7 @@ AgentDock uses MCP Streamable HTTP. The exact client syntax varies; a typical lo
 
 - **Files and commands:** Read and write files, search code, and run commands on your devices.
 - **Multi-device management:** Connect local computers, servers, and containers to complete work across devices. Pair with NexusDock for a shared entrypoint and project memory.
-- **Browser and desktop automation:** Operate web pages, reuse login sessions, take screenshots, and control macOS desktop applications.
 - **Extensions:** Add tools through Skills and MCP servers. Find official and community Skills in [agentdock-skills](https://github.com/uvwt/agentdock-skills).
-- **Coding assistants:** Connect Codex, Claude, and other supported coding assistants to develop projects on your devices.
 - **Task recovery:** Save progress and checkpoints so long-running work can continue after an interruption.
 
 See the [documentation](https://docs.nexusdock.co/agentdock/) for configuration and usage details.

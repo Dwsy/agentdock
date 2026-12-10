@@ -8,7 +8,6 @@ func buildToolSpecs() []ToolSpec {
 	specs = append(specs, fileToolSpecs()...)
 	specs = append(specs, commandToolSpecs()...)
 	specs = append(specs, taskManageToolSpecs()...)
-	specs = append(specs, acpToolSpecs()...)
 	specs = append(specs, workflowToolSpecs()...)
 	specs = append(specs, skillToolSpecs()...)
 	specs = append(specs, pluginToolSpecs()...)
@@ -16,7 +15,6 @@ func buildToolSpecs() []ToolSpec {
 	specs = append(specs, codeRunToolSpecs()...)
 	specs = append(specs, imageToolSpecs()...)
 	specs = append(specs, recallToolSpecs()...)
-	specs = append(specs, browserToolSpecs()...)
 	specs = append(specs, publishToolSpecs()...)
 	return specs
 }

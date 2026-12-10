@@ -1,5 +1,7 @@
 # 代码审查问题修复计划
 
+> 注：Browser 与 ACP/Coding Agent 能力已于 2026-12-10 移除，以下历史记录仅供参考。
+
 ## 目标与基线
 
 修复 2026-10-23 审查确认的 11 项问题。基线为 README.zh-CN.md、docs/runtime-access-and-recovery.md、docs/desktop-native-ui-rebuild.md 与现有实现；只恢复已承诺的行为，不新增配置格式、运行平台或安装路径规则。

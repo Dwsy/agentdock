@@ -110,11 +110,11 @@ func newMCPAppTestHarnessWithMode(t *testing.T, cfg config.Config, mode config.M
 }
 
 func TestUIResourcesMatchServedResourceRegistry(t *testing.T) {
-	server := &Server{cfg: config.Config{NexusEndpoint: "https://nexus.example.test", ACPEnabled: true, MCPAppsMode: config.MCPAppsModeFull}}
+	server := &Server{cfg: config.Config{NexusEndpoint: "https://nexus.example.test", MCPAppsMode: config.MCPAppsModeFull}}
 	definitions := server.appResourceDefinitions()
 	resources := server.UIResources()
-	if len(definitions) != 11 || len(resources) != len(definitions) {
-		t.Fatalf("resource registry=%d bridge capabilities=%d, want 11", len(definitions), len(resources))
+	if len(definitions) != 9 || len(resources) != len(definitions) {
+		t.Fatalf("resource registry=%d bridge capabilities=%d, want 8", len(definitions), len(resources))
 	}
 	byURI := make(map[string]protocol.UIResourceCapability, len(resources))
 	for _, resource := range resources {
@@ -446,12 +446,12 @@ func TestMCPAppsBindResourcesDirectlyToBusinessTools(t *testing.T) {
 		t.Fatalf("agent context resource = %#v", contextRead.Contents)
 	}
 	contextHTML := contextRead.Contents[0].Text
-	for _, marker := range []string{`expectedView="agentdock_context"`, "renderAgentContext", "renderNodeAgentContext", "renderFleetAgentContext", "appendNodeAgentContext", "contextItems", "appendContextOverview", "appendContextSection", "contextPill", `contextItems(data.skills)`, `pluginContextItems(data.plugins)`, `acpContextItems(data.acp)`, `appendContextOverview(overview,skills.length,t("agentDockSkills"))`, `appendContextOverview(overview,plugins.length,t("plugins"))`, `appendContextOverview(overview,acps.length,"ACP")`, `appendContextSection(groups,t("agentDockSkills"),skills,10)`, `contextPill(summary.skills.length,t("skills"))`, `contextPill(summary.plugins.length,t("plugins"))`, `contextPill(summary.mcps.length,"MCP")`, `contextPill(summary.workflows.length,t("workflow"),"workflow")`, `contextPill(summary.recall?t("on"):t("off"),t("recall"))`, `const commonSkillIndex=isObject(data.common_skills)?data.common_skills:{}`, `appendContextSection(groups,t("commonSkills"),commonSkills,10)`, `appendContextSection(groups,t("plugins"),plugins,8)`, `appendContextSection(groups,"ACP",acps,8)`, `id===defaultProfile?t("defaultProfile")`, `contextItems(data.dynamic_mcp)`, `Array.isArray(data.nodes)`, `const fleetOverview=el("div","context-overview fleet-overview")`, `appendContextOverview(fleetOverview,nodes.length,t("devices"))`, `appendContextOverview(fleetOverview,online,t("online"))`, `const tabs=el("div","context-node-tabs")`, `fragment.append(tabs,fleetOverview,content)`, `.fleet-overview,.workspace-overview{grid-template-columns:repeat(2,minmax(0,1fr))}`, `.context-node-tabs{display:flex;justify-content:safe center`, `.context-node-tab{flex:0 0 auto;border:1px solid var(--ad-border)`, `contextPill(workflowCount,t("workflow"))`, `contextPill(recallEnabled?t("on"):t("off"),t("recall"))`, `button.addEventListener("click",()=>selectNode(index))`, `appendNodeAgentContext(content,{`, `common_skills:node.context.common_skills`, `plugins:node.context.plugins`, `workflow_templates:shared.workflow_templates`, `const status=node.error?t("unavailable"):(node.online===true?t("online"):stateLabel("offline"))`, `.context-node-tab.active{border-color:var(--ad-text-primary);color:var(--ad-text-primary)}`, `.context-node-content{padding-top:11px}`, ".context-overview{display:grid;grid-template-columns:repeat(4", ".context-overview-card{min-width:0;padding:1px 12px;border-right:1px solid var(--ad-border)", ".context-overview-value{font-size:18px;font-weight:760;line-height:1;color:var(--ad-text-primary)", ".context-section+.context-section{border-top:1px solid var(--ad-border)", ".context-list{display:grid;grid-template-columns:repeat(2", ".context-item{min-width:0;padding:7px 0;border-bottom:1px solid var(--ad-border-soft)", ".context-section-title{font-size:11.5px;font-weight:750;letter-spacing:.01em;color:var(--ad-text-primary)", ".context-name{font-size:11.5px;font-weight:650;color:var(--ad-text-primary)", ".context-desc{margin-top:1px;min-width:0;color:var(--ad-text-muted)", ".compact-context"} {
+	for _, marker := range []string{`expectedView="agentdock_context"`, "renderAgentContext", "renderNodeAgentContext", "renderFleetAgentContext", "appendNodeAgentContext", "contextItems", "appendContextOverview", "appendContextSection", "contextPill", `contextItems(data.skills)`, `pluginContextItems(data.plugins)`, `appendContextOverview(overview,skills.length,t("agentDockSkills"))`, `appendContextOverview(overview,plugins.length,t("plugins"))`, `appendContextSection(groups,t("agentDockSkills"),skills,10)`, `contextPill(summary.skills.length,t("skills"))`, `contextPill(summary.plugins.length,t("plugins"))`, `contextPill(summary.mcps.length,"MCP")`, `contextPill(summary.workflows.length,t("workflow"),"workflow")`, `contextPill(summary.recall?t("on"):t("off"),t("recall"))`, `const commonSkillIndex=isObject(data.common_skills)?data.common_skills:{}`, `appendContextSection(groups,t("commonSkills"),commonSkills,10)`, `appendContextSection(groups,t("plugins"),plugins,8)`, `id===defaultProfile?t("defaultProfile")`, `contextItems(data.dynamic_mcp)`, `Array.isArray(data.nodes)`, `const fleetOverview=el("div","context-overview fleet-overview")`, `appendContextOverview(fleetOverview,nodes.length,t("devices"))`, `appendContextOverview(fleetOverview,online,t("online"))`, `const tabs=el("div","context-node-tabs")`, `fragment.append(tabs,fleetOverview,content)`, `.fleet-overview,.workspace-overview{grid-template-columns:repeat(2,minmax(0,1fr))}`, `.context-node-tabs{display:flex;justify-content:safe center`, `.context-node-tab{flex:0 0 auto;border:1px solid var(--ad-border)`, `contextPill(workflowCount,t("workflow"))`, `contextPill(recallEnabled?t("on"):t("off"),t("recall"))`, `button.addEventListener("click",()=>selectNode(index))`, `appendNodeAgentContext(content,{`, `common_skills:node.context.common_skills`, `plugins:node.context.plugins`, `workflow_templates:shared.workflow_templates`, `const status=node.error?t("unavailable"):(node.online===true?t("online"):stateLabel("offline"))`, `.context-node-tab.active{border-color:var(--ad-text-primary);color:var(--ad-text-primary)}`, `.context-node-content{padding-top:11px}`, ".context-overview{display:grid;grid-template-columns:repeat(4", ".context-overview-card{min-width:0;padding:1px 12px;border-right:1px solid var(--ad-border)", ".context-overview-value{font-size:18px;font-weight:760;line-height:1;color:var(--ad-text-primary)", ".context-section+.context-section{border-top:1px solid var(--ad-border)", ".context-list{display:grid;grid-template-columns:repeat(2", ".context-item{min-width:0;padding:7px 0;border-bottom:1px solid var(--ad-border-soft)", ".context-section-title{font-size:11.5px;font-weight:750;letter-spacing:.01em;color:var(--ad-text-primary)", ".context-name{font-size:11.5px;font-weight:650;color:var(--ad-text-primary)", ".context-desc{margin-top:1px;min-width:0;color:var(--ad-text-muted)", ".compact-context"} {
 		if !strings.Contains(contextHTML, marker) {
 			t.Fatalf("agent context resource missing structured summary marker %q", marker)
 		}
 	}
-	for _, rawMarker := range []string{`el("pre","context-text",text)`, "contextSectionLines", "contextNamedItems", `String(data.context||"")`, `contextPill(summary.acps.length,"ACP")`, ".context-overview-card{padding:10px 11px", ".context-item{min-width:0;padding:8px 9px;border-radius:9px;background:#f8f8f8"} {
+	for _, rawMarker := range []string{`el("pre","context-text",text)`, "contextSectionLines", "contextNamedItems", `String(data.context||"")`, ".context-overview-card{padding:10px 11px", ".context-item{min-width:0;padding:8px 9px;border-radius:9px;background:#f8f8f8"} {
 		if strings.Contains(contextHTML, rawMarker) {
 			t.Fatalf("agent context resource still renders raw context marker %q", rawMarker)
 		}
@@ -546,9 +546,6 @@ func TestMCPAppsBindResourcesDirectlyToBusinessTools(t *testing.T) {
 	}
 	if resources[protocol.RecallUIResourceURI] != nil || resources[protocol.WorkflowUIResourceURI] != nil {
 		t.Fatal("Nexus-only UI resources should not be listed when Nexus is disabled")
-	}
-	if resources[protocol.ACPStatusUIResourceURI] != nil || resources[protocol.ACPPromptUIResourceURI] != nil {
-		t.Fatal("ACP UI resource should not be listed when ACP is disabled")
 	}
 
 	contextResult, err := harness.session.CallTool(t.Context(), &mcpsdk.CallToolParams{Name: "agentdock_context", Arguments: map[string]any{}})
@@ -782,69 +779,6 @@ func TestReadAppResourceForNexusBridge(t *testing.T) {
 	if _, err := harness.server.ReadAppResource("ui://agentdock/not-found"); err == nil {
 		t.Fatal("ReadAppResource() accepted an unknown AgentDock resource")
 	}
-}
-
-func TestMCPAppsExposeACPViewsOnlyWhenACPEnabled(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := t.TempDir()
-	harness := newMCPAppTestHarness(t, config.Config{
-		AgentDockDefaultDir: root,
-		AgentDockHome:       filepath.Join(root, ".agentdock"),
-		ACPEnabled:          true,
-		ACPProfiles: []config.ACPProfile{
-			{ID: "helper", Kind: "custom", Command: executable, Enabled: true},
-		},
-		ACPDefaultProfile: "helper",
-	})
-
-	tools := map[string]*mcpsdk.Tool{}
-	for tool, err := range harness.session.Tools(t.Context(), nil) {
-		if err != nil {
-			t.Fatal(err)
-		}
-		tools[tool.Name] = tool
-	}
-	if want := len(harness.server.ToolNames()); len(tools) != want {
-		t.Fatalf("tools/list count = %d, want runtime registry count %d", len(tools), want)
-	}
-	assertToolUIResource(t, tools["acp_session"], protocol.ACPStatusUIResourceURI)
-	assertToolUIResource(t, tools["acp_prompt"], protocol.ACPPromptUIResourceURI)
-	if tool := tools["acp_interaction"]; tool == nil {
-		t.Fatal("acp_interaction was not exposed")
-	} else if tool.Meta["ui"] != nil {
-		t.Fatalf("acp_interaction should not bind a static ACP widget: %#v", tool.Meta)
-	}
-
-	read, err := harness.session.ReadResource(t.Context(), &mcpsdk.ReadResourceParams{URI: protocol.ACPStatusUIResourceURI})
-	if err != nil {
-		t.Fatalf("ReadResource() error = %v", err)
-	}
-	if len(read.Contents) != 1 || !strings.Contains(read.Contents[0].Text, "acp_status") {
-		t.Fatalf("ACP resource contents = %#v", read.Contents)
-	}
-	for _, marker := range []string{"message-role", `function renderACP(data)`, `appendACPChatMessages(fragment,transcript)`, `compactShell({action,title:identity}`} {
-		if !strings.Contains(read.Contents[0].Text, marker) {
-			t.Fatalf("ACP resource missing conversation marker %q", marker)
-		}
-	}
-	assertResourceUIMeta(t, read.Contents[0].Meta, "")
-
-	promptRead, err := harness.session.ReadResource(t.Context(), &mcpsdk.ReadResourceParams{URI: protocol.ACPPromptUIResourceURI})
-	if err != nil {
-		t.Fatalf("ReadResource(ACP prompt) error = %v", err)
-	}
-	if len(promptRead.Contents) != 1 || !strings.Contains(promptRead.Contents[0].Text, `expectedView="acp_prompt"`) {
-		t.Fatalf("ACP prompt resource contents = %#v", promptRead.Contents)
-	}
-	for _, marker := range []string{`function renderACPPrompt(data)`, `acpPromptText(lastToolInput.prompt)`, `action==="events"&&transcript.length`} {
-		if !strings.Contains(promptRead.Contents[0].Text, marker) {
-			t.Fatalf("ACP prompt resource missing marker %q", marker)
-		}
-	}
-	assertResourceUIMeta(t, promptRead.Contents[0].Meta, "")
 }
 
 func TestAppWidgetDomainRequiresHTTPSOrigin(t *testing.T) {

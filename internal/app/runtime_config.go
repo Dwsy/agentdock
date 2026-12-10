@@ -31,11 +31,6 @@ var editableConfigKeys = []string{
 	"AGENTDOCK_RTK_READ_ENABLED",
 	"AGENTDOCK_RTK_READ_LEVEL",
 	"AGENTDOCK_MCP_APPS_MODE",
-	"AGENTDOCK_BROWSER_ENABLED",
-	"AGENTDOCK_BROWSER_CDP_URL",
-	"AGENTDOCK_BROWSER_REUSE_EXISTING_CDP",
-	"AGENTDOCK_ACP_ENABLED",
-	"AGENTDOCK_ACP_DEFAULT_PROFILE",
 	"AGENTDOCK_MANUAL_LLM_ENABLED",
 	"AGENTDOCK_MANUAL_LLM_MODELS",
 	"AGENTDOCK_MANUAL_LLM_PREVIEW_BYTES",
@@ -115,11 +110,6 @@ func (r *Runtime) RuntimeConfig() Result {
 		"AGENTDOCK_RTK_READ_ENABLED":               strconv.FormatBool(cfg.RTKReadEnabled),
 		"AGENTDOCK_RTK_READ_LEVEL":                 cfg.RTKReadLevel,
 		"AGENTDOCK_MCP_APPS_MODE":                  string(cfg.MCPAppsMode),
-		"AGENTDOCK_BROWSER_ENABLED":                strconv.FormatBool(cfg.BrowserEnabled),
-		"AGENTDOCK_BROWSER_CDP_URL":                cfg.BrowserCDPURL,
-		"AGENTDOCK_BROWSER_REUSE_EXISTING_CDP":     strconv.FormatBool(cfg.BrowserReuseExistingCDP),
-		"AGENTDOCK_ACP_ENABLED":                    strconv.FormatBool(cfg.ACPEnabled),
-		"AGENTDOCK_ACP_DEFAULT_PROFILE":            cfg.ACPDefaultProfile,
 		"AGENTDOCK_MANUAL_LLM_ENABLED":             strconv.FormatBool(r.ManualLLMEnabled()),
 		"AGENTDOCK_MANUAL_LLM_MODELS":              strings.Join(cfg.ManualLLMModels, ","),
 		"AGENTDOCK_MANUAL_LLM_PREVIEW_BYTES":       strconv.Itoa(cfg.ManualLLMPreviewBytes),
@@ -251,7 +241,7 @@ func validateConfigUpdate(key, value string) error {
 		default:
 			return errors.New("mcp_apps_mode 必须是 full/compact/off")
 		}
-	case "AGENTDOCK_BROWSER_ENABLED", "AGENTDOCK_BROWSER_REUSE_EXISTING_CDP", "AGENTDOCK_ACP_ENABLED", "AGENTDOCK_NETWORK_CAPTURE_ENABLED", "AGENTDOCK_MANUAL_LLM_ENABLED", "AGENTDOCK_TASK_ID_REQUIRED":
+	case "AGENTDOCK_NETWORK_CAPTURE_ENABLED", "AGENTDOCK_MANUAL_LLM_ENABLED", "AGENTDOCK_TASK_ID_REQUIRED":
 		if _, err := strconv.ParseBool(strings.TrimSpace(value)); err != nil {
 			return fmt.Errorf("%s 必须是 true/false", key)
 		}
@@ -328,8 +318,6 @@ func validateConfigUpdate(key, value string) error {
 		if strings.ContainsRune(value, 0) {
 			return errors.New("模型别名不能包含 NUL 字符")
 		}
-	case "AGENTDOCK_BROWSER_CDP_URL", "AGENTDOCK_ACP_DEFAULT_PROFILE":
-		// 自由文本，允许为空。
 	}
 	return nil
 }

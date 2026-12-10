@@ -3,8 +3,6 @@ package app
 import (
 	mcpcontract "github.com/uvwt/agentdock-protocol/mcpcontract"
 	"github.com/uvwt/agentdock/internal/config"
-	toolacp "github.com/uvwt/agentdock/internal/tool/acp"
-	toolbrowser "github.com/uvwt/agentdock/internal/tool/browser"
 	toolcommand "github.com/uvwt/agentdock/internal/tool/command"
 	toolfile "github.com/uvwt/agentdock/internal/tool/file"
 	toolmcp "github.com/uvwt/agentdock/internal/tool/mcp"
@@ -65,10 +63,6 @@ func taskToolContract(name string, cfg config.Config) (ToolContract, bool) {
 	return ToolContract{InputSchema: inputSchema, OutputSchema: outputSchema}, true
 }
 
-func acpToolContract(name string, _ config.Config) (ToolContract, bool) {
-	return staticToolContract(name, toolacp.InputSchema, toolacp.OutputSchema)
-}
-
 func skillToolContract(name string, _ config.Config) (ToolContract, bool) {
 	return staticToolContract(name, toolskill.InputSchema, toolskill.OutputSchema)
 }
@@ -83,8 +77,4 @@ func mcpToolContract(name string, _ config.Config) (ToolContract, bool) {
 
 func mediaToolContract(name string, _ config.Config) (ToolContract, bool) {
 	return staticToolContract(name, toolmedia.InputSchema, toolmedia.OutputSchema)
-}
-
-func browserToolContract(name string, _ config.Config) (ToolContract, bool) {
-	return staticToolContract(name, toolbrowser.InputSchema, toolbrowser.OutputSchema)
 }

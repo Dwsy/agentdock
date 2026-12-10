@@ -71,7 +71,6 @@ func runServer(ctx context.Context, args []string, stderr io.Writer) error {
 	flags.StringVar(&mcpAppsMode, "mcp-apps-mode", mcpAppsMode, "chat card mode: full, compact, off")
 	usageCountMode := string(cfg.UsageCountMode)
 	flags.StringVar(&usageCountMode, "usage-count-mode", usageCountMode, "token estimation mode: tiktoken, chars")
-	flags.BoolVar(&cfg.BrowserEnabled, "browser-enabled", cfg.BrowserEnabled, "expose optional browser automation tools")
 	flags.BoolVar(&cfg.ManualLLMEnabled, "manual-llm-enabled", cfg.ManualLLMEnabled, "expose manual /v1/responses and /mcp/manual LLM bridge")
 	flags.IntVar(&cfg.ManualLLMPreviewBytes, "manual-llm-preview-bytes", cfg.ManualLLMPreviewBytes, "inline message preview byte budget for manual llm_wait(wait)")
 	flags.IntVar(&cfg.ManualLLMSliceBytes, "manual-llm-slice-bytes", cfg.ManualLLMSliceBytes, "default UTF-8 byte chunk size for manual llm_wait(history/prompt)")
@@ -83,9 +82,6 @@ func runServer(ctx context.Context, args []string, stderr io.Writer) error {
 	flags.IntVar(&cfg.ManualLLMCacheTTLSec, "manual-llm-cache-ttl-sec", cfg.ManualLLMCacheTTLSec, "completed turn and session cache retention seconds")
 	flags.IntVar(&cfg.ManualLLMKeepaliveMS, "manual-llm-keepalive-ms", cfg.ManualLLMKeepaliveMS, "SSE keepalive frame interval milliseconds on manual /v1/responses")
 	flags.IntVar(&cfg.ManualLLMCacheMaxImageMB, "manual-llm-cache-max-image-mb", cfg.ManualLLMCacheMaxImageMB, "maximum MiB of completed-turn image payloads retained in memory")
-	flags.StringVar(&cfg.BrowserExecutablePath, "browser-executable-path", cfg.BrowserExecutablePath, "optional absolute Chrome, Chromium, or Edge executable path")
-	flags.StringVar(&cfg.BrowserCDPURL, "browser-cdp-url", cfg.BrowserCDPURL, "optional existing Chromium CDP endpoint to attach")
-	flags.BoolVar(&cfg.BrowserReuseExistingCDP, "browser-reuse-existing-cdp", cfg.BrowserReuseExistingCDP, "discover and reuse a unique local existing CDP browser before launching one")
 	flags.BoolVar(&cfg.Stdio, "stdio", cfg.Stdio, "serve JSON-RPC over stdio")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -139,7 +135,7 @@ func runServer(ctx context.Context, args []string, stderr io.Writer) error {
 	} else {
 		startupdiag.Log(slog.Default(), "core", "desktop_runtime_repair", repairStartedAt, slog.String("result", "ok"))
 	}
-	slog.Info("server starting", "agentdock_home", cfg.AgentDockHome, "agentdock_default_dir", cfg.AgentDockDefaultDir, "path_model", config.PathModel, "host", cfg.Host, "port", cfg.Port, "stdio", cfg.Stdio, "log_level", cfg.LogLevel, "recall_enabled", cfg.NexusEndpoint != "", "nexus_enabled", cfg.NexusEndpoint != "", "mcp_apps_mode", cfg.MCPAppsMode, "browser_enabled", cfg.BrowserEnabled, "manual_llm_enabled", cfg.ManualLLMEnabled)
+	slog.Info("server starting", "agentdock_home", cfg.AgentDockHome, "agentdock_default_dir", cfg.AgentDockDefaultDir, "path_model", config.PathModel, "host", cfg.Host, "port", cfg.Port, "stdio", cfg.Stdio, "log_level", cfg.LogLevel, "recall_enabled", cfg.NexusEndpoint != "", "nexus_enabled", cfg.NexusEndpoint != "", "mcp_apps_mode", cfg.MCPAppsMode, "manual_llm_enabled", cfg.ManualLLMEnabled)
 	runtimeInitStartedAt := time.Now()
 	runtime, err := app.NewRuntime(cfg)
 	if err != nil {

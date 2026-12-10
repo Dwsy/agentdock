@@ -25,7 +25,6 @@ base_url = os.environ["BASE_URL"].rstrip("/")
 timeout = float(os.environ["TIMEOUT"])
 token = os.environ.get("AGENTDOCK_AUTH_TOKEN", "")
 attempts = int(os.environ.get("AGENTDOCK_SMOKE_ATTEMPTS", "10"))
-verify_browser = os.environ.get("AGENTDOCK_SMOKE_BROWSER", "").strip().lower() in {"1", "true", "yes"}
 
 
 def request(method, path, payload=None):
@@ -78,8 +77,6 @@ def tool_call(name, arguments, request_id):
     # MCP 将 isError 定义为可选字段；缺省值表示成功，只有显式 true 才是工具错误。
     require(envelope.get("isError", False) is False, f"{name} returned an error envelope: {envelope}")
     result = envelope.get("structuredContent") or {}
-    if name.startswith("browser_"):
-        require(result.get("browser_ok") is True, f"{name} did not return browser_ok=true: {result}")
     return result
 
 
@@ -120,38 +117,6 @@ try:
     require(runtime.get("version") == health.get("version"), f"runtime version does not match healthz: {context}")
     require(runtime.get("path_model"), f"runtime path_model missing: {context}")
     print(f"agentdock_context ok (os={runtime.get('os')}, arch={runtime.get('arch')})")
-
-    if verify_browser:
-        require("browser_session" in tool_names and "browser_snapshot" in tool_names, f"browser tools not exposed; tools={sorted(tool_names)}")
-        print("==> MCP browser smoke")
-        session = tool_call(
-            "browser_session",
-            {
-                "action": "start",
-                "headless": True,
-                "url": "data:text/html,<title>AgentDock Browser Smoke</title><main>browser-ok</main>",
-                "timeout_ms": 30000,
-            },
-            request_id=4,
-        )
-        session_id = session.get("session_id")
-        require(session_id, f"browser_session did not return session_id: {session}")
-        try:
-            snapshot = tool_call(
-                "browser_snapshot",
-                {
-                    "session_id": session_id,
-                    "max_text_chars": 2000,
-                    "max_interactive_elements": 10,
-                    "timeout_ms": 30000,
-                },
-                request_id=5,
-            )
-            require(snapshot.get("title") == "AgentDock Browser Smoke", f"unexpected browser title: {snapshot}")
-            require("browser-ok" in str(snapshot.get("text", "")), f"browser text missing: {snapshot}")
-        finally:
-            tool_call("browser_session", {"action": "close", "session_id": session_id}, request_id=6)
-        print("browser smoke ok")
 
     print("agentdock smoke ok")
 except Exception as exc:

@@ -3,16 +3,6 @@ import Foundation
 @main
 struct InstallerConfigurationTests {
     static func main() async throws {
-        let chineseID = ACPDesktopConfiguration.customProfileID(name: "我的助手", existingIDs: [])
-        precondition(chineseID == "custom")
-        precondition(ACPDesktopConfiguration.customProfileID(name: "我的助手", existingIDs: ["custom"]) == "custom-2")
-        let longName = String(repeating: "x", count: 80)
-        let longID = ACPDesktopConfiguration.customProfileID(name: longName, existingIDs: [])
-        precondition(longID.utf8.count == 64)
-        let duplicateID = ACPDesktopConfiguration.customProfileID(name: longName, existingIDs: [longID])
-        precondition(duplicateID.utf8.count == 64 && duplicateID.hasSuffix("-2"))
-        precondition(ACPDesktopConfiguration.customProfileID(name: "My Agent", existingIDs: []) == "my-agent")
-
         let local = InstallRequest(mode: .local, serverURL: "", tunnelToken: "")
         let localURL = try local.validatedServerURL()
         let localToken = try local.validatedTunnelToken()
@@ -53,8 +43,6 @@ struct InstallerConfigurationTests {
         let updatedData = try environment.dataByUpdating([
             "AGENTDOCK_PORT": "8877",
             "AGENTDOCK_LOG_LEVEL": "debug",
-            "AGENTDOCK_BROWSER_CDP_URL": "http://127.0.0.1:9222",
-            "AGENTDOCK_BROWSER_REUSE_EXISTING_CDP": "true",
         ], removing: ServiceConfiguration.removableLegacyKeys)
         let updatedText = String(decoding: updatedData, as: UTF8.self)
         let updatedValues = ManagedEnvironment.parseValues(updatedText)
@@ -63,8 +51,6 @@ struct InstallerConfigurationTests {
         precondition(updatedValues["AGENTDOCK_LOG_LEVEL"] == "debug")
         precondition(updatedValues["AGENTDOCK_NEXUS_ENDPOINT"] == nil)
         precondition(updatedValues["AGENTDOCK_NEXUS_TOKEN"] == nil)
-        precondition(updatedValues["AGENTDOCK_BROWSER_CDP_URL"] == "http://127.0.0.1:9222")
-        precondition(updatedValues["AGENTDOCK_BROWSER_REUSE_EXISTING_CDP"] == "true")
         precondition(updatedText.components(separatedBy: "AGENTDOCK_PORT=").count == 2)
 
         let serviceEnvironmentURL = FileManager.default.temporaryDirectory
@@ -87,55 +73,6 @@ struct InstallerConfigurationTests {
         precondition(nexusStatus.endpoint == "https://nexus.example.com")
         precondition(nexusStatus.nodeID == "node_test")
         precondition(nexusStatus.deviceTokenStored)
-
-        let legacyACPEnvironmentURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("agentdock-legacy-acp-\(UUID().uuidString).env")
-        defer { try? FileManager.default.removeItem(at: legacyACPEnvironmentURL) }
-        try Data("""
-        AGENTDOCK_PORT=8765
-        AGENTDOCK_ACP_ENABLED=true
-        AGENTDOCK_ACP_AGENT=grok
-        AGENTDOCK_ACP_COMMAND=/Users/test/.local/bin/grok
-        AGENTDOCK_ACP_ARGS_JSON='["agent","stdio"]'
-        AGENTDOCK_ACP_ENV_FROM_ENV_JSON='{"ZCODE_API_KEY":"HOST_ZCODE_API_KEY"}'
-        """.utf8).write(to: legacyACPEnvironmentURL)
-        let migratedACP = ServiceConfiguration.load(from: legacyACPEnvironmentURL)
-        precondition(migratedACP?.acpDefaultProfile == "grok")
-        precondition(migratedACP?.acpProfiles == [ACPProfileConfiguration(
-            id: "grok",
-            kind: .grok,
-            command: "/Users/test/.local/bin/grok",
-            args: ["agent", "stdio"],
-            envFromEnv: ["ZCODE_API_KEY": "HOST_ZCODE_API_KEY"],
-            enabled: true
-        )])
-
-        let legacyEnvironment = try ManagedEnvironment.load(from: legacyACPEnvironmentURL)
-        let migratedProfilesJSON = try ACPDesktopConfiguration.encodeProfiles(migratedACP?.acpProfiles ?? [])
-        let upgradedACPData = try legacyEnvironment.dataByUpdating([
-            "AGENTDOCK_ACP_ENABLED": "true",
-            "AGENTDOCK_ACP_PROFILES_JSON": migratedProfilesJSON,
-            "AGENTDOCK_ACP_DEFAULT_PROFILE": "grok",
-        ], removing: ServiceConfiguration.removableLegacyKeys)
-        let acpValues = ManagedEnvironment.parseValues(String(decoding: upgradedACPData, as: UTF8.self))
-        precondition(acpValues["AGENTDOCK_ACP_PROFILES_JSON"] == migratedProfilesJSON)
-        precondition(acpValues["AGENTDOCK_ACP_AGENT"] == nil)
-        precondition(acpValues["AGENTDOCK_ACP_COMMAND"] == nil)
-        precondition(acpValues["AGENTDOCK_ACP_ARGS_JSON"] == nil)
-        precondition(acpValues["AGENTDOCK_ACP_ENV_FROM_ENV_JSON"] == nil)
-        precondition(acpValues["AGENTDOCK_ACP_ALLOWED_ROOTS"] == nil)
-        precondition(ACPAgentPreset.grok.arguments == ["agent", "stdio"])
-        precondition(ACPAgentPreset.parse("GROK") == .grok)
-        precondition(ACPAgentPreset.parse("custom") == .custom)
-        precondition(ACPAgentPreset.parse("unsupported") == nil)
-        let encodedGrokArguments = try ACPDesktopConfiguration.encodeArguments(ACPAgentPreset.grok.arguments)
-        precondition(encodedGrokArguments == "[\"agent\",\"stdio\"]")
-        let decodedCustomArguments = try ACPDesktopConfiguration.decodeArguments("[\"--flag\",\"value\"]")
-        precondition(decodedCustomArguments == ["--flag", "value"])
-        expectFailure(L10n.text("Coding Agent startup arguments must be a JSON string array, for example [\"--flag\",\"value\"].")) {
-            _ = try ACPDesktopConfiguration.decodeArguments("--flag value")
-        }
-        try testACPAdapterResolution()
 
         expectFailure(L10n.format(
             "Contains configuration keys that the GUI is not allowed to modify: %@",
@@ -447,134 +384,6 @@ struct InstallerConfigurationTests {
 
         DesktopUpdateHandoff.remove(at: path)
         precondition(!FileManager.default.fileExists(atPath: path.path))
-    }
-
-    private static func testACPAdapterResolution() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("AgentDockACPAdapterTests-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let bin = root.appendingPathComponent(".local/bin", isDirectory: true)
-        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
-        let grokTarget = root.appendingPathComponent("downloads/grok-1.0.0")
-        try FileManager.default.createDirectory(at: grokTarget.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: grokTarget)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: grokTarget.path)
-        let grok = bin.appendingPathComponent("grok")
-        try FileManager.default.createSymbolicLink(at: grok, withDestinationURL: grokTarget)
-
-        let direct = ACPAgentPreset.grok.resolveAdapter(home: root, environment: [:])
-        precondition(direct.available)
-        precondition(direct.command == grok.path)
-        precondition(direct.arguments == ["agent", "stdio"])
-
-        let legacyGrok = ACPAgentPreset.grok.resolveAdapter(
-            configuredCommand: grokTarget.path,
-            configuredArguments: ["agent", "stdio"],
-            home: root,
-            environment: [:]
-        )
-        precondition(legacyGrok.command == grok.path)
-
-        let customGrok = root.appendingPathComponent("custom/grok")
-        try FileManager.default.createDirectory(at: customGrok.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: customGrok)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: customGrok.path)
-        let configuredGrok = ACPAgentPreset.grok.resolveAdapter(
-            configuredCommand: customGrok.path,
-            configuredArguments: ["agent", "stdio"],
-            home: root,
-            environment: [:]
-        )
-        precondition(configuredGrok.command == customGrok.path)
-
-        let custom = ACPAgentPreset.custom.resolveAdapter(
-            configuredCommand: customGrok.path,
-            configuredArguments: ["--custom"],
-            home: root,
-            environment: [:]
-        )
-        precondition(custom.available)
-        precondition(custom.command == customGrok.path)
-        precondition(custom.arguments == ["--custom"])
-        precondition(!ACPAgentPreset.custom.resolveAdapter(home: root, environment: [:]).available)
-        precondition(!ACPAgentPreset.custom.resolveAdapter(
-            configuredCommand: "custom/grok",
-            home: root,
-            environment: [:]
-        ).available)
-
-        let nodeTarget = root.appendingPathComponent("runtime/node-24.0.0")
-        try FileManager.default.createDirectory(at: nodeTarget.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: nodeTarget)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: nodeTarget.path)
-        let node = bin.appendingPathComponent("node")
-        try FileManager.default.createSymbolicLink(at: node, withDestinationURL: nodeTarget)
-        let packageRoot = root
-            .appendingPathComponent(".local/lib/node_modules/@agentclientprotocol/codex-acp", isDirectory: true)
-        let entry = packageRoot.appendingPathComponent("dist/index.js")
-        try FileManager.default.createDirectory(at: entry.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("console.log('codex acp')\n".utf8).write(to: entry)
-        try Data("{\"bin\":{\"codex-acp\":\"dist/index.js\"}}".utf8)
-            .write(to: packageRoot.appendingPathComponent("package.json"))
-
-        let npm = ACPAgentPreset.codex.resolveAdapter(home: root, environment: [:])
-        precondition(npm.available)
-        // 开发机可能已经在系统目录安装 codex-acp；此时预设会按真实优先级先命中系统入口。
-        // CI/干净环境仍会覆盖下面的 npm package fallback，避免宿主安装状态让整个 macOS 测试失效。
-        if npm.arguments == [entry.path] {
-            precondition(npm.command == node.path)
-        }
-
-        let legacyNode = ACPAgentPreset.codex.resolveAdapter(
-            configuredCommand: nodeTarget.path,
-            configuredArguments: [entry.path],
-            home: root,
-            environment: [:]
-        )
-        precondition(legacyNode.command == (npm.arguments == [entry.path] ? node.path : nodeTarget.path))
-        precondition(legacyNode.arguments == [entry.path])
-
-        let codexScriptTarget = root.appendingPathComponent("downloads/codex-acp-1.0.0.js")
-        try Data("#!/usr/bin/env node\nconsole.log('codex direct')\n".utf8).write(to: codexScriptTarget)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: codexScriptTarget.path)
-        let codexScript = bin.appendingPathComponent("codex-acp")
-        try FileManager.default.createSymbolicLink(at: codexScript, withDestinationURL: codexScriptTarget)
-        let directNodeScript = ACPAgentPreset.codex.resolveAdapter(home: root, environment: [:])
-        precondition(directNodeScript.available)
-        precondition(directNodeScript.command == node.path)
-        precondition(directNodeScript.arguments == [codexScript.path])
-
-        let revalidatedNodeScript = ACPAgentPreset.codex.resolveAdapter(
-            configuredCommand: directNodeScript.command,
-            configuredArguments: directNodeScript.arguments,
-            home: root,
-            environment: [:]
-        )
-        precondition(revalidatedNodeScript.command == node.path)
-        precondition(revalidatedNodeScript.arguments == [codexScript.path])
-
-        let claudePackageRoot = root
-            .appendingPathComponent(".local/lib/node_modules/@agentclientprotocol/claude-agent-acp", isDirectory: true)
-        let claudeEntry = claudePackageRoot.appendingPathComponent("dist/cli.js")
-        try FileManager.default.createDirectory(at: claudeEntry.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("console.log('claude acp')\n".utf8).write(to: claudeEntry)
-        try Data("{\"bin\":\"dist/cli.js\"}".utf8)
-            .write(to: claudePackageRoot.appendingPathComponent("package.json"))
-        let claude = ACPAgentPreset.claude.resolveAdapter(home: root, environment: [:])
-        precondition(claude.available)
-        precondition(claude.command == node.path)
-        precondition(claude.arguments == [claudeEntry.path])
-
-        let configured = ACPAgentPreset.codex.resolveAdapter(
-            configuredCommand: node.path,
-            configuredArguments: [entry.path],
-            home: root,
-            environment: [:]
-        )
-        precondition(configured.available)
-        precondition(configured.command == node.path)
-        precondition(configured.arguments == [entry.path])
-
     }
 
     private static func testTunnelTokenStore() throws {

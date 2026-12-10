@@ -258,45 +258,6 @@ public sealed class RuntimeService : IDisposable
             ? settings.LegacyMcpAppsEnabled == false ? "off" : "full"
             : settings.McpAppsMode.Trim().ToLowerInvariant();
         settings.LegacyMcpAppsEnabled = null;
-        settings.AcpProfiles ??= [];
-        if (settings.AcpProfiles.Count == 0)
-        {
-            // 旧 control-panel-settings.json 只在读取边界迁移；保存后只保留 Profiles。
-            var legacy = await ReadJsonAsync<LegacyAcpControlPanelSettings>(SettingsPath, cancellationToken);
-            var legacyKind = string.IsNullOrWhiteSpace(legacy?.AcpAgent)
-                ? "codex"
-                : NormalizeAcpAgent(legacy.AcpAgent);
-            settings.AcpProfiles.Add(new AcpProfileSettings
-            {
-                Id = legacyKind,
-                Kind = legacyKind,
-                Command = legacy?.AcpCommand?.Trim() ?? "",
-                Args = legacy?.AcpArgs is null ? [] : [.. legacy.AcpArgs],
-                Enabled = true
-            });
-            settings.AcpDefaultProfile = legacyKind;
-        }
-        else
-        {
-            foreach (var profile in settings.AcpProfiles)
-            {
-                profile.Id = (profile.Id ?? "").Trim();
-                profile.DisplayName = (profile.DisplayName ?? "").Trim();
-                profile.Kind = NormalizeAcpAgent(profile.Kind);
-                if (profile.Kind == "custom" && profile.DisplayName.Length == 0)
-                {
-                    profile.DisplayName = profile.Id;
-                }
-                profile.Command = (profile.Command ?? "").Trim();
-                profile.Args ??= [];
-            }
-            settings.AcpDefaultProfile = (settings.AcpDefaultProfile ?? "").Trim();
-            if (settings.AcpDefaultProfile.Length == 0)
-            {
-                settings.AcpDefaultProfile = settings.AcpProfiles.FirstOrDefault(profile => profile.Enabled)?.Id
-                    ?? settings.AcpProfiles[0].Id;
-            }
-        }
 
         return settings;
     }
@@ -476,12 +437,6 @@ public sealed class RuntimeService : IDisposable
             return RuntimeExtensionOverview.Unavailable;
         }
     }
-
-    public AcpAdapterResolution ResolveAcpAdapter(
-        string agent,
-        string configuredCommand = "",
-        IReadOnlyList<string>? configuredArguments = null) =>
-        AcpAdapterResolver.Resolve(agent, RuntimeRoot, configuredCommand, configuredArguments);
 
     public async Task RunActionAsync(string action, CancellationToken cancellationToken = default)
     {
@@ -831,13 +786,7 @@ public sealed class RuntimeService : IDisposable
             "--port", settings.Port.ToString(),
             "--log-level", settings.LogLevel,
             "--oauth-access-token-ttl", settings.OAuthAccessTokenTtl ?? "",
-            "--mcp-apps-mode", settings.McpAppsMode,
-            $"--browser-enabled={settings.BrowserEnabled.ToString().ToLowerInvariant()}",
-            "--browser-cdp-url", settings.BrowserCdpUrl ?? "",
-            $"--browser-reuse-existing-cdp={settings.BrowserReuseExistingCdp.ToString().ToLowerInvariant()}",
-            $"--acp-enabled={settings.AcpEnabled.ToString().ToLowerInvariant()}",
-            "--acp-profiles-json", JsonSerializer.Serialize(settings.AcpProfiles ?? []),
-            "--acp-default-profile", settings.AcpDefaultProfile ?? ""
+            "--mcp-apps-mode", settings.McpAppsMode
         };
         await RunNativeAgentDockAsync("config", arguments, cancellationToken);
     }
@@ -2198,18 +2147,6 @@ public sealed class RuntimeService : IDisposable
             .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .LastOrDefault();
         return string.IsNullOrWhiteSpace(line) ? fallback : line;
-    }
-
-    private static string NormalizeAcpAgent(string? value)
-    {
-        return value?.Trim().ToLowerInvariant() switch
-        {
-            "codex" => "codex",
-            "claude" => "claude",
-            "grok" => "grok",
-            "custom" => "custom",
-            var unsupported => throw new InvalidOperationException(UiText.Format("UnsupportedCodingAgentValue", unsupported ?? "<null>"))
-        };
     }
 
     private static string ResolveRuntimeRoot()

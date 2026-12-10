@@ -165,44 +165,8 @@
   <data name="NotPaired" xml:space="preserve">
     <value>尚未配对</value>
   </data>
-  <data name="Browser" xml:space="preserve">
-    <value>浏览器</value>
-  </data>
-  <data name="EnableBrowserCdp" xml:space="preserve">
-    <value>启用浏览器 CDP 控制</value>
-  </data>
   <data name="ConnectionMode" xml:space="preserve">
     <value>连接方式</value>
-  </data>
-  <data name="ManagedBrowser" xml:space="preserve">
-    <value>隔离浏览器</value>
-  </data>
-  <data name="ReuseExistingCdpBrowser" xml:space="preserve">
-    <value>优先使用本机已有 CDP 浏览器</value>
-  </data>
-  <data name="SpecifiedCdpBrowser" xml:space="preserve">
-    <value>连接指定 CDP 浏览器</value>
-  </data>
-  <data name="CdpUrlExample" xml:space="preserve">
-    <value>例如 http://127.0.0.1:9222 或 ws://.../devtools/browser/...</value>
-  </data>
-  <data name="CodingAgentAcp" xml:space="preserve">
-    <value>Coding Agent（ACP）</value>
-  </data>
-  <data name="EnableCodingAgent" xml:space="preserve">
-    <value>启用 Coding Agent</value>
-  </data>
-  <data name="DefaultAcp" xml:space="preserve">
-    <value>默认 ACP</value>
-  </data>
-  <data name="AddCustomAcp" xml:space="preserve">
-    <value>+ 添加自定义ACP</value>
-  </data>
-  <data name="AddCustomAcpTitle" xml:space="preserve">
-    <value>添加自定义ACP</value>
-  </data>
-  <data name="EditCustomAcpTitle" xml:space="preserve">
-    <value>编辑自定义ACP</value>
   </data>
   <data name="Name" xml:space="preserve">
     <value>名称</value>
@@ -227,12 +191,6 @@
   </data>
   <data name="Custom" xml:space="preserve">
     <value>自定义</value>
-  </data>
-  <data name="AcpCommandTooltip" xml:space="preserve">
-    <value>ACP Adapter 可执行文件的绝对路径</value>
-  </data>
-  <data name="AcpArgsTooltip" xml:space="preserve">
-    <value>JSON 字符串数组，例如 ["--flag","value"]</value>
   </data>
   <data name="Status" xml:space="preserve">
     <value>状态</value>
@@ -455,15 +413,6 @@
   <data name="OldAddressHidden" xml:space="preserve">
     <value>旧地址已隐藏，正在启动新的 Quick Tunnel…</value>
   </data>
-  <data name="BrowserReuseHelp" xml:space="preserve">
-    <value>优先使用本机已有 CDP 浏览器；未找到时自动使用隔离浏览器。可能沿用已有登录状态。</value>
-  </data>
-  <data name="BrowserSpecifiedHelp" xml:space="preserve">
-    <value>使用指定 CDP 浏览器，并可能沿用其中的登录状态。</value>
-  </data>
-  <data name="BrowserManagedHelp" xml:space="preserve">
-    <value>使用隔离浏览器，不沿用日常浏览器登录状态。</value>
-  </data>
   <data name="ArgsJsonInvalid" xml:space="preserve">
     <value>Args JSON 必须是 JSON 字符串数组。</value>
   </data>
@@ -476,14 +425,8 @@
   <data name="PortInvalid" xml:space="preserve">
     <value>端口必须是 1 到 65535 之间的整数。</value>
   </data>
-  <data name="CustomAcpUnavailable" xml:space="preserve">
-    <value>自定义 ACP Adapter 当前不可用，请检查 Command 与 Args JSON。</value>
-  </data>
   <data name="AgentUnavailable" xml:space="preserve">
     <value>{0} 当前不可用，请先安装对应命令。</value>
-  </data>
-  <data name="SpecifiedCdpRequired" xml:space="preserve">
-    <value>选择“连接指定 CDP 浏览器”时必须填写 CDP 地址。</value>
   </data>
   <data name="SavingAndRestarting" xml:space="preserve">
     <value>正在保存设置并重启…</value>
@@ -512,20 +455,8 @@
   <data name="UpdatingTrayStartup" xml:space="preserve">
     <value>正在更新托盘开机启动…</value>
   </data>
-  <data name="UnsupportedCodingAgent" xml:space="preserve">
-    <value>不支持的 Coding Agent</value>
-  </data>
   <data name="MinimizedToTray" xml:space="preserve">
     <value>控制面板已最小化到系统托盘</value>
-  </data>
-  <data name="AcpNotConfigured" xml:space="preserve">
-    <value>未配置 · 请填写可执行的 ACP Adapter 绝对路径</value>
-  </data>
-  <data name="AcpDetectedPath" xml:space="preserve">
-    <value>已检测到 · {0}</value>
-  </data>
-  <data name="AcpNotInstalled" xml:space="preserve">
-    <value>未安装 · 未找到 {0}{1}</value>
   </data>
   <data name="InvalidPublicAddress" xml:space="preserve">
     <value>地址无效</value>
@@ -632,9 +563,6 @@
   <data name="UnsupportedTunnelAction" xml:space="preserve">
     <value>不支持的 Tunnel 操作。</value>
   </data>
-  <data name="UnsupportedCodingAgentValue" xml:space="preserve">
-    <value>不支持的 Coding Agent：{0}</value>
-  </data>
   <data name="UnsupportedTaskAdminAction" xml:space="preserve">
     <value>不支持的 AgentDock 计划任务操作：{0}</value>
   </data>
@@ -701,12 +629,6 @@
   <data name="CoreJobAssignFailed" xml:space="preserve">
     <value>无法把 AgentDock Core 加入后台 Job Object。</value>
   </data>
-  <data name="AcpPackageHint" xml:space="preserve">
-    <value> 或 {0}</value>
-  </data>
-  <data name="AcpDetectedPathDetails" xml:space="preserve">
-    <value>已检测到 · {0} · {1}</value>
-  </data>
   <data name="InterfaceLanguage" xml:space="preserve">
     <value>界面语言</value>
   </data>
@@ -744,12 +666,6 @@
   <data name="InstalledOnThisDevice" xml:space="preserve"><value>已安装到这台设备</value></data>
   <data name="DynamicMcpServers" xml:space="preserve"><value>动态 MCP 服务</value></data>
   <data name="Enabled" xml:space="preserve"><value>已启用</value></data>
-  <data name="BrowserCapabilityDetail" xml:space="preserve"><value>浏览器自动化与网页操作</value></data>
-  <data name="BrowserReuseMode" xml:space="preserve"><value>优先复用本机已有浏览器</value></data>
-  <data name="BrowserSpecifiedMode" xml:space="preserve"><value>使用已配置的 CDP 浏览器</value></data>
-  <data name="BrowserIsolatedMode" xml:space="preserve"><value>使用隔离浏览器</value></data>
-  <data name="NoProfilesConfigured" xml:space="preserve"><value>尚未配置 Profile</value></data>
-  <data name="ProfilesConfigured" xml:space="preserve"><value>已启用 {0} 个 · 默认 {1}</value></data>
   <data name="McpAppsDetail" xml:space="preserve"><value>交互式 MCP App 展示模式</value></data>
   <data name="Full" xml:space="preserve"><value>完整</value></data>
   <data name="Compact" xml:space="preserve"><value>紧凑</value></data>
@@ -835,15 +751,9 @@
   <data name="Generated" xml:space="preserve"><value>已生成</value></data>
   <data name="Pairing" xml:space="preserve"><value>正在配对…</value></data>
   <data name="PairingCompleted" xml:space="preserve"><value>配对完成</value></data>
-  <data name="IsolatedBrowser" xml:space="preserve"><value>隔离浏览器</value></data>
-  <data name="ReuseLocalBrowser" xml:space="preserve"><value>复用本机浏览器</value></data>
-  <data name="SpecifiedCdp" xml:space="preserve"><value>指定 CDP 地址</value></data>
-  <data name="AddCustomCodingAgent" xml:space="preserve"><value>添加自定义ACP</value></data>
-  <data name="DefaultCodingAgent" xml:space="preserve"><value>默认</value></data>
   <data name="ArgumentsOnePerLine" xml:space="preserve"><value>参数（每行一个）</value></data>
   <data name="Saving" xml:space="preserve"><value>正在保存…</value></data>
   <data name="Saved" xml:space="preserve"><value>已保存</value></data>
-  <data name="AtLeastOneCodingAgent" xml:space="preserve"><value>至少启用一个 Coding Agent Profile。</value></data>
   <data name="SaveFailed" xml:space="preserve"><value>保存失败</value></data>
   <data name="StartupSettingsFailed" xml:space="preserve"><value>启动设置失败</value></data>
   <data name="PermissionSettingsFailed" xml:space="preserve"><value>权限设置失败</value></data>
@@ -928,7 +838,6 @@
   <data name="PortRestartDetail" xml:space="preserve"><value>更改端口后将自动重启 AgentDock。</value></data>
   <data name="Connection" xml:space="preserve"><value>连接</value></data>
   <data name="DeviceReadyForAI" xml:space="preserve"><value>让 AI 的双手，真正触达你的每一台设备。</value></data>
-  <data name="CodingAgent" xml:space="preserve"><value>与本机AI通信</value></data>
   <data name="McpApps" xml:space="preserve"><value>聊天卡片</value></data>
   <data name="AllAvailable" xml:space="preserve"><value>全部可用</value></data>
   <data name="NotEnabledYet" xml:space="preserve"><value>尚未启用</value></data>
@@ -937,7 +846,6 @@
   <data name="CoreCapabilities" xml:space="preserve"><value>核心能力</value></data>
   <data name="DashboardInstalled" xml:space="preserve"><value>已安装</value></data>
   <data name="DashboardConfigured" xml:space="preserve"><value>已配置</value></data>
-  <data name="DefaultProfileSummary" xml:space="preserve"><value>默认 · {0}</value></data>
   <data name="RecentActivity" xml:space="preserve"><value>最近活动</value></data>
   <data name="RecentActivityUnavailable" xml:space="preserve"><value>最近活动暂不可用。</value></data>
   <data name="NoRecentActivity" xml:space="preserve"><value>暂无最近活动。</value></data>

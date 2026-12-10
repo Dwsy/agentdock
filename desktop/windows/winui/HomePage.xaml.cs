@@ -32,8 +32,6 @@ public sealed partial class HomePage : Page
         PluginsLabel.Text = UiText.Get("Plugins");
         PluginsDetail.Text = UiText.Get("DashboardInstalled");
         CoreCapabilitiesSection.Title = UiText.Get("CoreCapabilities");
-        BrowserCapabilityTitle.Text = UiText.Get("Browser");
-        CodingAgentCapabilityTitle.Text = UiText.Get("CodingAgent");
         McpAppsCapabilityTitle.Text = UiText.Get("McpApps");
         RecentActivitySection.Title = UiText.Get("RecentActivity");
     }
@@ -120,20 +118,6 @@ public sealed partial class HomePage : Page
 
     private void RenderCapabilities(ControlPanelSettings settings)
     {
-        var browserState = settings.BrowserEnabled ? CapabilityState.Enabled : CapabilityState.Disabled;
-        BrowserCapabilityDetail.Text = BrowserCapabilityDetailText(settings);
-        ApplyCapabilityState(BrowserCapabilityDot, BrowserCapabilityState, browserState);
-
-        var enabledProfiles = settings.AcpProfiles.Where(profile => profile.Enabled).ToList();
-        var codingAgentState = !settings.AcpEnabled
-            ? CapabilityState.Disabled
-            : enabledProfiles.Count == 0 ||
-              !enabledProfiles.Any(profile => string.Equals(profile.Id, settings.AcpDefaultProfile, StringComparison.Ordinal))
-                ? CapabilityState.Attention
-                : CapabilityState.Enabled;
-        CodingAgentCapabilityDetail.Text = CodingAgentDetailText(settings, enabledProfiles, codingAgentState);
-        ApplyCapabilityState(CodingAgentCapabilityDot, CodingAgentCapabilityState, codingAgentState);
-
         var mode = (settings.McpAppsMode ?? "").Trim().ToLowerInvariant();
         var mcpAppsState = mode switch
         {
@@ -149,29 +133,6 @@ public sealed partial class HomePage : Page
             _ => UiText.Get("NeedsAttention")
         };
         ApplyCapabilityState(McpAppsCapabilityDot, McpAppsCapabilityState, mcpAppsState);
-    }
-
-    private static string BrowserCapabilityDetailText(ControlPanelSettings settings)
-    {
-        if (!settings.BrowserEnabled) return UiText.Get("NotEnabledYet");
-        if (!string.IsNullOrWhiteSpace(settings.BrowserCdpUrl)) return UiText.Get("SpecifiedCdp");
-        return settings.BrowserReuseExistingCdp
-            ? UiText.Get("ReuseLocalBrowser")
-            : UiText.Get("IsolatedBrowser");
-    }
-
-    private static string CodingAgentDetailText(
-        ControlPanelSettings settings,
-        IReadOnlyList<AcpProfileSettings> enabledProfiles,
-        CapabilityState state)
-    {
-        if (state == CapabilityState.Disabled) return UiText.Get("NotEnabledYet");
-        if (state == CapabilityState.Attention) return UiText.Get("NeedsAttention");
-
-        var profile = enabledProfiles.First(profile =>
-            string.Equals(profile.Id, settings.AcpDefaultProfile, StringComparison.Ordinal));
-        var name = string.IsNullOrWhiteSpace(profile.DisplayName) ? profile.Id : profile.DisplayName;
-        return UiText.Format("DefaultProfileSummary", name);
     }
 
     private static void ApplyCapabilityState(

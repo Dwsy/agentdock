@@ -5,13 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	acpruntime "github.com/uvwt/agentdock/internal/acp"
 	"github.com/uvwt/agentdock/internal/config"
 	"github.com/uvwt/agentdock/internal/envstore"
 	"github.com/uvwt/agentdock/internal/health"
@@ -22,8 +20,6 @@ import (
 	"github.com/uvwt/agentdock/internal/publicartifacts"
 	"github.com/uvwt/agentdock/internal/resourcelibrary"
 	"github.com/uvwt/agentdock/internal/taskstate"
-	toolacp "github.com/uvwt/agentdock/internal/tool/acp"
-	toolbrowser "github.com/uvwt/agentdock/internal/tool/browser"
 	toolcommand "github.com/uvwt/agentdock/internal/tool/command"
 	toolcontract "github.com/uvwt/agentdock/internal/tool/contract"
 	toolcore "github.com/uvwt/agentdock/internal/tool/core"
@@ -51,12 +47,10 @@ type Runtime struct {
 	dynamicMCP     *toolmcp.Service
 	plugins        *toolplugin.Service
 	media          *toolmedia.Service
-	browser        *toolbrowser.Service
 	recall         *toolrecall.Service
 	taskTools      *tooltask.Service
 	// taskPaths 是任务 → 改过的文件 / 命令目录索引，供按文件路径反查任务。
 	taskPaths         *taskstate.PathIndex
-	acp               *toolacp.Service
 	manualLLMMu       sync.RWMutex
 	manualLLMEnabled  bool
 	manualLLM         *manualllm.Broker
@@ -211,47 +205,12 @@ func NewRuntime(cfg config.Config) (*Runtime, error) {
 		return nil, fmt.Errorf("initialize Plugin MCP runtime: %w", err)
 	}
 	runtime.media = toolmedia.New(cfg, ws, runtime.command.InternalCommandEnv)
-	runtime.browser = toolbrowser.New(
-		toolbrowser.Config{AgentDockHome: cfg.AgentDockHome, ExecutablePath: cfg.BrowserExecutablePath, CDPURL: cfg.BrowserCDPURL, ReuseExistingCDP: cfg.BrowserReuseExistingCDP},
-		runtime.media.PublishBrowserScreenshot,
-	)
 	runtime.recall = toolrecall.New(func() config.Config { return runtime.cfg })
 	runtime.taskTools = tooltask.New(func() config.Config { return runtime.cfg }, tasks)
 	// 任务状态迁移到事件总线：checkpoint/complete/delete 成功后发布 task 事件。
 	runtime.taskTools.SetTaskEventPublisher(runtime.publishTaskEvent)
 	runtime.tracing = observability.NewTracing(nil)
 
-	if cfg.ACPEnabled {
-		managers := make(map[string]*acpruntime.Manager)
-		for _, profile := range cfg.EffectiveACPProfiles() {
-			acpEnvironment := make(map[string]string, len(profile.EnvFromEnv))
-			for childName, hostName := range profile.EnvFromEnv {
-				value, exists := os.LookupEnv(hostName)
-				if !exists {
-					_ = toolacp.NewMulti(cfg.EffectiveACPDefaultProfile(), managers).Close()
-					_ = runtime.Close()
-					return nil, fmt.Errorf("required ACP environment variable %s for profile %s is missing", hostName, profile.ID)
-				}
-				acpEnvironment[childName] = value
-			}
-			manager, err := acpruntime.NewManager(acpruntime.Options{
-				Home:       cfg.AgentDockHome,
-				DefaultCWD: cfg.AgentDockDefaultDir,
-				Agent: acpruntime.AgentSpec{
-					Name: profile.ID, Command: profile.Command, Args: append([]string(nil), profile.Args...), Environment: acpEnvironment,
-				},
-				MaxConcurrentRuns:  cfg.ACPMaxPrompts,
-				InteractionTimeout: time.Duration(cfg.ACPInteractionMS) * time.Millisecond,
-			})
-			if err != nil {
-				_ = toolacp.NewMulti(cfg.EffectiveACPDefaultProfile(), managers).Close()
-				_ = runtime.Close()
-				return nil, fmt.Errorf("initialize ACP profile %s: %w", profile.ID, err)
-			}
-			managers[profile.ID] = manager
-		}
-		runtime.acp = toolacp.NewMulti(cfg.EffectiveACPDefaultProfile(), managers)
-	}
 	if cfg.ManualLLMEnabled {
 		runtime.manualLLMEnabled = true
 		runtime.manualLLM = manualllm.NewBrokerWithOptions(runtime.manualLLMOptions())
@@ -371,16 +330,6 @@ func (r *Runtime) Close() error {
 		r.manualLLMMu.Unlock()
 		if manualBroker != nil {
 			manualBroker.Close()
-		}
-		if r.acp != nil {
-			if err := r.acp.Close(); err != nil {
-				closeErrors = append(closeErrors, fmt.Errorf("close ACP runtime: %w", err))
-			}
-		}
-		if r.browser != nil {
-			if err := r.browser.Close(); err != nil {
-				closeErrors = append(closeErrors, fmt.Errorf("close browser runtime: %w", err))
-			}
 		}
 		if r.command != nil {
 			if err := r.command.Close(); err != nil {

@@ -50,7 +50,6 @@ swiftc \
   "$ROOT_DIR/desktop/macos/AgentDockApp/Sources/DesktopUpdateHandoff.swift" \
   "$ROOT_DIR/desktop/macos/AgentDockApp/Sources/ManagedEnvironment.swift" \
   "$ROOT_DIR/desktop/macos/AgentDockApp/Sources/AppPaths.swift" \
-  "$ROOT_DIR/desktop/macos/AgentDockApp/Sources/ACPConfiguration.swift" \
   "$ROOT_DIR/desktop/macos/AgentDockApp/Sources/TunnelTokenStore.swift" \
   "$ROOT_DIR/desktop/macos/AgentDockApp/Sources/PublicEndpointChecker.swift" \
   "$ROOT_DIR/desktop/macos/AgentDockApp/Sources/ServicePortValidation.swift" \
@@ -67,7 +66,6 @@ swiftc \
   "$ROOT_DIR/desktop/macos/AgentDockApp/Sources/DesktopUpdateServiceState.swift" \
   "$ROOT_DIR/desktop/macos/AgentDockApp/Sources/ManagedEnvironment.swift" \
   "$ROOT_DIR/desktop/macos/AgentDockApp/Sources/AppPaths.swift" \
-  "$ROOT_DIR/desktop/macos/AgentDockApp/Sources/ACPConfiguration.swift" \
   "$ROOT_DIR/desktop/macos/AgentDockApp/Sources/TunnelTokenStore.swift" \
   "$ROOT_DIR/desktop/macos/AgentDockApp/Sources/LegacyDesktopRuntimeMigration.swift" \
   "$ROOT_DIR/desktop/macos/AgentDockApp/Sources/UpdateProgressEvent.swift" \
@@ -133,8 +131,6 @@ MENU_LOGIN_HELPER="$APP/Contents/Helpers/AgentDockLoginHelper"
 test -x "$MENU_LOGIN_HELPER"
 test ! -e "$APP/Contents/Library/LoginItems"
 test ! -e "$APP/Contents/Resources/install-macos-platform.sh"
-test ! -e "$APP/Contents/Resources/install-browser-runner-macos.sh"
-test ! -e "$APP/Contents/Resources/browser-runner"
 test ! -e "$APP/Contents/Resources/offline-payload"
 test -f "$APP/Contents/Resources/AgentDock.icns"
 CORE_HELPER="$APP/Contents/Helpers/agentdock"

@@ -10,9 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
-	agentconfig "github.com/uvwt/agentdock/internal/config"
 	"github.com/uvwt/agentdock/internal/fs/atomicfile"
-	toolbrowser "github.com/uvwt/agentdock/internal/tool/browser"
 )
 
 type fileSnapshot struct {
@@ -59,38 +57,9 @@ func restoreSnapshots(snapshots []fileSnapshot) error {
 }
 
 func platformUpdateConfig(ctx context.Context, request ConfigUpdateRequest) error {
-	if request.BrowserEnabled && request.BrowserCDPURL == "" && !request.BrowserReuseExistingCDP {
-		if _, err := toolbrowser.FindExecutable("", toolbrowser.BrowserAuto); err != nil {
-			return fmt.Errorf("未检测到受支持的 Chrome、Chromium 或 Microsoft Edge，且未配置外部 CDP: %w", err)
-		}
-	}
 	runtime, err := loadTunnelRuntime(ctx, request.RuntimeRoot)
 	if err != nil {
 		return err
-	}
-	acpProfiles := append([]agentconfig.ACPProfile(nil), request.ACPProfiles...)
-	if request.ACPEnabled {
-		for index := range acpProfiles {
-			profile := &acpProfiles[index]
-			if !profile.Enabled {
-				continue
-			}
-			adapter, resolveErr := resolveDesktopACPAdapter(profile.Kind, runtime.root, profile.Command, profile.Args)
-			if resolveErr != nil {
-				return fmt.Errorf("解析 ACP Profile %s Adapter 失败: %w", profile.ID, resolveErr)
-			}
-			profile.Command = adapter.Command
-			profile.Args = append([]string(nil), adapter.Args...)
-		}
-	}
-	acpDefaultProfile := request.ACPDefaultProfile
-	if acpDefaultProfile == "" {
-		for _, profile := range acpProfiles {
-			if profile.Enabled {
-				acpDefaultProfile = profile.ID
-				break
-			}
-		}
 	}
 	settingsPath := filepath.Join(runtime.root, "control-panel-settings.json")
 	snapshotPaths := []string{
@@ -127,16 +96,10 @@ func platformUpdateConfig(ctx context.Context, request ConfigUpdateRequest) erro
 	}
 
 	settings := controlPanelSettings{
-		Port:                    request.Port,
-		LogLevel:                request.LogLevel,
-		OAuthAccessTokenTTL:     request.OAuthAccessTokenTTL,
-		MCPAppsMode:             request.MCPAppsMode,
-		BrowserEnabled:          request.BrowserEnabled,
-		BrowserCDPURL:           request.BrowserCDPURL,
-		BrowserReuseExistingCDP: request.BrowserReuseExistingCDP,
-		ACPEnabled:              request.ACPEnabled,
-		ACPProfiles:             acpProfiles,
-		ACPDefaultProfile:       acpDefaultProfile,
+		Port:                request.Port,
+		LogLevel:            request.LogLevel,
+		OAuthAccessTokenTTL: request.OAuthAccessTokenTTL,
+		MCPAppsMode:         request.MCPAppsMode,
 	}
 	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {

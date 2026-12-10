@@ -54,16 +54,6 @@ jobs:
             exit 1
           fi
 
-      - name: ACP prompt and steering race regression
-        if: runner.os == 'Linux'
-        timeout-minutes: 2
-        shell: bash
-        run: |
-          go test -race ./internal/acp \
-            -run 'Test(StartPromptWaitsForPromptDispatchBeforeSteering|ClaudeSteeringFallbackCancelsOldRunAndStartsObservableTurn|CodexSteeringFallbackCancelsOldRunAndStartsObservableTurn)$' \
-            -count=20 \
-            -timeout=90s
-
       - name: Race
         if: runner.os == 'Linux'
         run: go test -race ./... -count=1 -timeout=3m
@@ -107,37 +97,6 @@ jobs:
           if ($actual -ne $plainText) {
             throw "DPAPI round trip mismatch. Expected '$plainText', got '$actual'."
           }
-
-
-  browser-integration:
-    name: Native browser integration
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Setup Go
-        uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Install Xvfb
-        shell: bash
-        run: |
-          if command -v xvfb-run >/dev/null 2>&1 && command -v xauth >/dev/null 2>&1; then
-            exit 0
-          fi
-          sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends xvfb xauth
-
-      - name: Browser integration race
-        shell: bash
-        run: |
-          browser_path="$(command -v google-chrome-stable || command -v google-chrome || command -v chromium-browser || command -v chromium || true)"
-          test -n "$browser_path"
-          xvfb-run -a env AGENTDOCK_BROWSER_EXECUTABLE_PATH="$browser_path" go test -race -tags browser_integration ./internal/tool/browser ./internal/app -count=1 -timeout=3m
 
 
   container:

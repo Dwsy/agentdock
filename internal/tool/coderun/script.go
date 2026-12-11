@@ -5,185 +5,261 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
-	"github.com/dop251/goja"
+	"github.com/MoeForge/moejs"
+	"github.com/MoeForge/moejs/eventloop"
 )
 
-type pendingCall struct {
-	resolve func(any) error
-	reject  func(any) error
-}
-
-// All promise settlement happens on the goroutine that owns the VM.
+// execute runs the script body inside a moejs runtime on an event loop.
+// The loop owns the runtime while it runs: host tool calls return promises
+// settled from bridge goroutines, and loop.Run returns when nothing keeps
+// the loop alive (no unsettled tool promise, no timer). A script that waits
+// forever on a promise nobody settles would hang the loop, so the parent's
+// deadline (enforced by killing this helper) remains the hard bound; the
+// watchdog in helper.go is the second bound. Memory is bounded by moejs's
+// own limit instead of a heap watchdog: exceeding it stops the script with
+// ErrMemoryLimit, which cannot be caught from JavaScript.
 func execute(input scriptInput, send func(toolCall) error, replies <-chan toolReply) (out Output, err error) {
-	vm := goja.New()
-	vm.SetMaxCallStackSize(1024)
-	jsonObject := vm.Get("JSON").ToObject(vm)
-	parse, _ := goja.AssertFunction(jsonObject.Get("parse"))
-	stringify, _ := goja.AssertFunction(jsonObject.Get("stringify"))
-	decode := func(raw json.RawMessage) (goja.Value, error) {
-		return parse(goja.Undefined(), vm.ToValue(string(raw)))
-	}
-	encode := func(v goja.Value) (string, error) {
-		text, err := stringify(goja.Undefined(), v)
-		if err != nil {
-			return "", err
-		}
-		if goja.IsUndefined(text) {
-			return "null", nil
-		}
-		return text.String(), nil
-	}
-	args, err := decode(input.Args)
+	rt := moejs.NewRuntime(moejs.Options{MemoryLimit: helperHeapLimit})
+	// OnError swallows callback errors: a tool promise that rejects and is
+	// not caught by the script (e.g. the over-limit calls in a
+	// Promise.allSettled) must not stop the loop. The script promise's own
+	// state decides the verdict below.
+	loop, err := eventloop.New(rt, eventloop.Options{OnError: func(error) {}})
 	if err != nil {
-		return out, fmt.Errorf("decode script args: %w", err)
+		return out, fmt.Errorf("create event loop: %w", err)
 	}
+
 	var logs strings.Builder
 	defer func() { out.Logs = logs.String() }()
-	log := func(c goja.FunctionCall) goja.Value {
-		for i, v := range c.Arguments {
+
+	var mu sync.Mutex
+	pending := make(map[int]func(func(*moejs.Runtime) (moejs.Value, error)))
+	calls := 0
+	serializingResult := false
+
+	// rejectPromise builds a promise already rejected with a Go error, so
+	// the script's catch / Promise.allSettled sees the same shape as a tool
+	// failure instead of a synchronous throw out of the map callback.
+	rejectPromise := func(err error) (moejs.Value, error) {
+		p, settle := loop.NewPromise()
+		settle(func(rt *moejs.Runtime) (moejs.Value, error) {
+			return moejs.Undefined(), err
+		})
+		return p, nil
+	}
+
+	callTool := func(name string, argsValue moejs.Value) (moejs.Value, error) {
+		mu.Lock()
+		done := serializingResult
+		mu.Unlock()
+		if done {
+			// Synchronous throw, not a rejected promise: this runs inside
+			// the host's AppendJSON of the final result, where nobody is
+			// awaiting and a rejection would be silently dropped.
+			return moejs.Undefined(), errors.New("tools cannot be called while serializing the script result")
+		}
+		// Serialize outside the lock: AppendJSON can run user-defined
+		// toJSON methods that call back into callTool, and the engine
+		// goroutine must not be blocked behind mu while that happens.
+		call, err := makeCall(name, argsValue, rt)
+		if err != nil {
+			return rejectPromise(err)
+		}
+		mu.Lock()
+		// Assign the ID and check the budgets after serialization, so a
+		// re-entrant call from toJSON is counted before this one.
+		if calls >= maxCalls || len(pending) >= maxConcurrent {
+			mu.Unlock()
+			return rejectPromise(fmt.Errorf("tool call limit exceeded (%d total, %d concurrent)", maxCalls, maxConcurrent))
+		}
+		call.ID = calls + 1
+		if err := send(call); err != nil {
+			mu.Unlock()
+			return rejectPromise(err)
+		}
+		calls = call.ID
+		p, settle := loop.NewPromise()
+		pending[call.ID] = settle
+		mu.Unlock()
+		return p, nil
+	}
+
+	// Bridge: tool replies arrive from the parent process on their own
+	// goroutine; settle them on the loop. A reply whose promise already
+	// settled (script rejected first) is dropped.
+	go func() {
+		for reply := range replies {
+			job := reply
+			loop.RunOnLoop(func(rt *moejs.Runtime) {
+				mu.Lock()
+				settle, ok := pending[job.ID]
+				if ok {
+					delete(pending, job.ID)
+				}
+				mu.Unlock()
+				if !ok {
+					return
+				}
+				settle(func(rt *moejs.Runtime) (moejs.Value, error) {
+					if job.Error != "" {
+						return moejs.Undefined(), errors.New(job.Error)
+					}
+					v, err := rt.ParseJSON(job.Result)
+					if err != nil {
+						return moejs.Undefined(), fmt.Errorf("decode tool result: %w", err)
+					}
+					return v, nil
+				})
+			})
+		}
+	}()
+
+	// The tracker only reports rejections at the moment they happen, before
+	// the script decides whether to catch them (Promise.allSettled does).
+	// Recording the first one unconditionally would fail runs the script
+	// recovered from, so the tracker is not used for the verdict: the
+	// script promise's own state below decides. It stays as a diagnostic
+	// sink only.
+	_ = loop
+
+	toolsValue, err := buildTools(rt, callTool)
+	if err != nil {
+		return out, err
+	}
+	consoleValue, err := buildConsole(rt, &logs)
+	if err != nil {
+		return out, err
+	}
+
+	fnSrc, err := moejs.CompileFunction("run_code", "tools,args,console", input.Code, moejs.FunctionOptions{Async: true})
+	if err != nil {
+		return out, fmt.Errorf("parse code: %w", err)
+	}
+
+	var scriptPromise moejs.Value
+	var havePromise bool
+	loopErr := loop.Run(func(rt *moejs.Runtime) error {
+		fn, err := rt.RunScript(fnSrc)
+		if err != nil {
+			return fmt.Errorf("parse code: %w", err)
+		}
+		args, err := rt.ParseJSON(input.Args)
+		if err != nil {
+			return fmt.Errorf("decode script args: %w", err)
+		}
+		res, err := rt.CallFunction(fn, moejs.Undefined(), toolsValue, args, consoleValue)
+		if err != nil {
+			return err
+		}
+		scriptPromise = res
+		havePromise = true
+		return nil
+	})
+	if loopErr != nil {
+		if errors.Is(loopErr, moejs.ErrMemoryLimit) {
+			return out, errors.New("code helper exceeded its memory limit")
+		}
+		var interrupted *moejs.InterruptedError
+		if errors.As(loopErr, &interrupted) {
+			if cause, ok := interrupted.Value.(error); ok && cause != nil {
+				return out, fmt.Errorf("code execution interrupted: %w", cause)
+			}
+			return out, errors.New("code execution interrupted")
+		}
+		if !havePromise {
+			return out, loopErr
+		}
+	}
+
+	if !havePromise {
+		return out, errors.New("script promise never settled")
+	}
+	state, result, _ := moejs.PromiseResult(scriptPromise)
+	if state == moejs.PromiseRejected {
+		return out, fmt.Errorf("script rejected: %s", clipText(valueString(result), maxErrorBytes))
+	}
+	if state != moejs.PromiseFulfilled {
+		return out, errors.New("script promise never settled")
+	}
+
+	mu.Lock()
+	serializingResult = true
+	mu.Unlock()
+	encoded, err := rt.AppendJSON(nil, result)
+	if err != nil {
+		return out, fmt.Errorf("serialize script result: %w", err)
+	}
+	if len(encoded) == 0 {
+		encoded = []byte("null")
+	}
+	if len(encoded) > maxResultBytes {
+		return out, fmt.Errorf("script result exceeds %d bytes; return only the fields you need", maxResultBytes)
+	}
+	out.Result = json.RawMessage(encoded)
+	return out, nil
+}
+
+// buildTools creates the Proxy the script sees as `tools`. The captured host
+// function is the `call` the factory closes over: it returns the promise
+// callTool created for this invocation.
+func buildTools(rt *moejs.Runtime, callTool func(name string, args moejs.Value) (moejs.Value, error)) (moejs.Value, error) {
+	factorySrc, err := moejs.CompileFunction("tools-factory", "call", `
+		return new Proxy(Object.create(null), {
+			get(_, name) {
+				if (typeof name === "string" && name !== "then" && name !== "toJSON") {
+					return (args) => call(name, args);
+				}
+			}
+		});
+	`, moejs.FunctionOptions{})
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	factory, err := rt.RunScript(factorySrc)
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	callFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		name := moejs.Arg(args, 0).String()
+		return callTool(name, moejs.Arg(args, 1))
+	})
+	return rt.CallFunction(factory, moejs.Undefined(), rt.Function("call", 2, callFn))
+}
+
+// buildConsole creates the console object the script sees. Each method
+// appends to the shared logs buffer; values are stringified the same way
+// the previous implementation did (strings verbatim, other values via
+// their String() form), capped at maxLogBytes with a truncation marker.
+func buildConsole(rt *moejs.Runtime, logs *strings.Builder) (moejs.Value, error) {
+	logFn := moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		for i, v := range args {
 			if logs.Len() >= maxLogBytes {
 				break
 			}
 			if i > 0 {
-				appendLog(&logs, " ")
+				appendLog(logs, " ")
 			}
-			if s, ok := v.(goja.String); ok {
-				appendLog(&logs, s.String())
-			} else if goja.IsUndefined(v) {
-				appendLog(&logs, "undefined")
-			} else if text, err := encode(v); err == nil {
-				appendLog(&logs, text)
-			} else {
-				appendLog(&logs, "[unserializable]")
-			}
+			appendLog(logs, valueString(v))
 		}
-		appendLog(&logs, "\n")
-		return goja.Undefined()
-	}
-	console := vm.NewObject()
-	for _, method := range []string{"log", "info", "warn", "error", "debug"} {
-		_ = console.Set(method, log)
-	}
-	pending := make(map[int]pendingCall)
-	calls := 0
-	serializingResult := false
-	errorConstructor, _ := goja.AssertConstructor(vm.Get("Error"))
-	jsError := func(message string) goja.Value {
-		obj, err := errorConstructor(nil, vm.ToValue(message))
-		if err != nil {
-			return vm.ToValue(message)
-		}
-		return obj
-	}
-	callTool := func(c goja.FunctionCall) goja.Value {
-		if serializingResult {
-			panic(jsError("tools cannot be called while serializing the script result"))
-		}
-		name := c.Argument(0).String()
-		p, resolve, reject := vm.NewPromise()
-		call, err := makeCall(name, c.Argument(1), encode)
-		// Serializing arguments can run user-defined toJSON methods that call tools.
-		// Assign the ID and check the budgets after those calls have been registered.
-		if err == nil {
-			if calls >= maxCalls || len(pending) >= maxConcurrent {
-				err = fmt.Errorf("tool call limit exceeded (%d total, %d concurrent)", maxCalls, maxConcurrent)
-			} else {
-				call.ID = calls + 1
-				err = send(call)
-			}
-		}
-		if err != nil {
-			_ = reject(jsError(clipText(err.Error(), maxErrorBytes)))
-		} else {
-			calls = call.ID
-			pending[call.ID] = pendingCall{resolve: resolve, reject: reject}
-		}
-		return vm.ToValue(p)
-	}
-	factoryValue, err := vm.RunString(`(call => new Proxy(Object.create(null), {
-		get(_, name) {
-			if (typeof name === "string" && name !== "then" && name !== "toJSON") {
-				return args => call(name, args);
-			}
-		}
-	}))`)
-	if err != nil {
-		return out, err
-	}
-	factory, _ := goja.AssertFunction(factoryValue)
-	tools, err := factory(goja.Undefined(), vm.ToValue(callTool))
-	if err != nil {
-		return out, err
-	}
-	constructor, err := vm.RunString(`(async function () {}).constructor`)
-	if err != nil {
-		return out, err
-	}
-	// Pass the source as a constructor argument so it must parse as a function body.
-	fn, err := vm.New(constructor, vm.ToValue("tools"), vm.ToValue("args"), vm.ToValue("console"), vm.ToValue(input.Code))
-	if err != nil {
-		return out, fmt.Errorf("parse code: %w", err)
-	}
-	unhandled := make(map[*goja.Promise]struct{})
-	vm.SetPromiseRejectionTracker(func(p *goja.Promise, op goja.PromiseRejectionOperation) {
-		if op == goja.PromiseRejectionReject {
-			unhandled[p] = struct{}{}
-		} else {
-			delete(unhandled, p)
-		}
+		appendLog(logs, "\n")
+		return moejs.Undefined(), nil
 	})
-	run, _ := goja.AssertFunction(fn)
-	v, err := run(goja.Undefined(), tools, args, console)
+	src, err := moejs.CompileFunction("console-factory", "log", `
+		return { log, info: log, warn: log, error: log, debug: log };
+	`, moejs.FunctionOptions{})
 	if err != nil {
-		return out, fmt.Errorf("execute code: %w", err)
+		return moejs.Undefined(), err
 	}
-	p := v.Export().(*goja.Promise)
-	for len(pending) != 0 && p.State() != goja.PromiseStateRejected {
-		reply, ok := <-replies
-		if !ok {
-			return out, errors.New("tool reply channel closed")
-		}
-		call, ok := pending[reply.ID]
-		if !ok {
-			return out, errors.New("unexpected tool reply")
-		}
-		delete(pending, reply.ID)
-		if reply.Error != "" {
-			err = call.reject(jsError(reply.Error))
-		} else {
-			var result goja.Value
-			result, err = decode(reply.Result)
-			if err == nil {
-				err = call.resolve(result)
-			}
-		}
-		if err != nil {
-			return out, fmt.Errorf("settle tool call: %w", err)
-		}
-	}
-	serializingResult = true
-	if p.State() == goja.PromiseStateRejected {
-		return out, rejection(vm, p)
-	}
-	for failed := range unhandled {
-		return out, rejection(vm, failed)
-	}
-	if p.State() != goja.PromiseStateFulfilled {
-		return out, errors.New("script promise never settled")
-	}
-	result, err := encode(p.Result())
+	fn, err := rt.RunScript(src)
 	if err != nil {
-		return out, fmt.Errorf("serialize script result: %w", err)
+		return moejs.Undefined(), err
 	}
-	if len(result) > maxResultBytes {
-		return out, fmt.Errorf("script result exceeds %d bytes; return only the fields you need", maxResultBytes)
-	}
-	out.Result = json.RawMessage(result)
-	return out, nil
+	return rt.CallFunction(fn, moejs.Undefined(), rt.Function("log", 1, logFn))
 }
 
-func makeCall(name string, args goja.Value, encode func(goja.Value) (string, error)) (toolCall, error) {
+func makeCall(name string, args moejs.Value, rt *moejs.Runtime) (toolCall, error) {
 	if name == ToolName {
 		return toolCall{}, errors.New("run_code cannot call itself")
 	}
@@ -191,28 +267,35 @@ func makeCall(name string, args goja.Value, encode func(goja.Value) (string, err
 		return toolCall{}, errors.New("invalid tool name")
 	}
 	data := "{}"
-	if !goja.IsUndefined(args) {
-		var err error
-		data, err = encode(args)
+	if !args.IsUndefined() {
+		encoded, err := rt.AppendJSON(nil, args)
 		if err != nil {
 			return toolCall{}, fmt.Errorf("serialize tool arguments: %w", err)
 		}
-		if !strings.HasPrefix(data, "{") {
-			return toolCall{}, errors.New("tool arguments must be a JSON object")
+		if len(encoded) > maxArgsBytes {
+			return toolCall{}, fmt.Errorf("tool arguments exceed %d bytes", maxArgsBytes)
 		}
+		data = string(encoded)
 	}
-	if len(data) > maxArgsBytes {
-		return toolCall{}, fmt.Errorf("tool arguments exceed %d bytes", maxArgsBytes)
+	if !strings.HasPrefix(data, "{") {
+		return toolCall{}, errors.New("tool arguments must be a JSON object")
 	}
 	return toolCall{Name: name, Args: json.RawMessage(data)}, nil
 }
 
-func rejection(vm *goja.Runtime, p *goja.Promise) error {
-	message := "script rejected"
-	if vm.Try(func() { message = p.Result().String() }) != nil {
-		return errors.New(message)
+func valueString(v moejs.Value) string {
+	if v.IsUndefined() {
+		return "undefined"
 	}
-	return fmt.Errorf("script rejected: %s", clipText(message, maxErrorBytes))
+	// A rejected Error's String() is "[object Error]"; Message() reads the
+	// message property without running JS, which is what the model needs
+	// to see (e.g. a disabled child tool's TOOL_DISABLED).
+	if obj := v.AsObject(); obj != nil {
+		if exc := (&moejs.Exception{Value: v}); exc.Message() != "" {
+			return exc.Message()
+		}
+	}
+	return v.String()
 }
 
 func appendLog(logs *strings.Builder, s string) {

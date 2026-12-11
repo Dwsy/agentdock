@@ -12,27 +12,40 @@ import (
 
 const (
 	// HelperCommand selects the private IPC entry point of the Core executable.
-	HelperCommand    = "run-code-helper"
-	maxRunTime       = 15 * time.Second
-	maxCodeBytes     = 64 << 10
-	maxArgsBytes     = 128 << 10
-	maxToolBytes     = 4 << 20
-	maxFrameBytes    = maxToolBytes + 64<<10
-	maxResultBytes   = 64 << 10
-	maxLogBytes      = 8 << 10
-	maxErrorBytes    = 4 << 10
-	maxToolName      = 256
-	maxCalls         = 32
-	maxConcurrent    = 8
-	helperHeapLimit  = 128 << 20
-	helperMemoryExit = 3
+	HelperCommand   = "run-code-helper"
+	maxRunTime      = 15 * time.Second
+	maxCodeBytes    = 64 << 10
+	maxArgsBytes    = 128 << 10
+	maxToolBytes    = 4 << 20
+	maxFrameBytes   = maxToolBytes + 64<<10
+	maxResultBytes  = 64 << 10
+	maxLogBytes     = 8 << 10
+	maxErrorBytes   = 4 << 10
+	maxToolName     = 256
+	maxCalls        = 128
+	maxConcurrent   = 8
+	helperHeapLimit = 128 << 20
 )
 
 // Output is the script's JSON return value and its captured console logs.
+// SavedPath is set when the caller persisted the inline code before running;
+// it travels on the success value and on *PersistError so a failed run still
+// tells the model where to edit next. The helper process never sets it.
 type Output struct {
-	Result json.RawMessage `json:"result"`
-	Logs   string          `json:"logs"`
+	Result    json.RawMessage `json:"result"`
+	Logs      string          `json:"logs"`
+	SavedPath string          `json:"saved_path,omitempty"`
 }
+
+// PersistError wraps an execution failure that happened after the inline code
+// was persisted, carrying the saved path alongside the underlying error.
+type PersistError struct {
+	SavedPath string
+	Err       error
+}
+
+func (e *PersistError) Error() string { return e.Err.Error() }
+func (e *PersistError) Unwrap() error { return e.Err }
 
 type scriptInput struct {
 	Code string          `json:"code"`

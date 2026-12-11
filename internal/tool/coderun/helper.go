@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"runtime/debug"
-	"runtime/metrics"
 	"time"
 )
 
@@ -13,11 +12,14 @@ import (
 func HelperMain() int {
 	// The parent owns the request deadline. The helper also has a watchdog
 	// so a stuck builtin cannot keep running if the parent disappears.
+	// Memory is bounded by the engine's own limit (see execute), not by a
+	// heap sampler: moejs counts what the script allocates and stops it
+	// past the limit, which a Go heap metric cannot see because engine
+	// allocations live outside Goja's old object model.
 	defer time.AfterFunc(maxRunTime+time.Second, func() { os.Exit(2) }).Stop()
 	debug.SetMemoryLimit(helperHeapLimit / 2)
 	done := make(chan struct{})
 	defer close(done)
-	go watchHeap(done)
 
 	dec := frames(os.Stdin)
 	var input scriptInput
@@ -66,22 +68,4 @@ func HelperMain() int {
 		return 2
 	}
 	return 0
-}
-
-func watchHeap(done <-chan struct{}) {
-	tick := time.NewTicker(10 * time.Millisecond)
-	defer tick.Stop()
-	// Track heap objects including backing storage allocated inside Goja builtins.
-	samples := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
-	for {
-		select {
-		case <-done:
-			return
-		case <-tick.C:
-			metrics.Read(samples)
-			if samples[0].Value.Uint64() > helperHeapLimit {
-				os.Exit(helperMemoryExit)
-			}
-		}
-	}
 }

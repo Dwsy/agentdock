@@ -182,6 +182,33 @@ func TestFromEnvTaskIDRequiredDefaultsOffAndParsesBool(t *testing.T) {
 	}
 }
 
+// 命令脫敏默認開啟：env 未設置為 true，顯式 false 生效，非法值被拒並指名 env key。
+func TestFromEnvTraceCommandRedactDefaultsOn(t *testing.T) {
+	setTestUserHome(t, t.TempDir())
+	t.Setenv("AGENTDOCK_TRACE_COMMAND_REDACT_ENABLED", "")
+	cfg, err := FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TraceCommandRedactEnabled == nil || !*cfg.TraceCommandRedactEnabled {
+		t.Fatalf("TraceCommandRedactEnabled = %v, want non-nil true by default", cfg.TraceCommandRedactEnabled)
+	}
+
+	t.Setenv("AGENTDOCK_TRACE_COMMAND_REDACT_ENABLED", "false")
+	cfg, err = FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TraceCommandRedactEnabled == nil || *cfg.TraceCommandRedactEnabled {
+		t.Fatalf("TraceCommandRedactEnabled = %v, want non-nil false from explicit env", cfg.TraceCommandRedactEnabled)
+	}
+
+	t.Setenv("AGENTDOCK_TRACE_COMMAND_REDACT_ENABLED", "not-a-bool")
+	if _, err := FromEnv(); err == nil || !strings.Contains(err.Error(), "AGENTDOCK_TRACE_COMMAND_REDACT_ENABLED") {
+		t.Fatalf("FromEnv() error = %v, want AGENTDOCK_TRACE_COMMAND_REDACT_ENABLED validation error", err)
+	}
+}
+
 func TestFromEnvRejectsInvalidMCPAppsMode(t *testing.T) {
 	t.Setenv("AGENTDOCK_MCP_APPS_MODE", "custom")
 	if _, err := FromEnv(); err == nil || !strings.Contains(err.Error(), "AGENTDOCK_MCP_APPS_MODE") {
@@ -863,6 +890,78 @@ func TestNormalizeDefaultsRemoteAuthSessionTTL(t *testing.T) {
 	if cfg.RemoteAuthSessionTTLSeconds != defaultRemoteAuthSessionTTLSeconds {
 		t.Fatalf("RemoteAuthSessionTTLSeconds = %d, want %d", cfg.RemoteAuthSessionTTLSeconds, defaultRemoteAuthSessionTTLSeconds)
 	}
+}
+
+// 外挂文件保留天数：env 未设置默认 7 天；显式 0 表示永久保留、不被改写回默认值
+// （0=永久保留的语义与 trace retention 一致），超范围拒绝。
+func TestOutputSpillRetentionDefaultsAndOverrides(t *testing.T) {
+	setTestUserHome(t, t.TempDir())
+	t.Setenv("AGENTDOCK_OUTPUT_SPILL_RETENTION_DAYS", "")
+	cfg, err := FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.OutputSpillRetentionDays != defaultOutputSpillRetentionDays {
+		t.Fatalf("default spill retention = %d, want %d", cfg.OutputSpillRetentionDays, defaultOutputSpillRetentionDays)
+	}
+
+	t.Setenv("AGENTDOCK_OUTPUT_SPILL_RETENTION_DAYS", "30")
+	cfg, err = FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.OutputSpillRetentionDays != 30 {
+		t.Fatalf("explicit spill retention = %d, want 30", cfg.OutputSpillRetentionDays)
+	}
+
+	// 显式 0 = 永久保留：Normalize 不能改写为默认值，否则 0 永远无法表达。
+	t.Setenv("AGENTDOCK_OUTPUT_SPILL_RETENTION_DAYS", "0")
+	cfg, err = FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.OutputSpillRetentionDays != 0 {
+		t.Fatalf("zero spill retention = %d, want 0 (keep forever)", cfg.OutputSpillRetentionDays)
+	}
+	// 直接构造 Config 时零值同样是「永久保留」，不得被 Normalize 改写。
+	direct := Config{AgentDockHome: filepath.Join(t.TempDir(), "home"), AgentDockDefaultDir: filepath.Join(t.TempDir(), "workspace")}
+	if err := direct.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if direct.OutputSpillRetentionDays != 0 {
+		t.Fatalf("struct zero spill retention = %d, want 0", direct.OutputSpillRetentionDays)
+	}
+}
+
+func TestOutputSpillRetentionRejectsOutOfRange(t *testing.T) {
+	setTestUserHome(t, t.TempDir())
+	for _, value := range []string{"366", "-1"} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv("AGENTDOCK_OUTPUT_SPILL_RETENTION_DAYS", value)
+			cfg, err := FromEnv()
+			if err != nil {
+				t.Fatalf("FromEnv() error = %v, want range rejection in Normalize", err)
+			}
+			if err := cfg.Normalize(); err == nil || !strings.Contains(err.Error(), "AGENTDOCK_OUTPUT_SPILL_RETENTION_DAYS") {
+				t.Fatalf("Normalize() error = %v, want AGENTDOCK_OUTPUT_SPILL_RETENTION_DAYS range error", err)
+			}
+		})
+	}
+	t.Run("not-a-number", func(t *testing.T) {
+		t.Setenv("AGENTDOCK_OUTPUT_SPILL_RETENTION_DAYS", "week")
+		if _, err := FromEnv(); err == nil || !strings.Contains(err.Error(), "AGENTDOCK_OUTPUT_SPILL_RETENTION_DAYS") {
+			t.Fatalf("FromEnv() error = %v, want parse error naming the env key", err)
+		}
+	})
 }
 
 // read_file 的默认输出预算必须可配：AGENTDOCK_READ_MAX_LINES /

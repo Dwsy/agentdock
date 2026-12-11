@@ -47,6 +47,23 @@ func TestTraceArchiveDaysIsEditableAndValidated(t *testing.T) {
 	}
 }
 
+// 命令外挂文件保留天数必须在配置页可编辑：0=永久保留合法，范围 0–365。
+func TestOutputSpillRetentionKeyIsEditableAndValidated(t *testing.T) {
+	if !isEditableConfigKey("AGENTDOCK_OUTPUT_SPILL_RETENTION_DAYS") {
+		t.Fatal("AGENTDOCK_OUTPUT_SPILL_RETENTION_DAYS must be editable from the web dashboard")
+	}
+	for _, valid := range []string{"0", "7", "365"} {
+		if err := validateConfigUpdate("AGENTDOCK_OUTPUT_SPILL_RETENTION_DAYS", valid); err != nil {
+			t.Fatalf("valid spill retention %q rejected: %v", valid, err)
+		}
+	}
+	for _, invalid := range []string{"-1", "366", "week"} {
+		if err := validateConfigUpdate("AGENTDOCK_OUTPUT_SPILL_RETENTION_DAYS", invalid); err == nil {
+			t.Fatalf("spill retention %q must be rejected", invalid)
+		}
+	}
+}
+
 // read_file 的输出预算必须在配置页可编辑，且有范围校验。
 func TestReadBudgetKeysAreEditableAndValidated(t *testing.T) {
 	for _, key := range []string{"AGENTDOCK_READ_MAX_LINES", "AGENTDOCK_READ_MAX_BYTES"} {
@@ -73,6 +90,35 @@ func TestReadBudgetKeysAreEditableAndValidated(t *testing.T) {
 }
 
 // 强制任务 ID 的开关必须在配置页可编辑，且只接受 true/false。
+// 命令预览脱敏开关必须在配置页可编辑，且只接受 true/false（照 NETWORK_CAPTURE_ENABLED 同款分支）。
+func TestTraceCommandRedactKeyIsEditableAndValidated(t *testing.T) {
+	if !isEditableConfigKey("AGENTDOCK_TRACE_COMMAND_REDACT_ENABLED") {
+		t.Fatal("AGENTDOCK_TRACE_COMMAND_REDACT_ENABLED must be editable from the web dashboard")
+	}
+	for _, value := range []string{"true", "false", "TRUE", "1", "0"} {
+		if err := validateConfigUpdate("AGENTDOCK_TRACE_COMMAND_REDACT_ENABLED", value); err != nil {
+			t.Fatalf("value %q rejected: %v", value, err)
+		}
+	}
+	for _, invalid := range []string{"", "yes", "on", "redact"} {
+		if err := validateConfigUpdate("AGENTDOCK_TRACE_COMMAND_REDACT_ENABLED", invalid); err == nil {
+			t.Fatalf("value %q must be rejected", invalid)
+		}
+	}
+	// 回显必须带这个键：前端 bool 开关靠 values[key] 的 "true"/"false" 渲染，
+	// 缺键会显示为关闭（空串 !== 'true'），与默认开启事实相反。
+	r := &Runtime{}
+	enabled := true
+	r.cfg.TraceCommandRedactEnabled = &enabled
+	values, found := r.RuntimeConfig()["values"].(map[string]string)
+	if !found {
+		t.Fatal("RuntimeConfig values missing or wrong type")
+	}
+	if got := values["AGENTDOCK_TRACE_COMMAND_REDACT_ENABLED"]; got != "true" {
+		t.Fatalf("echo = %q, want true when enabled", got)
+	}
+}
+
 func TestTaskIDRequiredKeyIsEditableAndValidated(t *testing.T) {
 	if !isEditableConfigKey("AGENTDOCK_TASK_ID_REQUIRED") {
 		t.Fatal("AGENTDOCK_TASK_ID_REQUIRED must be editable from the web dashboard")

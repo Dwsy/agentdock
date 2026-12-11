@@ -30,11 +30,17 @@ const IntentMaxChars = 280
 // 工具才会带它；入参里没有该字段时返回空串，trace 记录上就不出现这个键。
 // 它不是命令正文，但同样是自由文本：先脱敏，再按 rune 截断。
 func IntentFromArgs(args map[string]any) string {
+	return IntentFromArgsWithRedact(args, true)
+}
+
+// IntentFromArgsWithRedact 是帶命令脫敏開關的版本。關閉時 intent 原文直通
+// （仍做 TrimSpace 與按 rune 截斷）；調用方傳入 TraceStore 的開關。
+func IntentFromArgsWithRedact(args map[string]any, commandRedactEnabled bool) string {
 	value, ok := traceString(args, "intent")
 	if !ok {
 		return ""
 	}
-	value = strings.TrimSpace(redactCommandPayload(value))
+	value = strings.TrimSpace(commandRedactFunc(commandRedactEnabled)(value))
 	if value == "" {
 		return ""
 	}
@@ -174,9 +180,15 @@ func (c *CommandTrace) ResultSummary() (string, bool) {
 // trim 在写入保留窗口前统一裁剪与脱敏命令字段，返回是否有字段被截断。
 // 与 TraceRecord 的通用预览共用同一套上限和标记，避免两条截断路径漂移。
 func (c *CommandTrace) trim() bool {
-	command, commandTruncated := traceCommandPreview(c.Command, TraceCommandTextBytes)
-	stdout, stdoutTruncated := traceCommandPreview(c.Stdout, TraceCommandTextBytes)
-	stderr, stderrTruncated := traceCommandPreview(c.Stderr, TraceCommandTextBytes)
+	return c.trimWithRedact(true)
+}
+
+// trimWithRedact 是帶命令脫敏開關的版本：關閉時三個字段直通原文
+// （仍按 TraceCommandTextBytes 截斷並置 truncated 標記，Summary 隨之取原文首行）。
+func (c *CommandTrace) trimWithRedact(commandRedactEnabled bool) bool {
+	command, commandTruncated := traceCommandPreviewWith(c.Command, TraceCommandTextBytes, commandRedactEnabled)
+	stdout, stdoutTruncated := traceCommandPreviewWith(c.Stdout, TraceCommandTextBytes, commandRedactEnabled)
+	stderr, stderrTruncated := traceCommandPreviewWith(c.Stderr, TraceCommandTextBytes, commandRedactEnabled)
 	c.Command, c.Stdout, c.Stderr = command, stdout, stderr
 	c.CommandPreviewTruncated = commandTruncated
 	// 工具层已裁剪过（tail+spill）时，预览标记同样为真：正文确实不完整了，

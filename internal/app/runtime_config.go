@@ -47,11 +47,13 @@ var editableConfigKeys = []string{
 	"AGENTDOCK_TRACE_MODE",
 	"AGENTDOCK_TRACE_RETENTION_DAYS",
 	"AGENTDOCK_TRACE_ARCHIVE_DAYS",
+	"AGENTDOCK_TRACE_COMMAND_REDACT_ENABLED",
 	"AGENTDOCK_NETWORK_CAPTURE_ENABLED",
 	"AGENTDOCK_NETWORK_CAPTURE_MAX",
 	"AGENTDOCK_READ_MAX_LINES",
 	"AGENTDOCK_READ_MAX_BYTES",
 	"AGENTDOCK_TASK_ID_REQUIRED",
+	"AGENTDOCK_OUTPUT_SPILL_RETENTION_DAYS",
 }
 
 func init() {
@@ -126,11 +128,13 @@ func (r *Runtime) RuntimeConfig() Result {
 		"AGENTDOCK_TRACE_MODE":                     string(cfg.TraceMode),
 		"AGENTDOCK_TRACE_RETENTION_DAYS":           strconv.Itoa(cfg.TraceRetentionDays),
 		"AGENTDOCK_TRACE_ARCHIVE_DAYS":             strconv.Itoa(cfg.TraceArchiveDays),
+		"AGENTDOCK_TRACE_COMMAND_REDACT_ENABLED":   strconv.FormatBool(cfg.TraceCommandRedactEnabled == nil || *cfg.TraceCommandRedactEnabled),
 		"AGENTDOCK_NETWORK_CAPTURE_ENABLED":        strconv.FormatBool(cfg.NetworkCaptureEnabled),
 		"AGENTDOCK_NETWORK_CAPTURE_MAX":            strconv.Itoa(cfg.NetworkCaptureMax),
 		"AGENTDOCK_READ_MAX_LINES":                 strconv.Itoa(cfg.ReadMaxLines),
 		"AGENTDOCK_READ_MAX_BYTES":                 strconv.Itoa(cfg.ReadMaxBytes),
 		"AGENTDOCK_TASK_ID_REQUIRED":               strconv.FormatBool(cfg.TaskIDRequired),
+		"AGENTDOCK_OUTPUT_SPILL_RETENTION_DAYS":    strconv.Itoa(cfg.OutputSpillRetentionDays),
 	}
 	_, rootErr := configRuntimeRoot()
 	configFile, fileErr := configEnvFilePath()
@@ -241,7 +245,7 @@ func validateConfigUpdate(key, value string) error {
 		default:
 			return errors.New("mcp_apps_mode 必须是 full/compact/off")
 		}
-	case "AGENTDOCK_NETWORK_CAPTURE_ENABLED", "AGENTDOCK_MANUAL_LLM_ENABLED", "AGENTDOCK_TASK_ID_REQUIRED":
+	case "AGENTDOCK_NETWORK_CAPTURE_ENABLED", "AGENTDOCK_MANUAL_LLM_ENABLED", "AGENTDOCK_TASK_ID_REQUIRED", "AGENTDOCK_TRACE_COMMAND_REDACT_ENABLED":
 		if _, err := strconv.ParseBool(strings.TrimSpace(value)); err != nil {
 			return fmt.Errorf("%s 必须是 true/false", key)
 		}
@@ -266,6 +270,11 @@ func validateConfigUpdate(key, value string) error {
 		n, err := strconv.Atoi(strings.TrimSpace(value))
 		if err != nil || n < 0 || n > 3650 {
 			return errors.New("trace_archive_days 必须是 0–3650 的整数，0 表示不压缩归档")
+		}
+	case "AGENTDOCK_OUTPUT_SPILL_RETENTION_DAYS":
+		n, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || n < 0 || n > 365 {
+			return errors.New("output_spill_retention_days 必须是 0–365 的整数，0 表示永久保留、不清理（默认 7）")
 		}
 	case "AGENTDOCK_NETWORK_CAPTURE_MAX":
 		n, err := strconv.Atoi(strings.TrimSpace(value))

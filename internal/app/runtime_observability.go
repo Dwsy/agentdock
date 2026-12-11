@@ -135,7 +135,11 @@ func (r *Runtime) observeToolCall(parentCtx, ctx context.Context, name string, s
 		}
 		command := observability.CommandTraceFrom(toolName, args, resultMap)
 		imagePreviewData, imagePreviewMimeType := traceImagePreviewPayload(result)
-		changes := traceFileChanges(toolName, args, result, success)
+		// 命令脫敏開關來自 TraceStore 配置：關閉時 FileChanges 的 diff 與
+		// 下方 Intent、Result 裡 diff_preview 的預覽直通原文，仍按既有上限截斷。
+		// r.traces 為 nil 時 CommandRedactEnabled() 回 true，與包級默認一致。
+		commandRedactEnabled := r.traces.CommandRedactEnabled()
+		changes := traceFileChangesWithRedact(toolName, args, result, success, commandRedactEnabled)
 		var sidecarDiff string
 		if len(changes) > 0 && changes[0].Truncated {
 			sidecarDiff = *fileDiff
@@ -146,7 +150,7 @@ func (r *Runtime) observeToolCall(parentCtx, ctx context.Context, name string, s
 			UserAgent:            userAgent,
 			UpstreamHeaders:      upstreamHeaders,
 			TaskID:               taskID,
-			Intent:               observability.IntentFromArgs(args),
+			Intent:               observability.IntentFromArgsWithRedact(args, commandRedactEnabled),
 			StartedAt:            startedAt.UTC(),
 			DurationMS:           float64(duration) / float64(time.Millisecond),
 			Success:              success,
@@ -154,7 +158,7 @@ func (r *Runtime) observeToolCall(parentCtx, ctx context.Context, name string, s
 			ErrorCategory:        errorCategory,
 			TraceID:              traceID,
 			Arguments:            argsJSON,
-			Result:               traceResultText(result, command),
+			Result:               traceResultTextWithRedact(result, command, commandRedactEnabled),
 			Error:                traceErrorText(callErr),
 			Command:              command,
 			FileChanges:          changes,
@@ -218,6 +222,13 @@ func tracePayload(value any) string {
 // 整段挤掉，控制面板只能看到一串编码。剥掉 base64 并记录省略字节数，
 // 元数据就能完整保留。
 func traceResultText(result *Result, command *observability.CommandTrace) string {
+	return traceResultTextWithRedact(result, command, true)
+}
+
+// traceResultTextWithRedact 是帶命令脫敏開關的版本：關閉時 diff_preview
+// 直通原文（仍按 TraceFullBytes 截斷）；只影響序列化進 trace Result 的副本，
+// 不觸碰工具返回給模型的正文。
+func traceResultTextWithRedact(result *Result, command *observability.CommandTrace, commandRedactEnabled bool) string {
 	if command != nil {
 		if summary, ok := command.ResultSummary(); ok {
 			return summary
@@ -230,7 +241,7 @@ func traceResultText(result *Result, command *observability.CommandTrace) string
 		if diff, ok := (*result)["diff_preview"].(string); ok {
 			// Redact before JSON escaping so the legacy Result previews use the
 			// same rules as the structured preview and the file diff sidecar.
-			preview, _ := observability.FileDiffPreview(diff, observability.TraceFullBytes)
+			preview, _ := observability.FileDiffPreviewWithRedact(diff, observability.TraceFullBytes, commandRedactEnabled)
 			payload := maps.Clone(*result)
 			payload["diff_preview"] = preview
 			if history, ok := payload[toolfile.FileEditHistoryKey].(toolcore.Result); ok {

@@ -30,6 +30,14 @@ type TraceStore struct {
 	nextID uint64
 	root   string
 	retain time.Duration
+	// commandRedactDisabled 為 true 時，Record 僅跳過 redactCommandPayload
+	// 這層命令專用脫敏：Command/Stdout/Stderr 預覽與全文、Error 全文、
+	// FileDiffPreview 直通原文（仍按上限截斷並保留 truncated 標記）。
+	// Arguments/Result 的通用脫敏（redactTracePayload）與 preview Error 的
+	// RedactSecrets 不受影響。零值 false 即「開啟脫敏」——這是刻意的
+	// 反向約定：Retention 零值=不清理是安全默認，這裡零值必須=開啟，
+	// 免得直接構造 &TraceStore{} 的測試/調用方順手關掉脫敏。
+	commandRedactDisabled bool
 	// archiveAfter 是压缩归档阈值：超过它的日文件转成 .jsonl.zst。
 	// 零值关闭归档。必须小于 retain，否则文件在被压缩前就被清理掉。
 	archiveAfter time.Duration
@@ -99,6 +107,14 @@ type TraceOptions struct {
 	FlushInterval time.Duration
 	// MaxRecords caps memory mode when positive. Disk mode ignores it.
 	MaxRecords int
+	// CommandRedactEnabled 控制命令專用脫敏（redactCommandPayload）：
+	// true 時維持歷史行為（遮蔽 Bearer 憑據、命令裡的 password= 等）；
+	// false 時命令/錯誤/diff 預覽與全文直通原文。
+	// 用 *bool 而非 bool：零值 nil 表示「未顯式設置」，NewTraceStore 視為
+	// 開啟。這與 Retention 的「零值=不清理」是反向約定——那邊零值不開啟
+	// 任何收集，這裡零值若關閉脫敏，測試裡隨手構造 TraceOptions 就會
+	// 意外洩漏明文。請用 &false 需要關閉時才顯式傳入。
+	CommandRedactEnabled *bool
 }
 
 // FileChange 是 file_edit 调用产生的文件级变更摘要。
@@ -229,6 +245,12 @@ func NewTraceStore(options TraceOptions) (*TraceStore, error) {
 		flushEvery:    options.FlushInterval,
 		imagePreviews: make(map[uint64]traceImagePreviewData),
 	}
+	// 零值語義：nil（未顯式設置）或 true 都開啟脫敏；只有顯式 &false 才關閉。
+	// 存反向布爾到 commandRedactDisabled，使 &TraceStore{} 的零值也是開啟，
+	// 與 Retention 零值=不清理的約定方向相反，見字段註釋。
+	if options.CommandRedactEnabled != nil && !*options.CommandRedactEnabled {
+		store.commandRedactDisabled = true
+	}
 	if options.Mode == TraceModeMemory {
 		store.max = max(0, options.MaxRecords)
 		return store, nil
@@ -261,6 +283,22 @@ func (s *TraceStore) Mode() TraceMode {
 		return TraceModeOff
 	}
 	return s.mode
+}
+
+// RootDir returns the on-disk trace root. Empty unless the store is in disk
+// mode; callers that need a sibling directory (e.g. persisted run_code
+// scripts) must handle the empty case themselves.
+func (s *TraceStore) RootDir() string {
+	if s == nil || s.mode != TraceModeDisk {
+		return ""
+	}
+	return s.root
+}
+
+// CommandRedactEnabled 報告命令專用脫敏是否開啟。nil receiver 與
+// &TraceStore{} 零值都視為開啟，與 TraceOptions 的零值語義一致。
+func (s *TraceStore) CommandRedactEnabled() bool {
+	return s == nil || !s.commandRedactDisabled
 }
 
 // DiskBytes 统计 trace 根目录下全部 JSONL 保留文件的总字节数，
@@ -380,7 +418,7 @@ func (s *TraceStore) RecordWithFileDiff(record TraceRecord, fileDiff string) uin
 	// 小 payload 的预览本身就是全文。
 	var full *TraceFullRecord
 	if s.mode == TraceModeDisk && (fileDiff != "" || traceNeedsFullCopy(record)) {
-		built := buildTraceFull(record, fileDiff)
+		built := buildTraceFullWithRedact(record, fileDiff, s.CommandRedactEnabled())
 		full = &built
 	}
 	record.Arguments, record.Truncated = tracePreview(record.Arguments)
@@ -389,7 +427,7 @@ func (s *TraceStore) RecordWithFileDiff(record TraceRecord, fileDiff string) uin
 	if truncated {
 		record.Truncated = true
 	}
-	if record.Command != nil && record.Command.trim() {
+	if record.Command != nil && record.Command.trimWithRedact(s.CommandRedactEnabled()) {
 		record.Truncated = true
 	}
 	record.Error = toolcore.RedactSecrets(record.Error, nil)
@@ -468,7 +506,32 @@ func tracePreviewLimit(value string, limit int) (string, bool) {
 // traceCommandPreview 在通用脱敏之外补命令行凭据规则；通用规则只认
 // KEY=value，而 curl -H "Authorization: Bearer ..." 这类写法匹配不到。
 func traceCommandPreview(value string, limit int) (string, bool) {
+	return traceCommandPreviewWith(value, limit, true)
+}
+
+// traceCommandPreviewWith 是命令预览的统一分发：开启时走
+// redactCommandPayload，关闭时完全直通原文（不套 redactTracePayload）。
+// 必须直通而非退回通用脱敏：PASSWORD= 这类 KEY=value 会被通用层
+// RedactSecrets 的 (password|token|secret)= 规则遮掉，退回通用层就不满足
+// 「关闭时原文保留」。Arguments/Result 走的 redactTracePayload 与 Record
+// 里预览 Error 的 RedactSecrets 仍不受此开关影响。
+// 截断与 truncated 标记由 tracePreviewWith 照常处理，两态一致。
+func traceCommandPreviewWith(value string, limit int, redactEnabled bool) (string, bool) {
+	if !redactEnabled {
+		return tracePreviewWith(value, limit, identityRedact)
+	}
 	return tracePreviewWith(value, limit, redactCommandPayload)
+}
+
+func identityRedact(value string) string { return value }
+
+// commandRedactFunc 返回命令脱敏开关对应的函数，供需要把脱敏器作为参数
+// 传递的调用方使用（buildTraceFull、FileDiffPreview 的带参版本）。
+func commandRedactFunc(enabled bool) func(string) string {
+	if !enabled {
+		return identityRedact
+	}
+	return redactCommandPayload
 }
 
 func tracePreviewWith(value string, limit int, redact func(string) string) (string, bool) {

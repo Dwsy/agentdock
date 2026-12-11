@@ -33,6 +33,13 @@ type affectedFile struct {
 // 只在成功且实际写入的调用上产生数据：失败调用的 diff 不可信，dry_run/未变更
 // 的调用没有落盘改动，都不应出现在历史里。
 func traceFileChanges(tool string, args map[string]any, result *Result, success bool) []observability.FileChange {
+	return traceFileChangesWithRedact(tool, args, result, success, true)
+}
+
+// traceFileChangesWithRedact 是帶命令脫敏開關的版本：關閉時 diff 直通原文
+// （仍按 traceFileDiffBytes 截斷）。生產路徑由 runtime_observability 傳入
+// TraceStore 的開關；包級包裝簽名不變，供既有測試與無 store 場景使用。
+func traceFileChangesWithRedact(tool string, args map[string]any, result *Result, success bool, commandRedactEnabled bool) []observability.FileChange {
 	if tool != "file_edit" || !success || result == nil {
 		return nil
 	}
@@ -51,7 +58,7 @@ func traceFileChanges(tool string, args map[string]any, result *Result, success 
 	}
 	diff, _ := payload["diff_preview"].(string)
 	truncated, _ := payload["truncated"].(bool)
-	preview, previewTruncated := observability.FileDiffPreview(diff, traceFileDiffBytes)
+	preview, previewTruncated := observability.FileDiffPreviewWithRedact(diff, traceFileDiffBytes, commandRedactEnabled)
 	truncated = truncated || previewTruncated || len(diff) > traceFileDiffBytes
 
 	callAction, _ := payload["action"].(string)

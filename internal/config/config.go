@@ -72,6 +72,13 @@ const (
 	maxReadMaxLines     = 20000
 	maxReadMaxBytes     = 4 * 1024 * 1024
 
+	// 命令输出外挂文件（<AgentDockHome>/tmp/command-output-*.txt）的保留天数：
+	// 默认 7 天。0 表示永久保留、不自动清理——语义与 AGENTDOCK_TRACE_RETENTION_DAYS
+	// 的 0=永久保留一致。Normalize 不把 0 改写回默认值，否则显式设置的 0 会被吞掉；
+	// 默认值只在 FromEnv 未设置该 env 时提供。
+	defaultOutputSpillRetentionDays = 7
+	maxOutputSpillRetentionDays     = 365
+
 	defaultManualLLMPreviewBytes      = 1800
 	minManualLLMPreviewBytes          = 256
 	maxManualLLMPreviewBytes          = 32 * 1024
@@ -209,9 +216,22 @@ type Config struct {
 	TraceBufferSize              int
 	TraceFlushMS                 int
 	TraceMaxRecords              int
-	UsageCountMode               TokenCountMode
-	NetworkCaptureEnabled        bool
-	NetworkCaptureMax            int
+	// TraceCommandRedactEnabled 控制命令專用脫敏（observability 的
+	// redactCommandPayload）：指向 true（默認）時，呼叫追蹤中命令/stdout/stderr
+	// 預覽與全文、Error 全文、FileDiffPreview 遮蔽 password/token 等憑據樣值；
+	// 指向 false 時這些內容直通原文展示並落盤到 ~/.agentdock/traces，
+	// 請謹慎在本機以外使用。只關閉這一層：Arguments/Result 的通用脫敏
+	// （redactTracePayload）與 Record 裡 Error 的 RedactSecrets 不受影響，
+	// 返回給模型的 bash 工具正文也不受影響。
+	// 用 *bool：nil 表示未設置（直接構造 Config 的零值），視為開啟。
+	// 若用 bool，零值 false 直接構造時就是「關閉」，測試 helper 順手構造
+	// Config 就會意外關閉脫敏、洩漏明文——這是刻意的反向約定，與
+	// Retention 零值=不清理（安全默認）方向相反，見 observability.TraceOptions。
+	// FromEnv 用 getenvBool(..., true) 讀 env 後始終返回非 nil。
+	TraceCommandRedactEnabled *bool
+	UsageCountMode            TokenCountMode
+	NetworkCaptureEnabled     bool
+	NetworkCaptureMax         int
 	// ReadMaxLines / ReadMaxBytes 是 read_file 的默认输出预算：
 	// 「行数或字节先到为准」。0 表示用内置默认值。
 	ReadMaxLines int
@@ -219,6 +239,10 @@ type Config struct {
 	// TaskIDRequired 打开后，所有带 task_id 的工具都必须携带任务 ID：
 	// 缺失即拒绝调用，不再是「可有可无的关联键」。
 	TaskIDRequired bool
+	// OutputSpillRetentionDays 是命令输出外挂文件（tmp/command-output-*.txt）
+	// 的保留天数：0 表示永久保留、不清理。FromEnv 未设置 env 时默认为 7；
+	// 直接构造 Config 时零值 0 同样表示不清理，与 0=永久保留的语义一致。
+	OutputSpillRetentionDays int
 }
 
 func FromEnv() (Config, error) {
@@ -270,6 +294,13 @@ func FromEnv() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	// 命令脫敏默認開啟：未設置 env 時為 true，與既有脫敏行為逐字一致。
+	// 顯式 false 只跳過 redactCommandPayload 這層命令專用脫敏。
+	traceCommandRedactEnabledValue, err := getenvBool("AGENTDOCK_TRACE_COMMAND_REDACT_ENABLED", true)
+	if err != nil {
+		return Config{}, err
+	}
+	traceCommandRedactEnabled := &traceCommandRedactEnabledValue
 	networkCaptureEnabled, err := getenvBool("AGENTDOCK_NETWORK_CAPTURE_ENABLED", false)
 	if err != nil {
 		return Config{}, err
@@ -288,6 +319,12 @@ func FromEnv() (Config, error) {
 	}
 	// 强制任务 ID 默认关闭：开了会让没有 task_create 的调用方直接失败。
 	taskIDRequired, err := getenvBool("AGENTDOCK_TASK_ID_REQUIRED", false)
+	if err != nil {
+		return Config{}, err
+	}
+	// 外挂文件保留天数默认 7 天；显式 0 表示永久保留（不清理），与 trace
+	// retention 的 0 语义一致。默认值只在 env 未设置时提供，见字段注释。
+	outputSpillRetentionDays, err := getenvInt("AGENTDOCK_OUTPUT_SPILL_RETENTION_DAYS", defaultOutputSpillRetentionDays)
 	if err != nil {
 		return Config{}, err
 	}
@@ -415,12 +452,14 @@ func FromEnv() (Config, error) {
 		TraceBufferSize:              traceBufferSize,
 		TraceFlushMS:                 traceFlushMS,
 		TraceMaxRecords:              traceMaxRecords,
+		TraceCommandRedactEnabled:    traceCommandRedactEnabled,
 		UsageCountMode:               usageCountMode,
 		NetworkCaptureEnabled:        networkCaptureEnabled,
 		NetworkCaptureMax:            networkCaptureMax,
 		ReadMaxLines:                 readMaxLines,
 		ReadMaxBytes:                 readMaxBytes,
 		TaskIDRequired:               taskIDRequired,
+		OutputSpillRetentionDays:     outputSpillRetentionDays,
 	}, nil
 }
 
@@ -509,6 +548,10 @@ func (c *Config) Normalize() error {
 	c.TraceMode = traceMode
 	if c.TraceRetentionDays < 0 || c.TraceRetentionDays > maxTraceRetentionDays {
 		return fmt.Errorf("AGENTDOCK_TRACE_RETENTION_DAYS must be between 0 and %d: %d", maxTraceRetentionDays, c.TraceRetentionDays)
+	}
+	// 0 合法且表示永久保留、不清理；不在此处改写 0，否则显式 0 会被默认值吞掉。
+	if c.OutputSpillRetentionDays < 0 || c.OutputSpillRetentionDays > maxOutputSpillRetentionDays {
+		return fmt.Errorf("AGENTDOCK_OUTPUT_SPILL_RETENTION_DAYS must be between 0 and %d (0 means keep forever): %d", maxOutputSpillRetentionDays, c.OutputSpillRetentionDays)
 	}
 	if c.TraceArchiveDays < 0 || c.TraceArchiveDays > maxTraceArchiveDays {
 		return fmt.Errorf("AGENTDOCK_TRACE_ARCHIVE_DAYS must be between 0 and %d: %d", maxTraceArchiveDays, c.TraceArchiveDays)

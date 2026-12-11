@@ -55,34 +55,52 @@ func traceNeedsFullCopy(record TraceRecord) bool {
 
 // buildTraceFull 在预览截断之前捕获全文副本。脱敏与截断语义复用预览路径
 // （tracePreviewWith），只是上限更大：全文同样不允许出现未脱敏字节落盘，
-// 截断处同样补 “…(truncated)” 标记。
+// 截断处同样补 “…(truncated)” 标记。包级入口恆開啟命令脫敏。
 func buildTraceFull(record TraceRecord, fileDiff string) TraceFullRecord {
+	return buildTraceFullWithRedact(record, fileDiff, true)
+}
+
+// buildTraceFullWithRedact 是帶命令脫敏開關的內部版本：開啟時 Error 全文、
+// Command 三字段與 FileDiff 走 redactCommandPayload；關閉時這三處直通原文
+// （仍按 TraceFullBytes 截斷並保留 truncated 標記）。Arguments/Result 仍走
+// redactTracePayload 通用脫敏，不受此開關影響。
+func buildTraceFullWithRedact(record TraceRecord, fileDiff string, commandRedactEnabled bool) TraceFullRecord {
+	commandRedact := commandRedactFunc(commandRedactEnabled)
 	full := TraceFullRecord{ID: record.ID}
 
 	arguments, argsTruncated := tracePreviewWith(record.Arguments, TraceFullBytes, redactTracePayload)
 	result, resultTruncated := tracePreviewWith(record.Result, TraceFullBytes, redactTracePayload)
-	errorText, errorTruncated := tracePreviewWith(record.Error, TraceFullBytes, redactCommandPayload)
+	errorText, errorTruncated := tracePreviewWith(record.Error, TraceFullBytes, commandRedact)
 	full.Arguments, full.Result, full.Error = arguments, result, errorText
 	truncated := argsTruncated || resultTruncated || errorTruncated
 
 	if record.Command != nil {
 		command := TraceFullCommand{}
 		var commandTruncated, stdoutTruncated, stderrTruncated bool
-		command.Command, commandTruncated = traceCommandPreview(record.Command.Command, TraceFullBytes)
-		command.Stdout, stdoutTruncated = traceCommandPreview(record.Command.Stdout, TraceFullBytes)
-		command.Stderr, stderrTruncated = traceCommandPreview(record.Command.Stderr, TraceFullBytes)
+		command.Command, commandTruncated = traceCommandPreviewWith(record.Command.Command, TraceFullBytes, commandRedactEnabled)
+		command.Stdout, stdoutTruncated = traceCommandPreviewWith(record.Command.Stdout, TraceFullBytes, commandRedactEnabled)
+		command.Stderr, stderrTruncated = traceCommandPreviewWith(record.Command.Stderr, TraceFullBytes, commandRedactEnabled)
 		full.Command = &command
 		truncated = truncated || commandTruncated || stdoutTruncated || stderrTruncated
 	}
-	full.FileDiff, full.FileDiffTruncated = FileDiffPreview(fileDiff, TraceFullBytes)
+	full.FileDiff, full.FileDiffTruncated = FileDiffPreviewWithRedact(fileDiff, TraceFullBytes, commandRedactEnabled)
 	full.FullTruncated = truncated || full.FileDiffTruncated
 	return full
 }
 
 // FileDiffPreview applies the existing trace redaction to a bounded diff. The
 // caller stores truncation separately so the diff retains its unified format.
+// 導出簽名恆開啟命令脫敏，與歷史行為逐字一致；需要跟隨 TraceStore 配置
+// 的調用方（runtime_file_changes / runtime_observability）改用
+// FileDiffPreviewWithRedact 傳入 store 的開關。
 func FileDiffPreview(diff string, limit int) (string, bool) {
-	text, truncated := tracePreviewWith(diff, limit, redactCommandPayload)
+	return FileDiffPreviewWithRedact(diff, limit, true)
+}
+
+// FileDiffPreviewWithRedact 是帶命令脫敏開關的版本：關閉時 diff 直通原文
+// （仍按 limit 截斷），開啟時與 FileDiffPreview 完全一致。
+func FileDiffPreviewWithRedact(diff string, limit int, commandRedactEnabled bool) (string, bool) {
+	text, truncated := tracePreviewWith(diff, limit, commandRedactFunc(commandRedactEnabled))
 	if truncated {
 		text = strings.TrimSuffix(text, traceTruncatedMarker)
 	}

@@ -56,24 +56,31 @@ type Runtime struct {
 	manualLLM         *manualllm.Broker
 	onManualLLMChange func()
 	// mcpClients 是出站 MCP 调用的唯一入口，隐私保护器挂在它上面。
-	mcpClients     *mcpclient.Manager
-	observer       *observability.Recorder
-	events         *observability.EventBus
-	alerts         alertTracker
-	traces         *observability.TraceStore
-	networkCapture *observability.CaptureStore
-	artifacts      publicartifacts.Store
-	tracing        *observability.Tracing
-	health         *health.Collector
-	resourceOnce   sync.Once
-	resourceSvc    *resourcelibrary.Service
-	resourceErr    error
-	lifecycleMu    sync.RWMutex
-	commandCtx     context.Context
-	commandCancel  context.CancelFunc
-	closing        bool
-	closeOnce      sync.Once
-	closeErr       error
+	mcpClients *mcpclient.Manager
+	observer   *observability.Recorder
+	events     *observability.EventBus
+	alerts     alertTracker
+	traces     *observability.TraceStore
+	// spillCleanupDone 关闭在外挂文件清理 goroutine 退出后关闭。
+	// goroutine 本身绑在 commandCtx 上（Close 会取消它），这里保存 done
+	// 通道只是让 Close 能等它真正退出，而不是留一个尾巴 goroutine。
+	// sync.Once 只防重复拉起（见 startSpillCleanup），不防重复等待：
+	// Close 内部已有 closeOnce，等待也只会执行一次。
+	spillCleanupDone <-chan struct{}
+	spillCleanupOnce sync.Once
+	networkCapture   *observability.CaptureStore
+	artifacts        publicartifacts.Store
+	tracing          *observability.Tracing
+	health           *health.Collector
+	resourceOnce     sync.Once
+	resourceSvc      *resourcelibrary.Service
+	resourceErr      error
+	lifecycleMu      sync.RWMutex
+	commandCtx       context.Context
+	commandCancel    context.CancelFunc
+	closing          bool
+	closeOnce        sync.Once
+	closeErr         error
 }
 
 func NewRuntime(cfg config.Config) (*Runtime, error) {
@@ -176,6 +183,9 @@ func NewRuntime(cfg config.Config) (*Runtime, error) {
 		BufferSize:    cfg.TraceBufferSize,
 		FlushInterval: time.Duration(cfg.TraceFlushMS) * time.Millisecond,
 		MaxRecords:    cfg.TraceMaxRecords,
+		// Config 與 TraceOptions 同為 *bool 零值語義（nil=開啟）：直接透傳，
+		// 直接構造 Config 未設置時也開啟，顯式 &false 才關閉。
+		CommandRedactEnabled: cfg.TraceCommandRedactEnabled,
 	})
 	if err != nil {
 		_ = runtime.Close()
@@ -216,7 +226,32 @@ func NewRuntime(cfg config.Config) (*Runtime, error) {
 		runtime.manualLLM = manualllm.NewBrokerWithOptions(runtime.manualLLMOptions())
 	}
 	runtime.installPrivacyProtector()
+	// 命令输出外挂文件清理：启动时先同步清一次（与 TraceStore 启动即
+	// cleanupExpired 的节奏一致），随后每 6 小时复查。
+	// 整个 Runtime 生命周期只在这里拉起一次，ticker 绑在 commandCtx 上，
+	// Close 取消该 context 后自动退出；见 startSpillCleanup。
+	runtime.startSpillCleanup()
 	return runtime, nil
+}
+
+// startSpillCleanup 拉起命令输出外挂文件的周期清理。启动时同步清一次，
+// 再以 6 小时节奏复查。sync.Once 保证同一个 Runtime 只起一个 goroutine。
+// retention<=0（永久保留不清理）时不做启动清理、也不起 ticker。
+// dir 取 <AgentDockHome>/tmp，与 attachSpilledOutput 的写入目录一致。
+func (r *Runtime) startSpillCleanup() {
+	if r == nil || r.cfg.OutputSpillRetentionDays <= 0 {
+		return
+	}
+	r.spillCleanupOnce.Do(func() {
+		dir := filepath.Join(r.cfg.AgentDockHome, "tmp")
+		retention := r.cfg.OutputSpillRetentionDays
+		if _, _, err := observability.CleanupExpiredSpillOutputs(dir, retention); err != nil {
+			slog.Warn("spilled command output cleanup failed", "dir", dir, "retention_days", retention, "error", err)
+		}
+		// commandCtx 在 NewRuntime 里创建、Close 里取消，正是 Runtime 的
+		// 生命周期 context——不用另造 stop 通道，goroutine 随它一起退出。
+		r.spillCleanupDone = observability.RunSpillCleanupLoop(r.commandCtx, dir, retention, observability.SpillCleanupInterval)
+	})
 }
 
 // installPrivacyProtector 把 broker 的出站参数保护器挂到 MCP 管理器上。隐私未
@@ -321,6 +356,13 @@ func (r *Runtime) Close() error {
 		}
 		if commandCancel != nil {
 			commandCancel()
+		}
+		// 外挂文件清理 goroutine 绑在 commandCtx 上，取消后在下一 tick
+		// 前退出。等待它是为了让 Close 返回后没有残留后台任务重试写
+		// 已删除目录里的文件；等待本身没有超时风险（循环只做一次目录
+		// 扫描后立刻检查 ctx.Done，删除是单次 syscall 级别）。
+		if r.spillCleanupDone != nil {
+			<-r.spillCleanupDone
 		}
 		r.manualLLMMu.Lock()
 		manualBroker := r.manualLLM

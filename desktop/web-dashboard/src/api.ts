@@ -685,6 +685,61 @@ export type AppConfig = {
 export type ConfigUpdateResult = { ok: boolean; source: string; updated: number; hint: string };
 export type ConfigRestartResult = { ok: boolean; source: string; message: string };
 
+/** tmp 文件柜里一项：字段名与后端契约一致（snake_case），不要在前端改名。 */
+export type TmpFileItem = {
+  name: string;
+  size: number;
+  mod_time: string;
+  /** command-output = 命令溢出外挂（自动过期清理只认这类）；other = 其它文件，只能逐个手动删。 */
+  kind: 'command-output' | 'other';
+};
+
+export type TmpFiles = {
+  ok: boolean;
+  source: string;
+  action: string;
+  files: TmpFileItem[];
+  /** 目录直下普通文件总数（截断前口径）。 */
+  total_count: number;
+  /** 上述文件总字节。 */
+  total_bytes: number;
+  /** 文件数超过 500 时为 true，只返回最大的前 500 个。 */
+  truncated: boolean;
+};
+
+/** 单文件文本预览：content 上限 64 KiB，truncated 表示源文件更长。 */
+export type TmpFilePreview = {
+  ok: boolean;
+  source: string;
+  action: string;
+  name: string;
+  size: number;
+  mod_time: string;
+  kind: 'command-output' | 'other';
+  content: string;
+  truncated: boolean;
+};
+
+export type TmpFileDeleteResult = {
+  ok: boolean;
+  source: string;
+  action: string;
+  name: string;
+  size: number;
+  kind: 'command-output' | 'other';
+  freed_bytes: number;
+};
+
+export type TmpFileCleanupResult = {
+  ok: boolean;
+  source: string;
+  action: string;
+  deleted: number;
+  freed_bytes: number;
+  retention_days: number;
+  hint?: string;
+};
+
 export type ToolProfilesState = {
   ok: true;
   active_profile: string;
@@ -1198,6 +1253,14 @@ export const api = {
   // quick/named 首次配置可能下载 cloudflared 组件，预算放宽到 150 秒。
   tunnelConfigure: (mode: string, serverURL?: string, tunnelToken?: string) =>
     post<RemoteMutationResult>('/remote/tunnel', { mode, server_url: serverURL, tunnel_token: tunnelToken }, 150_000),
+  // tmp 文件柜：列表 / 预览走 GET，单删走 DELETE ?name=（name 只接受纯文件名），
+  // 过期清理走 POST。删除确认在页面上做，接口本身不做二次确认。
+  tmpFiles: (signal?: AbortSignal) => get<TmpFiles>('/tmp-files', signal),
+  tmpFilePreview: (name: string, signal?: AbortSignal) =>
+    get<TmpFilePreview>(`/tmp-files/preview?name=${encodeURIComponent(name)}`, signal),
+  tmpFileDelete: (name: string) =>
+    del<TmpFileDeleteResult>(`/tmp-files?name=${encodeURIComponent(name)}`),
+  tmpFileCleanupExpired: () => post<TmpFileCleanupResult>('/tmp-files/cleanup-expired', {}),
 };
 
 export type EventKind = 'call' | 'task' | 'artifact' | 'ping';

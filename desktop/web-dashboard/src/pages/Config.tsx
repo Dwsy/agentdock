@@ -6,6 +6,8 @@ import {
 } from 'lucide-react';
 import { api, type AppConfig } from '../api';
 import CodeHighlightSettings from '../components/CodeHighlightSettings';
+import TraceListSettings from '../components/TraceListSettings';
+import TmpFilesSettings from '../components/TmpFilesSettings';
 import Dropdown from '../components/Dropdown';
 import ToolProfiles from '../components/ToolProfiles';
 import { Panel, SectionTitle } from '../ui';
@@ -74,6 +76,8 @@ const OBSERVABILITY_GROUP: FieldGroup = {
     { key: 'AGENTDOCK_TRACE_MODE', label: '调用追踪', kind: 'enum', options: [{ value: 'disk', label: '磁盘' }, { value: 'memory', label: '内存' }, { value: 'off', label: '关闭' }], hint: '磁盘模式额外保存追踪文件。内存模式只保留本次进程的记录。默认使用磁盘，两种模式默认不限记录条数' },
     { key: 'AGENTDOCK_TRACE_RETENTION_DAYS', label: '磁盘追踪保留天数', kind: 'int', min: 0, max: 30, hint: '默认 0，磁盘追踪记录永久保留；也可设置 1–30 天' },
     { key: 'AGENTDOCK_TRACE_ARCHIVE_DAYS', label: '磁盘追踪归档天数', kind: 'int', min: 0, max: 3650, hint: '默认 0，不压缩。设置 N 后，超过 N 天的追踪文件自动用 zstd 最高压缩率转成 .jsonl.zst，仍可在「调用追踪」页查询；必须小于保留天数' },
+    { key: 'AGENTDOCK_TRACE_COMMAND_REDACT_ENABLED', label: '命令预览脱敏', kind: 'bool', hint: '开启（默认）时，调用追踪中命令/stdout/stderr 与错误、diff 预览会遮蔽 password/token 等凭据样值。关闭时这些内容原样展示并落盘到 ~/.agentdock/traces，请谨慎在本机以外使用。' },
+    { key: 'AGENTDOCK_OUTPUT_SPILL_RETENTION_DAYS', label: '命令溢出文件保留天数', kind: 'int', min: 0, max: 365, hint: '默认 7 天；只清理 ~/.agentdock/tmp 下的 command-output-* 外挂文件（命令输出截断时写出的完整输出）。设为 0 表示永久保留、不自动清理，与「磁盘追踪保留天数」的 0 语义一致。范围 0–365 天' },
     { key: 'AGENTDOCK_NETWORK_CAPTURE_ENABLED', label: '网络抓包', kind: 'bool', hint: '抓包记录在内存中按条数保留，Core 重启后清空' },
     { key: 'AGENTDOCK_NETWORK_CAPTURE_MAX', label: '抓包记录上限', kind: 'int', min: 1, max: 2000, hint: '范围 1–2,000 条，达到上限后淘汰最早的记录' },
     { key: 'AGENTDOCK_TASK_ID_REQUIRED', label: '强制任务 ID', kind: 'bool', hint: '默认关闭。开启后除 task_create / task_manage 外，每次工具调用都必须带 task_id，缺失会被拒绝并提示先建任务；模型需先调 task_create 拿到 task_id' },
@@ -233,6 +237,8 @@ export default function ConfigPage() {
         <div className="space-y-4">
           <ToolProfiles />
           <CodeHighlightSettings />
+          <TraceListSettings />
+          <TmpFilesSettings />
         </div>
       )}
       {section === 'runtime' && <RuntimeConfig />}

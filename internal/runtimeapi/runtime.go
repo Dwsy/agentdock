@@ -272,6 +272,25 @@ type PrivacyRuntime interface {
 	RuntimePrivacyClearRecords() (app.Result, error)
 }
 
+// TmpFilesRuntime 是 tmp 文件柜能力：列目录直下普通文件、文本预览、
+// 单删与过期外挂批量清理。独立于 Runtime 主接口：文件柜是控制面运维
+// 动作，旧实现/测试替身明确报「不支持」即可。
+type TmpFilesRuntime interface {
+	RuntimeTmpFiles(context.Context) (app.Result, error)
+	RuntimeTmpFilePreview(name string) (app.Result, error)
+	RuntimeTmpFileDelete(name string) (app.Result, error)
+	RuntimeTmpFileCleanupExpired(context.Context) (app.Result, error)
+}
+
+const (
+	// TmpFilesPath 是文件柜列表（GET）与单删（DELETE ?name=）的共用路由。
+	TmpFilesPath = "/internal/runtime/tmp-files"
+	// TmpFilePreviewPath 是文本预览（GET ?name=）。
+	TmpFilePreviewPath = "/internal/runtime/tmp-files/preview"
+	// TmpFileCleanupExpiredPath 是「删除已过期命令外挂」批量动作（POST）。
+	TmpFileCleanupExpiredPath = "/internal/runtime/tmp-files/cleanup-expired"
+)
+
 const (
 	// PrivacyPath 是隐私总览（GET）与设置更新（POST）的共用路由。
 	PrivacyPath = "/internal/runtime/privacy"

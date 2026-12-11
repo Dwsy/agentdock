@@ -69,6 +69,17 @@ func MethodAllowed(method, path string) bool {
 	if cleanPath == "/internal/runtime/alerts" {
 		return method == http.MethodGet
 	}
+	// tmp 文件柜：列表与预览只读，单删走 DELETE（与 traces 清空同形），
+	// 过期外挂批量清理是 POST 写动作，绝不允许 GET 兜底放行写操作。
+	if cleanPath == TmpFilesPath {
+		return method == http.MethodGet || method == http.MethodDelete
+	}
+	if cleanPath == TmpFilePreviewPath {
+		return method == http.MethodGet
+	}
+	if cleanPath == TmpFileCleanupExpiredPath {
+		return method == http.MethodPost
+	}
 	// 重启只接受 POST，避免走通用的 GET 兜底。
 	if cleanPath == "/internal/runtime/config/restart" {
 		return method == http.MethodPost
@@ -142,6 +153,15 @@ func AllowHeader(path string) string {
 	}
 	if cleanPath == "/internal/runtime/traces" || cleanPath == "/internal/runtime/network" {
 		return "GET, DELETE"
+	}
+	if cleanPath == TmpFilesPath {
+		return "GET, DELETE"
+	}
+	if cleanPath == TmpFilePreviewPath {
+		return "GET"
+	}
+	if cleanPath == TmpFileCleanupExpiredPath {
+		return "POST"
 	}
 	if cleanPath == "/internal/runtime/events" || cleanPath == "/internal/runtime/alerts" {
 		return "GET"
@@ -227,6 +247,42 @@ func Dispatch(ctx context.Context, runtime Runtime, request Request) (map[string
 	taskID, taskSub, isTaskPath := runtimeTaskPath(path)
 	artifactID, artifactSub, isArtifactPath := runtimeArtifactPath(path)
 	switch {
+	case path == TmpFilesPath && method == http.MethodDelete:
+		tmpRuntime, ok := runtime.(TmpFilesRuntime)
+		if !ok {
+			return nil, &app.ToolError{Code: "TMP_FILES_UNSUPPORTED", Message: "runtime does not support the tmp file cabinet", Category: "not_found"}
+		}
+		name := strings.TrimSpace(request.queryValue("name"))
+		if name == "" {
+			return nil, &app.ToolError{Code: "TMP_FILE_NAME_REQUIRED", Message: "tmp file name is required", Category: "validation"}
+		}
+		result, err := tmpRuntime.RuntimeTmpFileDelete(name)
+		return map[string]any(result), err
+	case path == TmpFilePreviewPath:
+		tmpRuntime, ok := runtime.(TmpFilesRuntime)
+		if !ok {
+			return nil, &app.ToolError{Code: "TMP_FILES_UNSUPPORTED", Message: "runtime does not support the tmp file cabinet", Category: "not_found"}
+		}
+		name := strings.TrimSpace(request.queryValue("name"))
+		if name == "" {
+			return nil, &app.ToolError{Code: "TMP_FILE_NAME_REQUIRED", Message: "tmp file name is required", Category: "validation"}
+		}
+		result, err := tmpRuntime.RuntimeTmpFilePreview(name)
+		return map[string]any(result), err
+	case path == TmpFileCleanupExpiredPath:
+		tmpRuntime, ok := runtime.(TmpFilesRuntime)
+		if !ok {
+			return nil, &app.ToolError{Code: "TMP_FILES_UNSUPPORTED", Message: "runtime does not support the tmp file cabinet", Category: "not_found"}
+		}
+		result, err := tmpRuntime.RuntimeTmpFileCleanupExpired(ctx)
+		return map[string]any(result), err
+	case path == TmpFilesPath:
+		tmpRuntime, ok := runtime.(TmpFilesRuntime)
+		if !ok {
+			return nil, &app.ToolError{Code: "TMP_FILES_UNSUPPORTED", Message: "runtime does not support the tmp file cabinet", Category: "not_found"}
+		}
+		result, err := tmpRuntime.RuntimeTmpFiles(ctx)
+		return map[string]any(result), err
 	case path == "/internal/runtime/alerts":
 		if ctxAlerts, ok := runtime.(ContextAlertRuntime); ok {
 			result, err := ctxAlerts.RuntimeAlertsContext(ctx)

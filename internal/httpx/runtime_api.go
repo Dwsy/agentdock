@@ -57,6 +57,11 @@ func registerRuntimeAPI(mux *http.ServeMux, runtime runtimeapi.Runtime, cfg conf
 	mux.HandleFunc(runtimeapi.PrivacyPath+"/", h)
 	mux.HandleFunc("/internal/runtime/remote", h)
 	mux.HandleFunc("/internal/runtime/remote/", h)
+	// tmp 文件柜：与上面所有 runtime 路由共用同一个 runtimeAPIHandler
+	// （回环 + Bearer 鉴权守卫），不开无鉴权旁路。
+	mux.HandleFunc(runtimeapi.TmpFilesPath, h)
+	mux.HandleFunc(runtimeapi.TmpFilePreviewPath, h)
+	mux.HandleFunc(runtimeapi.TmpFileCleanupExpiredPath, h)
 }
 
 func runtimeAPIHandler(runtime runtimeapi.Runtime, cfg config.Config, oauthStore *auth.OAuthStore) http.HandlerFunc {

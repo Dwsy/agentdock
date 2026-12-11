@@ -431,6 +431,7 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
             alerts={alerts}
             onOpenTraces={openTracesForTask}
             onOpenTaskDetail={openTask}
+            onRefresh={() => void load(true)}
           />
         );
       case 'published':

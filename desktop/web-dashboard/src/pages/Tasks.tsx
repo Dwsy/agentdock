@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Circle,
+  CircleAlert,
+  CircleOff,
   FolderGit2,
+  GitBranch,
   Inbox,
   ListChecks,
   ListOrdered,
@@ -11,12 +16,14 @@ import {
   ShieldAlert,
   X,
 } from 'lucide-react';
+import type { DragEvent } from 'react';
 import { api, type Tasks as TasksData, type Alerts as AlertsData, type Task } from '../api';
 import { Badge, Panel, fmt, relTime } from '../ui';
 import { usePersistedState } from '../lib/usePersistedState';
 import Dropdown from '../components/Dropdown';
 import {
   ALL_PROJECTS,
+  UNCLASSIFIED_PROJECT,
   buildProjectGroups,
   classifyStatus,
   normalizeProject,
@@ -57,14 +64,20 @@ function updatedLabel(iso: string): string {
   return `${relTime(iso)} · ${date.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' })}`;
 }
 
-function TaskRow({
+function TaskCard({
   task,
   projectName,
   onOpen,
+  draggable,
+  onDragStart,
+  onDragEnd,
 }: {
   task: Task;
   projectName: string | null;
   onOpen: (task: Task) => void;
+  draggable?: boolean;
+  onDragStart?: (event: DragEvent, task: Task) => void;
+  onDragEnd?: () => void;
 }) {
   const status = classifyStatus(task.status);
   const ui = STATUS_UI[status.kind];
@@ -76,40 +89,90 @@ function TaskRow({
     : total > 0
       ? `步骤 ${done}/${total}`
       : '未拆步骤';
+  const subs = task.subtask_progress;
+  const subLabel = subs && subs.total > 0 ? `子任务 ${subs.completed}/${subs.total}` : null;
+  const isChild = Boolean(task.parent_id);
+
+  function handleClick() {
+    onOpen(task);
+  }
 
   return (
-    <button
-      onClick={() => onOpen(task)}
-      className="group w-full rounded-xl border border-border/60 bg-card/40 p-3 text-left transition-colors hover:bg-card/70 focus-visible:outline-2 focus-visible:outline-offset-2"
+    <div
+      role="button"
+      tabIndex={0}
+      draggable={draggable}
+      onDragStart={draggable && onDragStart ? (event) => onDragStart(event, task) : undefined}
+      onDragEnd={onDragEnd}
+      onClick={handleClick}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          handleClick();
+        }
+      }}
+      className={`group w-full cursor-pointer rounded-xl border border-border/60 bg-card/60 p-3 text-left shadow-sm transition-colors hover:bg-card/80 focus-visible:outline-2 focus-visible:outline-offset-2 ${
+        draggable ? 'cursor-grab active:cursor-grabbing' : ''
+      }`}
     >
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="min-w-0 truncate text-sm font-medium">{task.title}</span>
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+            <span className="min-w-0 truncate text-[13px] font-medium leading-snug" title={task.title}>{task.title}</span>
             <Badge className={ui.badge}>{status.label}</Badge>
+            {isChild && (
+              <span title="子任务" aria-label="子任务" className="inline-flex items-center gap-0.5 rounded bg-muted/30 px-1 py-0.5 text-[10px] text-muted-foreground">
+                <GitBranch size={10} />
+                子
+              </span>
+            )}
           </div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-muted-foreground">
             {projectName && (
               <span className="inline-flex min-w-0 items-center gap-1" title={normalizeProject(task.project)}>
-                <FolderGit2 size={12} className="shrink-0" />
+                <FolderGit2 size={11} className="shrink-0" />
                 <span className="truncate">{projectName}</span>
               </span>
             )}
             <span className="inline-flex min-w-0 items-center gap-1">
-              <ListOrdered size={12} className="shrink-0" />
+              <ListOrdered size={11} className="shrink-0" />
               <span className="truncate">{stepLabel}</span>
             </span>
             {task.phase && <span>阶段 {task.phase}</span>}
           </div>
+          {subLabel && (
+            <div className="mt-1.5 flex items-center gap-2">
+              <GitBranch size={11} className="shrink-0 text-muted-foreground" />
+              <div
+                className="h-1 flex-1 overflow-hidden rounded-full bg-muted/30"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={subs ? Math.round((subs.completed / subs.total) * 100) : 0}
+                aria-label="子任务进度"
+              >
+                <div
+                  className="h-full rounded-full bg-violet-500/70"
+                  style={{ width: `${subs ? Math.round((subs.completed / subs.total) * 100) : 0}%` }}
+                />
+              </div>
+              <span className="text-[11px] text-muted-foreground">{subLabel}</span>
+            </div>
+          )}
           {task.summary && (
-            <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-muted-foreground">{task.summary}</p>
+            <p className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">{task.summary}</p>
+          )}
+          {task.blocker && status.kind === 'blocked' && (
+            <p className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-amber-500/90" title={task.blocker}>
+              阻塞：{task.blocker}
+            </p>
           )}
         </div>
-        <div className="flex shrink-0 flex-col items-end gap-1.5">
-          <span className="whitespace-nowrap text-xs text-muted-foreground" title={fullTime(task.updated_at)}>
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <span className="whitespace-nowrap text-[11px] text-muted-foreground" title={fullTime(task.updated_at)}>
             {updatedLabel(task.updated_at)}
           </span>
-          <ChevronRight size={15} className="text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+          <ChevronRight size={14} className="text-muted-foreground transition-transform group-hover:translate-x-0.5" />
         </div>
       </div>
       {percent !== null && (
@@ -127,28 +190,49 @@ function TaskRow({
           <span className="tabular w-9 text-right text-[11px] text-muted-foreground">{percent}%</span>
         </div>
       )}
-    </button>
+    </div>
   );
 }
+
+type BoardColumn = {
+  kind: TaskStatusKind;
+  label: string;
+  icon: typeof Circle;
+  dotClass: string;
+};
+
+const BOARD_COLUMNS: BoardColumn[] = [
+  { kind: 'active', label: '进行中', icon: Circle, dotClass: 'bg-sky-500' },
+  { kind: 'blocked', label: '阻塞', icon: CircleAlert, dotClass: 'bg-amber-500' },
+  { kind: 'pending', label: '待处理', icon: CircleOff, dotClass: 'bg-violet-500' },
+  { kind: 'completed', label: '已完成', icon: CheckCircle2, dotClass: 'bg-emerald-500' },
+  { kind: 'unknown', label: '其他', icon: Circle, dotClass: 'bg-muted-foreground/60' },
+];
 
 export default function Tasks({
   data,
   alerts,
   onOpenTraces,
   onOpenTaskDetail,
+  onRefresh,
 }: {
   data: TasksData;
   alerts: AlertsData;
   onOpenTraces?: (taskId: string, traceId?: number) => void;
   /** 打开任务详情（应用层的弹窗，追踪页等处复用同一套）。 */
   onOpenTaskDetail?: (taskId: string) => void;
+  /** 看板拖拽完成成功后立即刷新全量（与文件发布页同一套 onRefresh）。 */
+  onRefresh?: () => void;
 }) {
   const [q, setQ] = useState('');
   const [status, setStatus] = usePersistedState<StatusFilter>('tasks-status', 'all');
   const [projectKey, setProjectKey] = usePersistedState<string>('tasks-project-key', ALL_PROJECTS);
-  const [collapsed, setCollapsed] = usePersistedState<Record<string, boolean>>('tasks-collapsed', {});
-  const [doneOpen, setDoneOpen] = usePersistedState<Record<string, boolean>>('tasks-done-open', {});
+  const [doneOpen, setDoneOpen] = usePersistedState<boolean>('tasks-board-done-open', false);
   const [alertsOpen, setAlertsOpen] = useState(false);
+  // 拖拽中的任务（仅本页内存态）与拖拽结果提示：提示是短命的，不必持久化。
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragOverKind, setDragOverKind] = useState<TaskStatusKind | null>(null);
+  const [boardHint, setBoardHint] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
 
   // 详情弹窗统一放在应用层：这里点开任务与追踪页点开是同一个弹窗。
   const openDetail = useCallback((task: Task) => {
@@ -189,11 +273,13 @@ export default function Tasks({
   const serverSearch = needle !== '' && remote?.key === needle;
   const groups = useMemo(() => buildProjectGroups(data.tasks), [data.tasks]);
   const searchGroups = useMemo(() => buildProjectGroups(remote?.tasks ?? []), [remote]);
+  // 看板模式下 status 分段只做“滚到对应列 + 展开已完成列”的快捷定位，
+  // 不再裁剪数据：scope 始终按 'all' 算，分列渲染看板，计数口径不变。
   const scope = useMemo(
     () => (serverSearch
-      ? scopeTasks(searchGroups, { projectKey, query: '', status })
-      : scopeTasks(groups, { projectKey, query: q, status })),
-    [serverSearch, searchGroups, groups, projectKey, q, status],
+      ? scopeTasks(searchGroups, { projectKey, query: '', status: 'all' })
+      : scopeTasks(groups, { projectKey, query: q, status: 'all' })),
+    [serverSearch, searchGroups, groups, projectKey, q],
   );
   const activeAlerts = alerts.alerts.filter((alert) => alert.active);
   const selectedGroup = groups.find((group) => group.key === projectKey) ?? null;
@@ -209,7 +295,6 @@ export default function Tasks({
 
   const selectProject = (key: string) => {
     setProjectKey(key);
-    if (key !== ALL_PROJECTS) setCollapsed((prev) => ({ ...prev, [key]: false }));
   };
 
   const clearFilters = () => {
@@ -231,10 +316,100 @@ export default function Tasks({
       : []),
   ];
   const countFor = (kind: StatusFilter) => (kind === 'all' ? scope.statusCounts.total : scope.statusCounts[kind]);
-  const visibleLabel = scope.visible.length === scope.searched.length
-    ? `${fmt.format(scope.searched.length)} 条`
-    : `${fmt.format(scope.visible.length)} / ${fmt.format(scope.searched.length)} 条`;
+  const visibleLabel = `${fmt.format(scope.searched.length)} 条（看板列）`;
   const searchCapped = serverSearch && remote ? remote.matched > remote.tasks.length : false;
+
+  // 看板列数据：已选中的项目/搜索范围已收敛进 scope，按状态分列即可；
+  // 状态分段筛选（status）只保留已完成列的展开提示，不再裁列数据，
+  // 避免点顶部「已完成」把其他列清空、看板失去拖拽目标列。
+  const boardTasks = scope.searched;
+  const columnTasks = useCallback((kind: TaskStatusKind) => {
+    return boardTasks.filter((task) => classifyStatus(task.status).kind === kind);
+  }, [boardTasks]);
+  const scrollToColumn = useCallback((kind: TaskStatusKind) => {
+    const el = document.querySelector<HTMLElement>(`[data-board-column="${kind}"]`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'start' });
+  }, []);
+  // 顶部状态分段点击：定位到对应列（已完成自动展开），不裁剪看板数据。
+  const selectSegment = useCallback((kind: StatusFilter) => {
+    setStatus(kind);
+    if (kind === 'completed') setDoneOpen(true);
+    const target: TaskStatusKind | null =
+      kind === 'active' || kind === 'blocked' || kind === 'pending' || kind === 'completed' || kind === 'unknown'
+        ? kind
+        : null;
+    if (target) requestAnimationFrame(() => scrollToColumn(target));
+  }, [scrollToColumn]);
+  const visibleColumns = BOARD_COLUMNS.filter((column) => {
+    if (column.kind === 'pending') return scope.statusCounts.pending > 0 || status === 'pending';
+    if (column.kind === 'unknown') return scope.statusCounts.unknown > 0 || status === 'unknown';
+    return true;
+  });
+
+  const canCompleteByDrag = useCallback((task: Task) => {
+    const kind = classifyStatus(task.status).kind;
+    return kind === 'active' || kind === 'blocked' || kind === 'pending';
+  }, []);
+
+  const onCardDragStart = useCallback((event: DragEvent, task: Task) => {
+    if (!canCompleteByDrag(task)) {
+      event.preventDefault();
+      return;
+    }
+    setDraggingId(task.id);
+    setBoardHint(null);
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', task.id);
+    try {
+      event.dataTransfer.setDragImage(event.currentTarget as HTMLElement, 16, 16);
+    } catch {
+      // 部分浏览器对自定义拖影有限制，失败不影响拖拽本身。
+    }
+  }, [canCompleteByDrag]);
+
+  const onCardDragEnd = useCallback(() => {
+    setDraggingId(null);
+    setDragOverKind(null);
+  }, []);
+
+  const onColumnDragOver = useCallback((event: DragEvent, kind: TaskStatusKind) => {
+    if (!draggingId) return;
+    // 只有已完成列是合法落点；其余列拒绝放置，拖过去看板不给反馈更明确。
+    if (kind !== 'completed') return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    if (dragOverKind !== kind) setDragOverKind(kind);
+  }, [draggingId, dragOverKind]);
+
+  const onColumnDragLeave = useCallback((kind: TaskStatusKind) => {
+    setDragOverKind((prev) => (prev === kind ? null : prev));
+  }, []);
+
+  const onColumnDrop = useCallback(async (event: DragEvent, kind: TaskStatusKind) => {
+    event.preventDefault();
+    setDragOverKind(null);
+    const taskId = draggingId ?? event.dataTransfer.getData('text/plain');
+    setDraggingId(null);
+    if (!taskId || kind !== 'completed') return;
+    const task = boardTasks.find((item) => item.id === taskId);
+    if (!task || !canCompleteByDrag(task)) return;
+    // 乐观提示先行，失败按后端原话回弹说明（未评审/步骤未完都会明确拒绝）。
+    setBoardHint({ kind: 'info', text: `正在完成「${task.title}」…` });
+    try {
+      await api.taskComplete(taskId);
+      setBoardHint({ kind: 'ok', text: `已完成「${task.title}」` });
+      onRefresh?.();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '完成失败';
+      // 409 多为 final_review 未通过：卡片回原列，并把后端口径说清，不静默吞。
+      setBoardHint({
+        kind: 'error',
+        text: message.includes('final_review')
+          ? `「${task.title}」需先通过评审才能完成，请打开详情页走 final_review。`
+          : `完成「${task.title}」失败：${message}`,
+      });
+    }
+  }, [boardTasks, canCompleteByDrag, draggingId, onRefresh]);
 
   return (
     <>
@@ -247,7 +422,7 @@ export default function Tasks({
             return (
               <button
                 key={segment.kind}
-                onClick={() => setStatus(segment.kind)}
+                onClick={() => selectSegment(segment.kind)}
                 aria-pressed={selected}
                 className={`u-press flex min-w-[86px] flex-1 flex-col items-start rounded-xl px-3 py-2 text-left transition-colors ${
                   selected ? 'glass-chosen text-foreground' : 'text-muted-foreground hover:bg-card/50 hover:text-foreground'
@@ -409,87 +584,119 @@ export default function Tasks({
             </div>
           </div>
 
+          {boardHint && (
+            <div
+              role="status"
+              className={`rounded-lg border px-3 py-2 text-xs ${
+                boardHint.kind === 'error'
+                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                  : boardHint.kind === 'ok'
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                    : 'border-border/60 bg-card/50 text-muted-foreground'
+              }`}
+            >
+              {boardHint.text}
+            </div>
+          )}
+
           <div className="space-y-3">
-            {scope.groups.map(({ group, tasks }) => {
-              const isCollapsed = showProjectName && collapsed[group.key] === true;
-              const openTasks = tasks.filter((task) => classifyStatus(task.status).kind !== 'completed');
-              const doneTasks = tasks.filter((task) => classifyStatus(task.status).kind === 'completed');
-              const isDoneOpen = doneOpen[group.key] ?? (status === 'completed');
+            {(() => {
+              const anyColumnHasTasks = visibleColumns.some((column) => columnTasks(column.kind).length > 0);
+              if (!anyColumnHasTasks) {
+                return (
+                  <Panel className="p-10 text-center">
+                    <AlertTriangle size={24} className="mx-auto text-muted-foreground" />
+                    <p className="mt-3 text-sm font-medium">没有匹配的任务</p>
+                    <p className="mt-1 text-xs text-muted-foreground">当前项目、搜索与状态条件下没有结果。</p>
+                    <button
+                      onClick={clearFilters}
+                      className="u-press glass-control mt-4 rounded-lg px-3 py-1.5 text-xs text-foreground"
+                    >
+                      清除搜索与筛选
+                    </button>
+                  </Panel>
+                );
+              }
               return (
-                <Panel key={group.key || 'unclassified'} className="overflow-hidden">
-                  {showProjectName && <button
-                    onClick={() => setCollapsed((prev) => ({ ...prev, [group.key]: !isCollapsed }))}
-                    aria-expanded={!isCollapsed}
-                    className="u-press flex w-full items-center gap-2 px-4 py-3 text-left"
-                  >
-                    <ChevronDown
-                      size={15}
-                      className={`shrink-0 text-muted-foreground transition-transform ${isCollapsed ? '-rotate-90' : ''}`}
-                    />
-                    <span className="text-sm font-medium" title={group.full || '未分类'}>{group.name}</span>
-                    {group.unclassified && (
-                      <span className="rounded bg-muted/20 px-1.5 py-0.5 text-[10px] text-muted-foreground">未填 project</span>
-                    )}
-                    <span className="ml-auto shrink-0 text-xs text-muted-foreground">
-                      {tasks.length === group.counts.total ? `${tasks.length} 条` : `${tasks.length} / ${group.counts.total} 条`}
-                    </span>
-                  </button>}
-                  {!isCollapsed && (
-                    <div className={`space-y-2 p-2.5 ${showProjectName ? 'border-t border-border/40' : ''}`}>
-                      {openTasks.map((task) => (
-                        <TaskRow
-                          key={task.id}
-                          task={task}
-                          projectName={showProjectName ? projectBasename(group.full) : null}
-                          onOpen={openDetail}
-                        />
-                      ))}
-                      {doneTasks.length > 0 && (
-                        <div className={openTasks.length > 0 ? 'pt-1' : ''}>
-                          <button
-                            onClick={() => setDoneOpen((prev) => ({ ...prev, [group.key]: !isDoneOpen }))}
-                            aria-expanded={isDoneOpen}
-                            className="u-press flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-card/50 hover:text-foreground"
-                          >
-                            <ChevronDown
-                              size={14}
-                              className={`shrink-0 transition-transform ${isDoneOpen ? '' : '-rotate-90'}`}
-                            />
-                            <span>已完成 {doneTasks.length}</span>
-                            <span className="ml-auto text-[11px]">{isDoneOpen ? '收起' : '展开'}</span>
-                          </button>
-                          {isDoneOpen && (
-                            <div className="mt-2 space-y-2">
-                              {doneTasks.map((task) => (
-                                <TaskRow
-                                  key={task.id}
-                                  task={task}
-                                  projectName={showProjectName ? projectBasename(group.full) : null}
-                                  onOpen={openDetail}
-                                />
-                              ))}
-                            </div>
+                <div className="scrollbar-thin flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1 lg:snap-none">
+                  {visibleColumns.map((column) => {
+                    const tasks = columnTasks(column.kind);
+                    const Icon = column.icon;
+                    const isCompletedColumn = column.kind === 'completed';
+                    const isDropTarget = dragOverKind === column.kind;
+                    const isCollapsedDone = isCompletedColumn && !doneOpen;
+                    return (
+                      <section
+                        key={column.kind}
+                        data-board-column={column.kind}
+                        aria-label={`${column.label}列`}
+                        onDragOver={(event) => onColumnDragOver(event, column.kind)}
+                        onDragLeave={() => onColumnDragLeave(column.kind)}
+                        onDrop={(event) => void onColumnDrop(event, column.kind)}
+                        className={`flex w-[300px] shrink-0 snap-start flex-col rounded-2xl border transition-colors sm:w-[320px] lg:w-auto lg:min-w-0 lg:flex-1 ${
+                          isDropTarget
+                            ? 'border-emerald-500/60 bg-emerald-500/5'
+                            : 'border-border/60 bg-card/30'
+                        }`}
+                      >
+                        <header className="flex items-center gap-2 px-3 pb-2 pt-3">
+                          <span className={`h-2 w-2 shrink-0 rounded-full ${column.dotClass}`} />
+                          <Icon size={14} className="shrink-0 text-muted-foreground" />
+                          <h3 className="text-[13px] font-semibold">{column.label}</h3>
+                          <span className="tabular ml-auto text-[11px] text-muted-foreground">{fmt.format(tasks.length)}</span>
+                          {isCompletedColumn && (
+                            <button
+                              onClick={() => setDoneOpen((value) => !value)}
+                              aria-expanded={!isCollapsedDone}
+                              aria-label={isCollapsedDone ? '展开已完成列' : '收起已完成列'}
+                              className="u-press shrink-0 rounded-md p-1 text-muted-foreground hover:bg-card/60 hover:text-foreground"
+                            >
+                              <ChevronDown size={14} className={`transition-transform ${isCollapsedDone ? '-rotate-90' : ''}`} />
+                            </button>
                           )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </Panel>
+                        </header>
+                        {isCompletedColumn && (
+                          <p className="px-3 pb-2 text-[11px] leading-relaxed text-muted-foreground">
+                            拖卡片到这里尝试完成；未通过评审的任务会被拒绝，请打开详情走评审。
+                          </p>
+                        )}
+                        {isCollapsedDone ? (
+                          <button
+                            onClick={() => setDoneOpen(true)}
+                            className="u-press mx-2 mb-3 rounded-lg border border-dashed border-border/70 px-3 py-2 text-left text-xs text-muted-foreground hover:bg-card/50 hover:text-foreground"
+                          >
+                            已完成 {tasks.length} 条，点击展开
+                          </button>
+                        ) : (
+                          <div
+                            className={`scrollbar-thin flex-1 space-y-2 overflow-y-auto px-2 pb-2 ${
+                              tasks.length === 0 ? '' : 'max-h-[calc(100dvh-22rem)]'
+                            }`}
+                          >
+                            {tasks.length === 0 && (
+                              <p className="rounded-lg border border-dashed border-border/60 px-3 py-6 text-center text-[11px] text-muted-foreground">
+                                暂无任务
+                              </p>
+                            )}
+                            {tasks.map((task) => (
+                              <TaskCard
+                                key={task.id}
+                                task={task}
+                                projectName={showProjectName ? projectBasename(normalizeProject(task.project) || UNCLASSIFIED_PROJECT) : null}
+                                onOpen={openDetail}
+                                draggable={canCompleteByDrag(task)}
+                                onDragStart={onCardDragStart}
+                                onDragEnd={onCardDragEnd}
+                              />
+                            ))}
+                          </div>
+                        )}
+                      </section>
+                    );
+                  })}
+                </div>
               );
-            })}
-            {scope.groups.length === 0 && (
-              <Panel className="p-10 text-center">
-                <AlertTriangle size={24} className="mx-auto text-muted-foreground" />
-                <p className="mt-3 text-sm font-medium">没有匹配的任务</p>
-                <p className="mt-1 text-xs text-muted-foreground">当前项目、搜索与状态条件下没有结果。</p>
-                <button
-                  onClick={clearFilters}
-                  className="u-press glass-control mt-4 rounded-lg px-3 py-1.5 text-xs text-foreground"
-                >
-                  清除搜索与筛选
-                </button>
-              </Panel>
-            )}
+            })()}
           </div>
         </div>
       </div>

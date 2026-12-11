@@ -190,6 +190,15 @@ export type Alerts = {
 
 export type TaskStepRef = { id: string; title: string; status: string };
 
+/** 直接子任务进度（只数直接儿子，与后端 SubtaskProgress 同口径）。 */
+export type SubtaskProgress = {
+  total: number;
+  completed: number;
+  active: number;
+  blocked: number;
+  has_subtasks: boolean;
+};
+
 export type Task = {
   id: string;
   title: string;
@@ -200,6 +209,10 @@ export type Task = {
   // 后端列表项按任务自身字段裁剪，以下字段可能缺省（omitempty）。
   project?: string;
   device?: string;
+  /** 父任务 ID；根任务不出现。看板卡片据此显示子任务徽标。 */
+  parent_id?: string;
+  /** 直接子任务进度；无子任务时不出现（后端只在 total>0 时下发）。 */
+  subtask_progress?: SubtaskProgress;
   blocker?: string;
   current_step?: TaskStepRef;
   created_at: string;
@@ -1122,6 +1135,9 @@ export const api = {
   },
   taskDetail: (id: string) => get<TaskDetail>(`/tasks/${encodeURIComponent(id)}`),
   taskActivity: (id: string) => get<TaskActivity>(`/tasks/${encodeURIComponent(id)}/activity`),
+  // 看板拖拽完成：后端只允许 complete（且要求先 final_review=pass），
+  // 其余迁移（block/resume）仍归 task_manage 工具，控制面板不另开写链路。
+  taskComplete: (id: string) => post<{ ok: boolean; task_id: string; task: unknown }>(`/tasks/${encodeURIComponent(id)}/actions`, { action: 'complete' }),
   traces: (options: TraceQueryOptions = {}, signal?: AbortSignal) => {
     const params = new URLSearchParams({ limit: String(options.limit ?? 80), view: options.view ?? 'summary' });
     if (options.beforeId !== undefined) params.set('before_id', String(options.beforeId));

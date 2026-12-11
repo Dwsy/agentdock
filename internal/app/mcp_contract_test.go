@@ -28,15 +28,16 @@ func TestCanonicalToolDefinitionsMatchSharedContract(t *testing.T) {
 		if toolAcceptsTaskID(name) {
 			wantInput = withTaskIDInputSchema(wantInput, config.Config{})
 		}
-		actualInput, actualOutput := definition.InputSchema, definition.OutputSchema
-		if !reflect.DeepEqual(actualInput, wantInput) {
-			t.Fatalf("%s input schema drifted from shared contract", name)
-		}
 		var wantOutput map[string]any
 		if name == mcpcontract.ToolAgentDockContext {
 			wantOutput = mcpcontract.LocalAgentDockContextOutputSchema()
 		} else {
 			wantOutput, _ = mcpcontract.OutputSchema(name)
+		}
+		wantInput, wantOutput = canonicalProtocolSchemas(name, wantInput, wantOutput)
+		actualInput, actualOutput := definition.InputSchema, definition.OutputSchema
+		if !reflect.DeepEqual(actualInput, wantInput) {
+			t.Fatalf("%s input schema drifted from shared contract", name)
 		}
 		if !reflect.DeepEqual(actualOutput, wantOutput) {
 			t.Fatalf("%s output schema drifted from shared contract", name)

@@ -127,13 +127,6 @@ func newWorkflowTemplateNexusTestServer(t *testing.T) *httptest.Server {
 		templates[key(template.ID, template.Version)] = template
 		write(w, map[string]any{"ok": true, "template": template, "template_summary": compactTemplateSummary(template)})
 	})
-	mux.HandleFunc("/v1/workflow-templates/vector-index", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			return
-		}
-		write(w, map[string]any{"ok": true, "available": false, "vector_index_status": "missing"})
-	})
 	mux.HandleFunc("/v1/workflow-templates/match", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Goal, Device, Type string }
 		_ = json.NewDecoder(r.Body).Decode(&req)

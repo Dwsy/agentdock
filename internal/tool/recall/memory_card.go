@@ -113,7 +113,7 @@ func (svc *Service) memoryCardWrite(ctx context.Context, request WriteRequest) (
 	result["card"] = memoryCardResult(card)
 	result["path"] = p
 	result["status"] = card.Status
-	result["index_policy"] = "recall service should rebuild search and embedding indexes after card writes when supported"
+	result["index_policy"] = "recall service should rebuild lexical search indexes after card writes when supported"
 	return result, nil
 }
 

@@ -153,13 +153,7 @@ func (svc *Service) memoryDelete(ctx context.Context, request WriteRequest) (Res
 	return svc.request(ctx, http.MethodDelete, endpoint, nil)
 }
 
-const recallEmbeddingReindexTimeout = 180 * time.Second
-
 func recallRequestTimeout(endpoint string) time.Duration {
-	if endpoint == "/v1/embeddings/reindex" {
-		// BGE-M3 全量重建会随卡片数量和文本长度增长，使用与 NexusDock 服务端一致的长操作窗口。
-		return recallEmbeddingReindexTimeout
-	}
 	return time.Duration(config.RecallTimeoutMS) * time.Millisecond
 }
 

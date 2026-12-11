@@ -26,7 +26,7 @@ var outputContractCoverageInventory = map[string]outputContractCoverageEntry{
 	"session_act":              {Variants: []string{"kill_all"}},
 	"task_create":              {Variants: []string{"success"}},
 	"task_manage":              {Variants: []string{"list"}},
-	"workflow_template_manage": {Variants: []string{"match", "vector_index"}},
+	"workflow_template_manage": {Variants: []string{"match"}},
 	"skill_manage":             {Variants: []string{"install", "remove", "env_set", "env_unset", "env_list"}},
 	"plugin_manage":            {Variants: []string{"inspect", "validate", "install", "update", "enable", "disable", "remove"}},
 	"mcp_manage":               {Variants: []string{"list", "add", "update"}},

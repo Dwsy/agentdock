@@ -2,7 +2,6 @@ package recall
 
 import (
 	"context"
-	"net/http"
 	"net/url"
 	pathpkg "path"
 	"strings"
@@ -182,29 +181,6 @@ func (svc *Service) Maintain(ctx context.Context, request MaintainRequest) (Resu
 		}
 		decorateRecallResult(result)
 		result["recall_action"] = "lint"
-		return result, nil
-	case "embedding_status", "embeddings_status":
-		result, err := svc.request(ctx, http.MethodGet, "/v1/embeddings/status", nil)
-		if err != nil {
-			return nil, err
-		}
-		decorateRecallResult(result)
-		result["recall_action"] = "embedding_status"
-		return result, nil
-	case "reindex", "reindex_cards":
-		payload := map[string]any{}
-		if prefix != "" {
-			payload["prefix"] = prefix
-		}
-		if action == "reindex_cards" && payload["prefix"] == nil {
-			payload["prefix"] = recallCardsPrefix
-		}
-		result, err := svc.request(ctx, http.MethodPost, "/v1/embeddings/reindex", payload)
-		if err != nil {
-			return nil, err
-		}
-		decorateRecallResult(result)
-		result["recall_action"] = action
 		return result, nil
 	default:
 		return nil, toolErrorDetails("INVALID_RECALL_ACTION", "unsupported recall_maintain action", "validation", map[string]any{"action": action})

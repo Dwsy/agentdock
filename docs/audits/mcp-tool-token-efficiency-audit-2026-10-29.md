@@ -1,6 +1,6 @@
 # AgentDock MCP Tool Token Efficiency Audit
 
-> 注：Browser 与 ACP/Coding Agent 能力已于 2026-12-10 移除，以下历史记录仅供参考。
+> 注：Browser 与 ACP/Coding Agent 能力已于 2026-12-10 移除；向量搜索（Recall/Workflow 语义增强）亦已移除。以下历史记录仅供参考。
 
 - **项目目录：** `~/Dev/AI/agentdock`
 - **审计日期：** 2026-10-29

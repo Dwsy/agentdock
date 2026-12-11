@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/uvwt/agentdock/internal/config"
 )
@@ -157,39 +156,6 @@ func TestRecallWriteRejectsRemovedNoteTarget(t *testing.T) {
 	}
 }
 
-func TestRecallMaintainReindexCardsUsesCanonicalPrefix(t *testing.T) {
-	var gotPrefix string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/v1/embeddings/reindex" {
-			http.NotFound(w, r)
-			return
-		}
-		var payload map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-			t.Fatal(err)
-		}
-		gotPrefix, _ = payload["prefix"].(string)
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "count": 1})
-	}))
-	defer server.Close()
-
-	cfg := config.Config{
-		AgentDockDefaultDir: t.TempDir(), AgentDockHome: filepath.Join(t.TempDir(), ".agentdock"),
-		NexusEndpoint: server.URL, NexusDeviceToken: "test-device-token",
-	}
-	if err := cfg.Normalize(); err != nil {
-		t.Fatal(err)
-	}
-	rt := New(func() config.Config { return cfg })
-
-	if _, err := rt.maintainTest(context.Background(), map[string]any{"action": "reindex_cards"}); err != nil {
-		t.Fatal(err)
-	}
-	if gotPrefix != "recall/managed/cards" {
-		t.Fatalf("unexpected reindex prefix %q", gotPrefix)
-	}
-}
-
 func TestRecallSearchCardsUsesCanonicalPrefix(t *testing.T) {
 	var gotPrefix string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -220,15 +186,5 @@ func TestRecallSearchCardsUsesCanonicalPrefix(t *testing.T) {
 	}
 	if gotPrefix != "recall/managed/cards" {
 		t.Fatalf("unexpected card search prefix %q", gotPrefix)
-	}
-}
-
-func TestRecallRequestTimeoutUsesLongWindowForEmbeddingReindex(t *testing.T) {
-	if got := recallRequestTimeout("/v1/embeddings/reindex"); got != 180*time.Second {
-		t.Fatalf("unexpected embedding reindex timeout %s", got)
-	}
-	defaultTimeout := time.Duration(config.RecallTimeoutMS) * time.Millisecond
-	if got := recallRequestTimeout("/v1/recall/search"); got != defaultTimeout {
-		t.Fatalf("unexpected default recall timeout %s", got)
 	}
 }

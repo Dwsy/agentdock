@@ -271,7 +271,7 @@ func TestTaskManageSchemaExposesLifecycleActions(t *testing.T) {
 	}
 
 	templateProps := schemaProperties(t, "workflow_template_manage")
-	assertSameStrings(t, enumStrings(t, templateProps["action"]), []string{"publish", "retire", "list", "get", "get_many", "match", "vector_index"})
+	assertSameStrings(t, enumStrings(t, templateProps["action"]), []string{"publish", "retire", "list", "get", "get_many", "match"})
 	for _, name := range []string{"template", "template_id", "template_ids", "template_version", "template_status", "allow_long_template", "long_template_reason", "goal", "device", "type"} {
 		if _, ok := templateProps[name]; !ok {
 			t.Fatalf("workflow_template_manage input schema missing %q", name)
@@ -356,7 +356,7 @@ func TestRecallModelChoiceFieldsUseEnums(t *testing.T) {
 	}
 
 	maintainProps := schemaProperties(t, "recall_maintain")
-	for _, want := range []string{"list", "lint", "embedding_status", "reindex", "reindex_cards"} {
+	for _, want := range []string{"list", "lint"} {
 		if !containsString(enumStrings(t, maintainProps["action"]), want) {
 			t.Fatalf("recall_maintain action enum missing %s: %#v", want, maintainProps["action"])
 		}

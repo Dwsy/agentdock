@@ -29,6 +29,11 @@ const (
 
 var ErrTaskNotFound = errors.New("task not found")
 
+// ErrParentTaskCompleted 表示父任务已完成完成态，不再接受新子任务。
+// 已完成任务不可变（requireMutable），挂在它下面的子任务会变成无法更新进度的孤儿进度，
+// 所以在创建时直接拒绝，而不是让子任务静默变成事实上的根任务。
+var ErrParentTaskCompleted = errors.New("parent task is completed")
+
 type Phase string
 
 const (
@@ -76,10 +81,14 @@ type Event struct {
 }
 
 type Task struct {
-	SchemaVersion   int                 `json:"schema_version"`
-	ID              string              `json:"id"`
-	Title           string              `json:"title"`
-	Goal            string              `json:"goal"`
+	SchemaVersion int    `json:"schema_version"`
+	ID            string `json:"id"`
+	Title         string `json:"title"`
+	Goal          string `json:"goal"`
+	// ParentID 是父任务 ID（单父树，仿 GitHub 子 issue）；空为根任务。
+	// 子任务有独立状态机与完成条件，父任务不因子任务未完成而被门禁，
+	// 仅在列表/摘要里汇总子任务进度；删父任务时子任务的 ParentID 清空变根。
+	ParentID        string              `json:"parent_id,omitempty"`
 	Project         string              `json:"project,omitempty"`
 	Device          string              `json:"device,omitempty"`
 	Status          Status              `json:"status"`

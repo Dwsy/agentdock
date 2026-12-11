@@ -18,16 +18,31 @@ type ListFilter struct {
 	Path   string
 	// Any 是「宽搜索」：关键词、项目路径、索引里的文件路径任一命中即可。
 	// Web 控制台只有一个搜索框，用它；模型侧用 Query / Path 精确控制。
-	Any   string
-	Limit int
+	Any string
+	// ParentID 只保留直接子任务（ParentID 等于它的任务）；空表示不限父任务。
+	// 递归整棵子树不在这里做：进度计数（子任务已完成数/总数）由扫描层
+	// 顺带统计，调用方需要整棵树时自己按 parent_id 组装。
+	ParentID string
+	Limit    int
 }
 
 // ListFilteredContext 返回命中过滤条件的任务，按 UpdatedAt 倒序。
 // matched 是限量前的命中总数：调用方据此区分「就这么多」和「被 limit 截断」。
 func (s *Store) ListFilteredContext(ctx context.Context, filter ListFilter) ([]Task, int, error) {
+	tasks, _, matched, err := s.ListWithProgressContext(ctx, filter)
+	return tasks, matched, err
+}
+
+// ListWithProgressContext 同 ListFilteredContext，并附带每个返回任务的直接子任务进度
+// （key 为任务 ID，只数直接子任务，与 GitHub 子 issue 的「已关闭 X/Y」同口径）。
+// 进度在同一次扫描里顺带统计：扫描时每个任务都先按 parent_id 记一笔，
+// 再走过滤决定是否进结果——过滤命中与否不影响它作为别人的子任务被计数，
+// 否则按状态筛选列表时父任务的进度会被筛掉的子任务少算。
+// 没有子任务的任务在结果里值为零值（Total=0），调用方据此决定是否展示折叠入口。
+func (s *Store) ListWithProgressContext(ctx context.Context, filter ListFilter) ([]Task, map[string]SubtaskProgress, int, error) {
 	release, err := s.acquireStoreLockContext(ctx)
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, 0, err
 	}
 	defer release()
 	limit := filter.Limit
@@ -51,7 +66,7 @@ func (s *Store) ListFilteredContext(ctx context.Context, filter ListFilter) ([]T
 		if lookup != "" {
 			hits, err := s.pathIndex.TasksForPath(lookup)
 			if err != nil {
-				return nil, 0, err
+				return nil, nil, 0, err
 			}
 			indexed = hits
 		}
@@ -60,8 +75,26 @@ func (s *Store) ListFilteredContext(ctx context.Context, filter ListFilter) ([]T
 		_, ok := indexed[taskID]
 		return ok
 	}
+	progresses := make(map[string]SubtaskProgress)
 	var matched []*Task
 	if err := s.scanTasksLocked(ctx, func(task *Task) error {
+		// 先计数再过滤：子任务是否命中当前筛选，不影响它在父任务进度里占一格。
+		if task.ParentID != "" {
+			progress := progresses[task.ParentID]
+			progress.Total++
+			switch task.Status {
+			case StatusCompleted:
+				progress.Completed++
+			case StatusBlocked:
+				progress.Blocked++
+			default:
+				progress.Active++
+			}
+			progresses[task.ParentID] = progress
+		}
+		if filter.ParentID != "" && task.ParentID != filter.ParentID {
+			return nil
+		}
 		if filter.Status != "" && task.Status != filter.Status {
 			return nil
 		}
@@ -79,7 +112,7 @@ func (s *Store) ListFilteredContext(ctx context.Context, filter ListFilter) ([]T
 		matched = append(matched, task)
 		return nil
 	}); err != nil {
-		return nil, 0, err
+		return nil, nil, 0, err
 	}
 	hitCount := len(matched)
 	sort.Slice(matched, func(i, j int) bool { return matched[i].UpdatedAt.After(matched[j].UpdatedAt) })
@@ -90,7 +123,14 @@ func (s *Store) ListFilteredContext(ctx context.Context, filter ListFilter) ([]T
 	for i, task := range matched {
 		tasks[i] = cloneTask(*task)
 	}
-	return tasks, hitCount, nil
+	// 只保留返回任务的进度：父任务不在本页时它的计数无人消费，留在 map 里只占内存。
+	pageProgresses := make(map[string]SubtaskProgress, len(tasks))
+	for _, task := range tasks {
+		if progress, ok := progresses[task.ID]; ok {
+			pageProgresses[task.ID] = progress
+		}
+	}
+	return tasks, pageProgresses, hitCount, nil
 }
 
 // normalizeProjectPath 统一路径/项目定位串：小写、正斜杠、去重复斜杠、去尾部

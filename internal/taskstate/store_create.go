@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 )
 
 func (s *Store) Create(title, goal string, conditionTexts []string, steps []TaskStepInput, sourceTemplates []TemplateReference) (Task, error) {
@@ -47,53 +46,6 @@ func (s *Store) CreateWithContext(title, goal, project, device string, condition
 		}
 	}
 
-	now := time.Now().UTC()
-	taskSteps, err := normalizeTaskSteps(steps, now)
-	if err != nil {
-		return Task{}, err
-	}
-	templateRefs, err := normalizeTemplateReferences(sourceTemplates)
-	if err != nil {
-		return Task{}, err
-	}
-	// 发号必须在 store 锁内：read counter → +1 → 原子回写 → 保存任务文件一气完成，
-	// 锁（内存 sem + .store.lock）串行化并发创建，序号才不会撞号或乱序回退。
-	id, err := s.nextTaskIDLocked()
-	if err != nil {
-		return Task{}, err
-	}
-	phase := PhaseCheck
-	if len(taskSteps) > 0 {
-		phase = taskSteps[0].Phase
-	}
-	task := Task{
-		SchemaVersion:   SchemaVersion,
-		ID:              id,
-		Title:           title,
-		Goal:            goal,
-		Project:         project,
-		Device:          device,
-		Status:          StatusActive,
-		Phase:           phase,
-		Conditions:      make([]Condition, 0, len(conditionTexts)),
-		SourceTemplates: templateRefs,
-		Steps:           taskSteps,
-		Events:          []Event{{Type: "created", Summary: "task created", CreatedAt: now}},
-		CreatedAt:       now,
-		UpdatedAt:       now,
-	}
-	if len(templateRefs) > 0 {
-		ids := make([]string, 0, len(templateRefs))
-		for _, ref := range templateRefs {
-			ids = append(ids, ref.ID+"@"+ref.Version)
-		}
-		appendTaskEvent(&task, Event{Type: "templates_selected", Summary: strings.Join(ids, ", "), CreatedAt: now})
-	}
-	for i, text := range conditionTexts {
-		task.Conditions = append(task.Conditions, Condition{ID: fmt.Sprintf("cond_%02d", i+1), Text: text, CreatedAt: now})
-	}
-	if err := s.saveLocked(task); err != nil {
-		return Task{}, err
-	}
-	return task, nil
+	// 发号与落盘收敛到 createLocked，CreateSubtask 复用同一段尾逻辑，避免两份发号代码漂移。
+	return s.createLocked(title, goal, project, device, "", conditionTexts, steps, sourceTemplates)
 }

@@ -11,12 +11,13 @@ import (
 
 var taskActions = []string{"create", "list", "get", "checkpoint", "block", "resume", "final_review", "complete"}
 
-var workflowTemplateActions = []string{"publish", "retire", "list", "get", "get_many", "match", "vector_index"}
+var workflowTemplateActions = []string{"publish", "retire", "list", "get", "get_many", "match"}
 
 type taskManageInput struct {
 	Action               string
 	Title                string
 	Goal                 string
+	ParentID             string
 	Project              string
 	Device               string
 	CompletionConditions []string
@@ -72,6 +73,7 @@ func normalizeTaskManageRequest(request ManageRequest) taskManageInput {
 		Action:               strings.ToLower(strings.TrimSpace(request.Action)),
 		Title:                request.Title,
 		Goal:                 request.Goal,
+		ParentID:             strings.TrimSpace(request.ParentID),
 		Project:              strings.ToLower(strings.TrimSpace(request.Project)),
 		Device:               strings.TrimSpace(request.Device),
 		CompletionConditions: append([]string(nil), request.CompletionConditions...),
@@ -165,6 +167,16 @@ func (s *Service) Manage(ctx context.Context, request ManageRequest) (Result, er
 	if input.Action != "list" && (input.Query != "" || input.Path != "") {
 		return nil, toolErrorDetails("INVALID_ARGUMENT", "query and path only apply to action=list", "validation", map[string]any{"action": input.Action})
 	}
+	// parent_id 只对 create（挂到父任务）与 list（只看直接子任务）有意义，
+	// 其余动作带了直接报错，和 query/path 的现有规则保持一致。
+	if input.Action != "create" && input.Action != "list" && input.ParentID != "" {
+		return nil, toolErrorDetails("INVALID_ARGUMENT", "parent_id only applies to action=create or action=list", "validation", map[string]any{"action": input.Action})
+	}
+	if input.ParentID != "" {
+		if err := taskstate.ValidateTaskID(input.ParentID); err != nil {
+			return nil, toolErrorDetails("INVALID_ARGUMENT", "invalid parent_id", "validation", map[string]any{"parent_id": input.ParentID})
+		}
+	}
 	var task taskstate.Task
 	var err error
 	switch input.Action {
@@ -199,7 +211,11 @@ func (s *Service) Manage(ctx context.Context, request ManageRequest) (Result, er
 			}
 			sourceTemplates = templateReferences(templates)
 		}
-		task, err = s.tasks.CreateWithContext(input.Title, input.Goal, input.Project, input.Device, conditions, steps, sourceTemplates)
+		if input.ParentID != "" {
+			task, err = s.tasks.CreateSubtask(input.ParentID, input.Title, input.Goal, input.Project, input.Device, conditions, steps, sourceTemplates)
+		} else {
+			task, err = s.tasks.CreateWithContext(input.Title, input.Goal, input.Project, input.Device, conditions, steps, sourceTemplates)
+		}
 		if err != nil {
 			return nil, taskToolError(err)
 		}
@@ -216,15 +232,15 @@ func (s *Service) Manage(ctx context.Context, request ManageRequest) (Result, er
 		if err := validateTaskListFilter(input.Query, input.Path); err != nil {
 			return nil, err
 		}
-		tasks, matched, listErr := s.tasks.ListFilteredContext(ctx, taskstate.ListFilter{
-			Status: status, Query: input.Query, Path: input.Path, Limit: input.Limit,
+		tasks, progresses, matched, listErr := s.tasks.ListWithProgressContext(ctx, taskstate.ListFilter{
+			Status: status, Query: input.Query, Path: input.Path, ParentID: input.ParentID, Limit: input.Limit,
 		})
 		if listErr != nil {
 			return nil, taskToolError(listErr)
 		}
 		items := make([]map[string]any, 0, len(tasks))
 		for _, item := range tasks {
-			items = append(items, compactTaskListItem(item))
+			items = append(items, compactTaskListItem(item, progresses[item.ID]))
 		}
 		return Result{"action": input.Action, "tasks": items, "count": len(items), "matched_count": matched, "state_dir": s.tasks.Root()}, nil
 	case "get":
@@ -232,7 +248,21 @@ func (s *Service) Manage(ctx context.Context, request ManageRequest) (Result, er
 		if err != nil {
 			return nil, taskToolError(err)
 		}
-		return Result{"action": input.Action, "task": task, "state_dir": s.tasks.Root()}, nil
+		result := Result{"action": input.Action, "task": task, "state_dir": s.tasks.Root()}
+		// 详情附直接子任务摘要（只一层，不预取整棵子树）：调用方要孙辈自己再 get。
+		// 子任务列表失败不拖垮详情——拿到父任务本身已是有效结果，附带信息缺失单独上报。
+		children, childErr := s.tasks.Children(ctx, task.ID)
+		if childErr != nil {
+			result["subtasks_error"] = childErr.Error()
+		} else if len(children) > 0 {
+			summaries := make([]map[string]any, 0, len(children))
+			for _, child := range children {
+				summaries = append(summaries, compactTaskListItem(child, taskstate.SubtaskProgress{}))
+			}
+			result["subtasks"] = summaries
+			result["subtask_progress"] = subtaskProgressResult(task, progressesOf(children))
+		}
+		return result, nil
 	case "checkpoint":
 		singleStepMode := strings.TrimSpace(input.StepID) != "" || input.Status != ""
 		batchMode := input.CompletedStepIDsSet || strings.TrimSpace(input.CurrentStepID) != ""

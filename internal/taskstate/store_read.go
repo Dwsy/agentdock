@@ -36,6 +36,13 @@ func (s *Store) Delete(id string) (Task, error) {
 	if err != nil {
 		return Task{}, err
 	}
+	// 删父任务前先把直接子任务解绑变根并落盘：子任务有独立状态机，
+	// 父任务消失后它们继续以根任务身份推进（与 GitHub 删除父 issue 后
+	// 子 issue 保留的行为一致）；孙辈不动，仍挂在各自的父任务下。
+	// 解绑失败则整体报错、不删父文件，避免留下指向已删父任务的悬挂引用。
+	if err := s.detachChildrenLocked(id, time.Now().UTC()); err != nil {
+		return Task{}, err
+	}
 	if err := os.Remove(filepath.Join(s.root, id+".json")); err != nil {
 		return Task{}, fmt.Errorf("delete task %s: %w", id, err)
 	}

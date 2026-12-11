@@ -60,13 +60,13 @@ func (s *Service) RuntimeTaskListContext(ctx context.Context, filter taskstate.L
 	}
 	filter.Status = statusFilter
 	filter.Limit = limit
-	tasks, matched, err := s.tasks.ListFilteredContext(ctx, filter)
+	tasks, progresses, matched, err := s.tasks.ListWithProgressContext(ctx, filter)
 	if err != nil {
 		return nil, taskToolError(err)
 	}
 	items := make([]map[string]any, 0, len(tasks))
 	for _, task := range tasks {
-		item := compactTaskListItem(task)
+		item := compactTaskListItem(task, progresses[task.ID])
 		item["created_at"] = task.CreatedAt
 		item["event_count"] = len(task.Events)
 		if task.CompletedAt != nil {

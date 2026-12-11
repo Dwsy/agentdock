@@ -64,6 +64,9 @@ func compactTaskSummary(task taskstate.Task) map[string]any {
 	if currentStep != nil {
 		summary["current_step"] = currentStep
 	}
+	if task.ParentID != "" {
+		summary["parent_id"] = task.ParentID
+	}
 	if task.Summary != "" {
 		summary["summary"] = truncateString(task.Summary, 240)
 	}
@@ -85,12 +88,20 @@ func compactTaskSummary(task taskstate.Task) map[string]any {
 	return summary
 }
 
-func compactTaskListItem(task taskstate.Task) map[string]any {
+func compactTaskListItem(task taskstate.Task, progress taskstate.SubtaskProgress) map[string]any {
 	summary := compactTaskSummary(task)
 	item := map[string]any{
 		"id": summary["id"], "title": summary["title"], "goal": task.Goal, "status": summary["status"], "phase": summary["phase"],
 		"completed_step_count": summary["completed_step_count"], "step_count": summary["step_count"],
 		"review_status": summary["review_status"], "updated_at": summary["updated_at"],
+	}
+	if task.ParentID != "" {
+		item["parent_id"] = task.ParentID
+	}
+	// 直接子任务进度只在非零时出现：根任务无子任务时不塞一堆 0 字段惹眼，
+	// 调用方用 has_subtasks / subtask_progress 的有无判断要不要画折叠入口。
+	if progress.Total > 0 {
+		item["subtask_progress"] = subtaskProgressResult(task, progress)
 	}
 	// 控制面板按项目分组、按设备搜索，列表项必须带这两个维度；
 	// 它们是任务自身字段，不引入新的派生状态。
@@ -113,6 +124,34 @@ func reviewStatus(task taskstate.Task) string {
 		return "not_started"
 	}
 	return task.FinalReview.Status
+}
+
+// subtaskProgressResult 把直接子任务进度投影为输出形状。
+// total/completed/active/blocked 与 taskstate.SubtaskProgress 同口径，
+// 附 has_subtasks 方便列表页判断是否渲染子任务入口。
+func subtaskProgressResult(task taskstate.Task, progress taskstate.SubtaskProgress) map[string]any {
+	return map[string]any{
+		"total": progress.Total, "completed": progress.Completed, "active": progress.Active, "blocked": progress.Blocked,
+		"has_subtasks": progress.Total > 0,
+	}
+}
+
+// progressesOf 从已加载的直接子任务列表汇总进度（get 详情专用，计数口径与
+// 列表扫描一致：只数直接儿子，状态三值与 SubtaskProgress 对齐）。
+func progressesOf(children []taskstate.Task) taskstate.SubtaskProgress {
+	var progress taskstate.SubtaskProgress
+	for _, child := range children {
+		progress.Total++
+		switch child.Status {
+		case taskstate.StatusCompleted:
+			progress.Completed++
+		case taskstate.StatusBlocked:
+			progress.Blocked++
+		default:
+			progress.Active++
+		}
+	}
+	return progress
 }
 
 func templateMatchRecommendation(candidates []taskstate.TemplateCandidate) map[string]any {

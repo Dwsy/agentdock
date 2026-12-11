@@ -16,6 +16,7 @@ func taskCreateInputProperties(cfg config.Config) map[string]any {
 		"title":                 stringProp("Short task title."),
 		"goal":                  stringProp("Fixed task goal."),
 		"completion_conditions": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "string"}, "description": "Conditions that must be true before final_review can pass."},
+		"parent_id":             stringProp("Optional parent task id. When set, the new task becomes a direct child of that task (single-parent tree like GitHub sub-issues); omitted project/device are inherited from the parent. Only allowed while the parent is not completed."),
 		"project":               stringProp("Optional project identifier stored with the task."),
 		"device":                stringProp("Optional device identifier stored with the task."),
 		"steps": map[string]any{
@@ -44,6 +45,7 @@ func ManageInputSchema(cfg config.Config) map[string]any {
 	props := map[string]any{
 		"action":             map[string]any{"type": "string", "description": "Task lifecycle action. Use checkpoint to update live step progress.", "enum": []string{"create", "list", "get", "checkpoint", "block", "resume", "final_review", "complete"}},
 		"task_id":            stringProp("Persistent task id for get, checkpoint, block, resume, final_review, or complete."),
+		"parent_id":          stringProp("Direct parent task id. On create: file the new task under this parent. On list: return only direct children of this parent. Rejected on other actions."),
 		"step_id":            stringProp("Task step id for a single-step checkpoint."),
 		"completed_step_ids": map[string]any{"type": "array", "minItems": 1, "maxItems": 12, "uniqueItems": true, "items": map[string]any{"type": "string"}, "description": "Task step ids to mark completed in one atomic batch checkpoint."},
 		"current_step_id":    stringProp("Single task step id to mark in_progress in a batch checkpoint."),
@@ -86,6 +88,8 @@ func ManageOutputSchema(cfg config.Config) map[string]any {
 		"review_status":        stringProp("Final review status when present: not_started, pass, or failed."),
 		"final_review":         objectProp("Compact final review state with status and counts."),
 		"tasks":                arrayProp("Compact task summaries ordered by most recent update."),
+		"subtasks":             arrayProp("Direct child task summaries returned only by get, one level deep."),
+		"subtask_progress":     objectProp("Direct-child progress counts (total/completed/active/blocked) returned by get and embedded in list items."),
 		"count":                intProp("Returned item count."),
 		"matched_count":        intProp("Tasks matching the list filter before limit was applied."),
 		"state_dir":            stringProp("Local AgentDock task state directory."),

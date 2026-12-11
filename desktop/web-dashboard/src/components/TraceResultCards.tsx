@@ -1,10 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { FileText, Image as ImageIcon, AlertTriangle } from 'lucide-react';
+import { FileText, Code2, Image as ImageIcon, AlertTriangle } from 'lucide-react';
 import { api, type TraceRecord } from '../api';
 import { bytes } from '../ui';
+import { usePersistedState } from '../lib/usePersistedState';
 import { CodeTokens, fileLanguage, useCodeTokens } from './CodeSource';
 import ImageLightbox from './ImageLightbox';
 import CopyButton, { FileNameCopy } from './CopyButton';
+import MarkdownView from './MarkdownView';
+import { isMarkdownPath } from './FileChangePreview';
 
 /** read_file 结果（internal/tool/file/runtime_files.go）。 */
 export type ReadFileResult = {
@@ -53,6 +56,9 @@ export function ReadFileCard({ data }: { data: ReadFileResult }) {
   const shown = lines.length && lines[lines.length - 1] === '' ? lines.slice(0, -1) : lines;
   const gutter = String(start + Math.max(shown.length, 1) - 1).length;
   const tokens = useCodeTokens(content, fileLanguage(data.path));
+  const markdown = Boolean(data.path && isMarkdownPath(data.path));
+  const [view, setView] = usePersistedState<'render' | 'source'>('read-file-result-view', 'render');
+  const preview: 'render' | 'source' = markdown && content.trim() ? view : 'source';
 
   return (
     <div className="space-y-2">
@@ -68,21 +74,39 @@ export function ReadFileCard({ data }: { data: ReadFileResult }) {
           </span>
         )}
         <div className="ml-auto flex flex-wrap gap-1">
+          {markdown && (
+            <div className="flex gap-1">
+              <button type="button" onClick={() => setView('render')} aria-pressed={preview === 'render'}
+                className={`glass-control rounded px-1.5 py-0.5 text-[10px] ${preview === 'render' ? 'text-foreground' : 'text-muted-foreground'}`}>
+                <FileText size={10} className="mr-0.5 inline" />预览
+              </button>
+              <button type="button" onClick={() => setView('source')} aria-pressed={preview === 'source'}
+                className={`glass-control rounded px-1.5 py-0.5 text-[10px] ${preview === 'source' ? 'text-foreground' : 'text-muted-foreground'}`}>
+                <Code2 size={10} className="mr-0.5 inline" />源码
+              </button>
+            </div>
+          )}
           {data.path && <CopyButton text={data.path} label="复制路径" showLabel />}
           {content && <CopyButton text={content} label={data.truncated ? '复制片段' : '复制内容'} showLabel />}
         </div>
       </div>
       {shown.length > 0 ? (
-        <div className="code-surface rounded-lg border border-border/60 py-1.5">
-          <div className="min-w-max font-mono text-[11px] leading-[1.55]">
-            {shown.map((line, i) => (
-              <div key={i} className="flex">
-                <span style={{ width: `${gutter + 2}ch` }} className="shrink-0 select-none pr-3 text-right tabular text-muted-foreground/40">{start + i}</span>
-                <span className="whitespace-pre pr-3"><CodeTokens text={line || ' '} tokens={tokens?.[i]} /></span>
-              </div>
-            ))}
+        preview === 'render' ? (
+          <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
+            <MarkdownView content={content} />
           </div>
-        </div>
+        ) : (
+          <div className="code-surface rounded-lg border border-border/60 py-1.5">
+            <div className="min-w-max font-mono text-[11px] leading-[1.55]">
+              {shown.map((line, i) => (
+                <div key={i} className="flex">
+                  <span style={{ width: `${gutter + 2}ch` }} className="shrink-0 select-none pr-3 text-right tabular text-muted-foreground/40">{start + i}</span>
+                  <span className="whitespace-pre pr-3"><CodeTokens text={line || ' '} tokens={tokens?.[i]} /></span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )
       ) : (
         <div className="rounded-lg border border-border/60 bg-muted/20 p-3 text-[11px] text-muted-foreground">文件内容为空</div>
       )}

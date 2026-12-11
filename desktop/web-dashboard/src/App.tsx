@@ -15,6 +15,8 @@ import {
   ListChecks,
   Menu,
   X,
+  PanelLeftClose,
+  PanelLeftOpen,
   AlertTriangle,
   Settings2,
   Terminal,
@@ -56,6 +58,7 @@ import DashboardBackground from './components/DashboardBackground';
 import TaskDetailModal from './components/TaskDetailModal';
 import { Panel } from './ui';
 import { useHashRoute } from './lib/useHashRoute';
+import { usePersistedState } from './lib/usePersistedState';
 import {
   THEME_MODE_KEY,
   nextThemeMode,
@@ -188,6 +191,8 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
   const [analyticsRefresh, setAnalyticsRefresh] = useState(0);
   const [pendingTraceNav, setPendingTraceNav] = useState<{ taskId?: string; traceId?: number } | undefined>(undefined);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // 桌面端（≥1024px）侧栏折叠成图标 rail；移动端仍走抽屉逻辑，与此互不干扰。
+  const [sidebarCollapsed, setSidebarCollapsed] = usePersistedState('sidebar-collapsed', false);
   const eventsRef = useRef<RuntimeEvent[]>([]);
   const [liveEvents, setLiveEvents] = useState<RuntimeEvent[]>([]);
   const [connected, setConnected] = useState(false);
@@ -452,7 +457,7 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
   const groups = ['监控', '管理'];
 
   return (
-    <div className="app-shell min-h-dvh">
+    <div className={`app-shell min-h-dvh${sidebarCollapsed ? ' is-collapsed' : ''}`}>
       {/* 移动端遮罩：抽屉浮在页面之上，点击空白处关闭 */}
       {sidebarOpen && (
         <div
@@ -466,13 +471,13 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
       <aside
         id="app-sidebar"
         aria-label="主导航"
-        className={`app-sidebar glass-panel fixed z-40 flex flex-col overflow-hidden rounded-[24px] p-3 ${sidebarOpen ? 'is-open' : ''}`}
+        className={`app-sidebar glass-panel fixed z-40 flex flex-col overflow-hidden rounded-[24px] p-3 ${sidebarOpen ? 'is-open' : ''} ${sidebarCollapsed ? 'is-collapsed' : ''}`}
       >
         <div className="mb-2.5 flex items-center gap-2.5 px-1">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-sky-500/25 bg-sky-500/15 text-sky-600 dark:text-sky-400">
+          <div className="sidebar-logo flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-sky-500/25 bg-sky-500/15 text-sky-600 dark:text-sky-400">
             <Bot size={16} />
           </div>
-          <div className="min-w-0 flex-1">
+          <div className="sidebar-label min-w-0 flex-1">
             <div className="truncate text-sm font-semibold leading-tight">AgentDock</div>
             <div className="text-[11px] text-muted-foreground">远程控制台</div>
           </div>
@@ -484,10 +489,18 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
           >
             <X size={15} />
           </button>
+          <button
+            onClick={() => setSidebarCollapsed((v) => !v)}
+            aria-label={sidebarCollapsed ? '展开侧栏' : '折叠侧栏'}
+            title={sidebarCollapsed ? '展开侧栏' : '折叠侧栏'}
+            className="sidebar-collapse-btn u-press glass-control hidden h-7 w-7 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 lg:flex"
+          >
+            {sidebarCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
+          </button>
         </div>
 
         {/* 原顶栏控件集成到侧栏顶部 */}
-        <div className="mb-3 space-y-1.5 border-b border-border/50 px-1 pb-2.5">
+        <div className="sidebar-section mb-3 space-y-1.5 border-b border-border/50 px-1 pb-2.5">
           <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground/85">
             <span className="flex items-center gap-1.5">
               {error ? <><WifiOff size={11} className="text-red-500" /> 刷新失败</> : <><Radio size={11} className="text-emerald-500" /> 10s</>}
@@ -527,7 +540,7 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
         <nav className="flex-1 space-y-4 overflow-y-auto scrollbar-thin">
           {groups.map((group) => (
             <div key={group}>
-              <div className="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground/70">{group}</div>
+              <div className="sidebar-group-label mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground/70">{group}</div>
               <div className="space-y-0.5">
                 {NAV.filter((item) => item.group === group).map((item) => {
                   const Icon = item.icon;
@@ -537,15 +550,16 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
                       key={item.id}
                       onClick={() => navigate(item.id)}
                       aria-current={active ? 'page' : undefined}
-                      className={`u-press flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                      title={sidebarCollapsed ? item.label : undefined}
+                      className={`sidebar-nav-item u-press flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 ${
                         active ? 'glass-chosen text-foreground' : 'text-muted-foreground hover:bg-card/50 hover:text-foreground'
                       }`}
                     >
                       <Icon size={16} className="shrink-0" />
-                      <span className="whitespace-nowrap">{item.label}</span>
-                      {item.id === 'live' && <span className={`ml-auto h-1.5 w-1.5 rounded-full ${connected ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`} />}
-                      {item.id === 'tasks' && activeAlerts > 0 && <span className="ml-auto rounded bg-amber-500/15 px-1.5 text-[11px] text-amber-500">{activeAlerts}</span>}
-                      {item.id === 'manual_llm' && activeManualCount > 0 && <span className="ml-auto rounded bg-sky-500/15 px-1.5 text-[11px] text-sky-500">{activeManualCount}</span>}
+                      <span className="sidebar-label whitespace-nowrap">{item.label}</span>
+                      {item.id === 'live' && <span className={`sidebar-badge ml-auto h-1.5 w-1.5 rounded-full ${connected ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`} />}
+                      {item.id === 'tasks' && activeAlerts > 0 && <span className="sidebar-badge ml-auto rounded bg-amber-500/15 px-1.5 text-[11px] text-amber-500">{activeAlerts}</span>}
+                      {item.id === 'manual_llm' && activeManualCount > 0 && <span className="sidebar-badge ml-auto rounded bg-sky-500/15 px-1.5 text-[11px] text-sky-500">{activeManualCount}</span>}
                     </button>
                   );
                 })}
@@ -554,7 +568,7 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
           ))}
         </nav>
 
-        <div className="mt-auto space-y-1.5 border-t border-border/50 pt-3 text-[11px] text-muted-foreground">
+        <div className="sidebar-footer mt-auto space-y-1.5 border-t border-border/50 pt-3 text-[11px] text-muted-foreground">
           <div className="flex items-center justify-between"><span>服务</span><span className={status.ok ? 'text-emerald-500' : 'text-muted-foreground'}>{status.ok ? '在线' : '未知'}</span></div>
           <div className="flex min-w-0 items-center justify-between gap-2"><span className="shrink-0">版本</span><span className="truncate font-mono" title={`v${status.version}`}>v{status.version}</span></div>
           <div className="flex items-center justify-between"><span>工具</span><span className="tabular">{status.tool_count}</span></div>
@@ -578,6 +592,17 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
         </div>
 
         <main className={page === 'traces' ? 'trace-main pt-3 lg:pt-3.5' : 'pb-10 pt-3 lg:pt-3.5'}>
+          {status.ok && !status.nexus_enabled && (
+            <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-600 dark:text-amber-400">
+              <span className="flex min-w-0 flex-1 items-center gap-2">
+                <AlertTriangle size={15} className="shrink-0" />
+                <span className="min-w-0">未连接 Nexus：记忆搜索/读写、私有笔记与工作流模板等能力不可用，其余本地能力正常。请先连接 Nexus。</span>
+              </span>
+              <button type="button" onClick={() => navigate('remote')} className="glass-control shrink-0 rounded-md px-2.5 py-1 text-xs font-medium text-foreground">
+                去连接 Nexus
+              </button>
+            </div>
+          )}
           {error && (
             <div className="mb-4 flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-sm text-red-500">
               <AlertTriangle size={15} /> 最近一次刷新失败：{error}（展示的是上次成功的数据）

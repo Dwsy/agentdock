@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Clock3, FolderGit2, Search, X } from 'lucide-react';
 
@@ -14,6 +14,8 @@ export type DropdownOption = {
   time?: string;
   /** 额外参与搜索匹配的文本 */
   keywords?: string;
+  /** 分组标题：面板按组渲染小号 muted 标题行，标题不可选、不可聚焦；无值时平铺（向后兼容）。 */
+  group?: string;
 };
 
 type Props = {
@@ -37,6 +39,8 @@ type Props = {
   searchable?: boolean;
   /** 搜索框占位文本 */
   searchPlaceholder?: string;
+  /** 覆盖触发器文案（不参与选中项匹配），用于分页等复合文案场景 */
+  triggerLabel?: string;
 };
 
 /**
@@ -58,6 +62,7 @@ export default function Dropdown({
   bare = false,
   searchable,
   searchPlaceholder = '搜索选项…',
+  triggerLabel,
 }: Props) {
   const listId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -83,13 +88,32 @@ export default function Dropdown({
     });
   }, [isSearchable, needle, options]);
 
+  // 分组展示顺序：按 group 的首次出现顺序稳定分区，组内保留原顺序。
+  // 无 group 的选项（group 为空）自成一段平铺，向后兼容未传 group 的调用方；
+  // 键盘导航/aria-activedescendant 统一以该展示顺序的下标为准，组标题不在 options 内、天然被跳过。
+  const displayOptions = useMemo(() => {
+    if (!filteredOptions.some((option) => option.group)) return filteredOptions;
+    const order: string[] = [];
+    const buckets = new Map<string, DropdownOption[]>();
+    for (const option of filteredOptions) {
+      const key = option.group ?? '';
+      const bucket = buckets.get(key);
+      if (bucket) bucket.push(option);
+      else {
+        buckets.set(key, [option]);
+        order.push(key);
+      }
+    }
+    return order.flatMap((key) => buckets.get(key) ?? []);
+  }, [filteredOptions]);
+
   // options 常常每次渲染都是新数组，用稳定 key 避免 effect 反复重置高亮项。
   const optionsKey = useMemo(
-    () => filteredOptions.map((o) => `${o.value}\n${o.label}`).join('\r'),
-    [filteredOptions],
+    () => displayOptions.map((o) => `${o.value}\n${o.label}\n${o.group ?? ''}`).join('\r'),
+    [displayOptions],
   );
-  const optionsRef = useRef(filteredOptions);
-  optionsRef.current = filteredOptions;
+  const optionsRef = useRef(displayOptions);
+  optionsRef.current = displayOptions;
 
   const selected = options.find((option) => option.value === value);
 
@@ -278,7 +302,7 @@ export default function Dropdown({
         className={`${bare ? '' : 'glass-control'} flex min-w-0 items-center gap-1.5 rounded-lg text-left text-foreground outline-none focus-visible:2 focus-visible:outline-offset-2 disabled:opacity-50 ${className}`}
       >
         {leading}
-        <span className="min-w-0 flex-1 truncate">{selected?.label ?? placeholder}</span>
+        <span className="min-w-0 flex-1 truncate">{triggerLabel ?? selected?.label ?? placeholder}</span>
         <ChevronDown size={12} aria-hidden="true" className={`shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
 
@@ -339,13 +363,22 @@ export default function Dropdown({
                   {needle ? '无匹配项' : '暂无选项'}
                 </div>
               ) : (
-                filteredOptions.map((option, index) => {
+                displayOptions.map((option, index) => {
                   const isSelected = option.value === value;
                   const isActive = index === activeIndex;
                   const hasSubline = Boolean(option.meta || option.time);
+                  const showGroupHeader = Boolean(option.group) && (index === 0 || displayOptions[index - 1]?.group !== option.group);
                   return (
+                    <Fragment key={option.value}>
+                      {showGroupHeader && (
+                        <div
+                          aria-hidden="true"
+                          className="px-2.5 pb-0.5 pt-2 text-[10px] font-medium tracking-wide text-muted-foreground/70 first:pt-1"
+                        >
+                          {option.group}
+                        </div>
+                      )}
                     <div
-                      key={option.value}
                       id={`${listId}-option-${index}`}
                       role="option"
                       aria-selected={isSelected}
@@ -394,6 +427,7 @@ export default function Dropdown({
                         )}
                       </div>
                     </div>
+                    </Fragment>
                   );
                 })
               )}

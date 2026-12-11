@@ -202,6 +202,9 @@ html:has(.background-dialog[open]) {
 :root {
   --shell-gap: 14px;
   --shell-sidebar-width: 220px;
+  --shell-sidebar-rail-width: 60px;
+  /* 桌面端侧栏实际占位宽度；折叠时由 .app-shell 的 is-collapsed 覆写为 rail 宽。 */
+  --shell-sidebar-active-width: var(--shell-sidebar-width);
   --shell-radius: 24px;
 }
 
@@ -412,11 +415,42 @@ html:has(.background-dialog[open]) {
     bottom: var(--shell-gap);
     visibility: visible;
     transform: none;
-    transition: none;
+    /* 宽度随折叠态切换，桌面端给一段顺滑过渡（尊重减弱动态效果，见文末）。 */
+    transition: width 200ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
+  .app-sidebar.is-collapsed {
+    width: var(--shell-sidebar-rail-width);
+  }
+
+  /* 折叠成图标条：只留导航图标，隐藏所有文字、状态与分组标题。 */
+  .app-sidebar.is-collapsed .sidebar-logo,
+  .app-sidebar.is-collapsed .sidebar-label,
+  .app-sidebar.is-collapsed .sidebar-section,
+  .app-sidebar.is-collapsed .sidebar-group-label,
+  .app-sidebar.is-collapsed .sidebar-badge,
+  .app-sidebar.is-collapsed .sidebar-footer {
+    display: none;
+  }
+
+  /* 折叠态展开按钮顶到顶部并居中，取代原本的 logo 位置。 */
+  .app-sidebar.is-collapsed > div:first-child {
+    justify-content: center;
+  }
+
+  .app-sidebar.is-collapsed .sidebar-nav-item {
+    justify-content: center;
+    padding-inline: 0;
+  }
+
+  /* 主内容区的外距跟随侧栏实际宽度，折叠后自动扩大可用宽度。 */
   .app-main {
-    padding-left: calc(var(--shell-sidebar-width) + var(--shell-gap) * 2);
+    padding-left: calc(var(--shell-sidebar-active-width) + var(--shell-gap) * 2);
+    transition: padding-left 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .app-shell.is-collapsed {
+    --shell-sidebar-active-width: var(--shell-sidebar-rail-width);
   }
 }
 
@@ -473,6 +507,7 @@ html:has(.background-dialog[open]) {
 
 @media (prefers-reduced-motion: reduce) {
   .app-sidebar,
+  .app-main,
   .app-overlay,
   .app-shell .animate-spin,
   .app-shell .transition-transform,

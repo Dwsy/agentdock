@@ -1,17 +1,19 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { Search, ScrollText, CheckCircle2, XCircle, Clock3, Terminal, ListFilter, CheckCircle, Info, Wrench, FilePenLine, Tag, X, FolderGit2, ChevronDown, ChevronRight, ListChecks, ArrowUpRight, Diff } from 'lucide-react';
+import { Search, ScrollText, CheckCircle2, XCircle, Clock3, Terminal, ListFilter, CheckCircle, Info, Wrench, FilePenLine, Tag, X, FolderGit2, ChevronDown, ChevronRight, ChevronLeft, ListChecks, ArrowUpRight, Diff } from 'lucide-react';
 import { api, type Traces as TracesData, type TraceRecord, type Task, type FileChange } from '../api';
 import { Panel, SectionTitle, fmt, ms, relTime, shortPath } from '../ui';
 import TraceDetail from '../components/TraceDetail';
 import CopyButton from '../components/CopyButton';
 import Dropdown from '../components/Dropdown';
-import ListPagination from '../components/ListPagination';
 import { recordDateTime } from '../lib/recordTime';
 import { groupTracesByProject, type TraceProjectGroup } from '../lib/traceProjects';
-import { TRACE_PAGE_SIZE, pageTimeRange, nextBeforeId } from '../lib/tracePaging';
+import { TRACE_PAGE_SIZES, clampTracePageSize, pageTimeRange, nextBeforeId } from '../lib/tracePaging';
+import { useTracePageSizePreference } from '../lib/tracePageSizePreference';
+import { traceToolGroupLabel } from '../lib/traceToolGroups';
 import { traceFileChangeCounts } from '../lib/traceDetail';
 import { traceOutcome } from '../lib/traceOutcome';
 import { usePersistedState } from '../lib/usePersistedState';
+import { useStatusIconPreference } from '../lib/statusIconPreference';
 import { moveListSelection } from '../lib/listKeyboard';
 
 type StatusFilter = 'all' | 'ok' | 'fail';
@@ -57,12 +59,13 @@ function fileActionLabel(changes: FileChange[]): string | undefined {
 }
 
 /** 一条调用在左侧列表里的行：两种视图共用，避免两处渲染漂移。 */
-function TraceRow({ record, project, taskTitle, fileNames, selected, onSelect }: {
+function TraceRow({ record, project, taskTitle, fileNames, selected, showStatusIcon, onSelect }: {
   record: TraceRecord;
   project?: Pick<TraceProjectGroup, 'name' | 'full'>;
   taskTitle?: string;
   fileNames?: string[];
   selected: boolean;
+  showStatusIcon: boolean;
   onSelect: () => void;
 }) {
   const outcome = traceOutcome(record);
@@ -93,10 +96,10 @@ function TraceRow({ record, project, taskTitle, fileNames, selected, onSelect }:
         aria-keyshortcuts="ArrowUp ArrowDown"
         className="flex w-full items-start gap-2 rounded-[10px] p-2 text-left outline-none"
       >
-        {outcome === 'error' ? <XCircle size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-red-500" />
+        {showStatusIcon && (outcome === 'error' ? <XCircle size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-red-500" />
           : outcome === 'running' ? <Clock3 size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-amber-500" />
-          : <CheckCircle2 size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-emerald-500" />}
-        {outcome === 'success' && <span className="sr-only">成功</span>}
+          : <CheckCircle2 size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-emerald-500" />)}
+        <span className="sr-only">{outcome === 'error' ? '失败' : outcome === 'running' ? '运行中' : '成功'}</span>
         <div className="min-w-0 flex-1">
           {/* 标题 + 时间戳：时间靠右单独一格，不再跟身份信息挤在同一行 */}
           <div className="flex items-start gap-2">
@@ -162,12 +165,14 @@ function ProjectBlock({
   taskTitleById,
   fileNames,
   selectedId,
+  showStatusIcon,
   onSelect,
 }: {
   group: TraceProjectGroup;
   taskTitleById?: Map<string, string>;
   fileNames?: TracesData['file_names'];
   selectedId: number | null;
+  showStatusIcon: boolean;
   onSelect: (record: TraceRecord) => void;
 }) {
   const [open, setOpen] = useState(true);
@@ -193,7 +198,7 @@ function ProjectBlock({
         </span>
       </button>
       {open && group.records.map((record) => (
-        <TraceRow key={record.id} record={record} taskTitle={record.task_id ? taskTitleById?.get(record.task_id) : undefined} fileNames={fileNames?.[record.id]} selected={selectedId === record.id} onSelect={() => onSelect(record)} />
+        <TraceRow key={record.id} record={record} taskTitle={record.task_id ? taskTitleById?.get(record.task_id) : undefined} fileNames={fileNames?.[record.id]} selected={selectedId === record.id} showStatusIcon={showStatusIcon} onSelect={() => onSelect(record)} />
       ))}
     </div>
   );
@@ -221,12 +226,16 @@ export default function Traces({
   const [tool, setTool] = usePersistedState('traces-tool', 'all');
   const [taskFilter, setTaskFilter] = usePersistedState('traces-task-id', '');
   const [status, setStatus] = usePersistedState<StatusFilter>('traces-status', 'all');
+  // 列表行首状态图标默认隐藏：颜色文字已能表达状态，图标属重复信息。
+  const [showStatusIcon] = useStatusIconPreference();
   const [q, setQ] = useState('');
   const [query, setQuery] = useState('');
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   // 左侧列表视图切换：时间平铺 / 按项目分组（分组是展示投影，筛选轴不变）。
   const [listMode, setListMode] = usePersistedState<ListMode>('traces-list-mode', 'time');
+  // 页大小偏好（档位/默认见 tracePaging）：实际请求以此为准，TRACE_PAGE_SIZE 仅兜底。
+  const [pageSize, setPageSize] = useTracePageSizePreference();
   // 请求头分组是第三条筛选轴，和工具/状态/搜索共用同一条 rows 管道。
   const [dimKey, setDimKey] = usePersistedState<string | null>('traces-dim', null);
   const [headerValue, setHeaderValue] = usePersistedState<string | null>('traces-header-value', null);
@@ -245,7 +254,8 @@ export default function Traces({
   const traceTool = tool === 'all' ? undefined : tool;
   const traceTaskId = taskFilter.trim() || undefined;
   const outcome = status === 'ok' ? 'success' : status === 'fail' ? 'error' : undefined;
-  const scope = JSON.stringify([traceTool, traceTaskId, outcome, query]);
+  // 页大小进 scope：变更时 latest 视为过期，触发以新 limit 重新请求最新一页。
+  const scope = JSON.stringify([traceTool, traceTaskId, outcome, query, pageSize]);
   const browsing = history !== undefined;
   const refresh = browsing ? 0 : refreshKey;
 
@@ -273,13 +283,13 @@ export default function Traces({
   useEffect(() => () => {
     latestRequest.current?.controller.abort();
     latestRequest.current = null;
-  }, [browsing, scope, retry]);
+  }, [browsing, scope, retry, pageSize]);
 
   useEffect(() => {
     if (browsing) return;
     if (!latestRequest.current) {
       const controller = new AbortController();
-      const promise = api.traces({ limit: TRACE_PAGE_SIZE, beforeId: 0, tool: traceTool, taskId: traceTaskId, outcome, query, projects: true }, controller.signal)
+      const promise = api.traces({ limit: pageSize, beforeId: 0, tool: traceTool, taskId: traceTaskId, outcome, query, projects: true }, controller.signal)
         .finally(() => {
           if (latestRequest.current?.controller === controller) latestRequest.current = null;
         });
@@ -295,13 +305,13 @@ export default function Traces({
       },
     );
     return () => { active = false; };
-  }, [browsing, refresh, retry, scope, traceTool, traceTaskId, outcome, query]);
+  }, [browsing, refresh, retry, scope, pageSize, traceTool, traceTaskId, outcome, query]);
 
   const index = history?.index ?? 0;
   const data = history?.pages[index] ?? (latest?.scope === scope ? latest.data : undefined);
   const pageRecords = data?.records ?? emptyRecords;
   const canNext = (history !== undefined && index + 1 < history.pages.length) ||
-    (data?.has_more ?? pageRecords.length === TRACE_PAGE_SIZE);
+    (data?.has_more ?? pageRecords.length === pageSize);
   const pageTime = useMemo(() => pageTimeRange(pageRecords), [pageRecords]);
   const statusInfo = typeof data?.status === 'object' && data.status ? data.status : null;
   const mode = statusInfo?.mode ?? data?.mode ?? (typeof data?.status === 'string' ? data.status : '');
@@ -432,7 +442,7 @@ export default function Traces({
     setPaging(true);
     setPageError(undefined);
     try {
-      const response = await api.traces({ limit: TRACE_PAGE_SIZE, beforeId, tool: traceTool, taskId: traceTaskId, outcome, query, projects: true }, controller.signal);
+      const response = await api.traces({ limit: pageSize, beforeId, tool: traceTool, taskId: traceTaskId, outcome, query, projects: true }, controller.signal);
       if (controller.signal.aborted) return;
       const records = response.records ?? emptyRecords;
       const repeated = records.some((record) => record.id >= beforeId);
@@ -496,6 +506,19 @@ export default function Traces({
     returnLatest();
   };
 
+  const changePageSize = (value: string) => {
+    const next = clampTracePageSize(value);
+    if (next === pageSize) return;
+    setPageSize(next);
+    // 与 scope 变化一致：清 history/browsing 栈并以新 limit 重新拉最新一页。
+    returnLatest();
+  };
+
+  const pageCount = history && history.pages.at(-1)?.has_more === false ? history.pages.length : undefined;
+  const pageSizeTriggerLabel = browsing
+    ? `每页 ${pageSize} 条 · 第 ${index + 1} 页`
+    : `每页 ${pageSize} 条`;
+
   return (
     <Panel className="trace-workspace p-3 sm:p-5">
       <SectionTitle
@@ -521,7 +544,15 @@ export default function Traces({
             ariaLabel="按工具筛选"
             value={tool}
             onChange={changeTool}
-            options={[{ value: 'all', label: '全部工具' }, ...tools.map((name) => ({ value: name, label: name }))]}
+            options={[
+              { value: 'all', label: '全部工具' },
+              ...tools.map((name) => ({
+                value: name,
+                label: name,
+                group: traceToolGroupLabel(name),
+                keywords: traceToolGroupLabel(name),
+              })),
+            ]}
             className="min-w-28 max-w-48 flex-1 px-1.5 py-1 text-[11px]"
           />
           {tool !== 'all' && (
@@ -695,16 +726,42 @@ export default function Traces({
                   </button>
                 ))}
               </div>
-              <ListPagination label="调用追踪分页" page={index + 1}
-                pageCount={history && history.pages.at(-1)?.has_more === false ? history.pages.length : undefined}
-                canNext={canNext} disabled={paging} onPrevious={loadPrevious} onNext={() => void loadNext()}>
+              <nav aria-label="调用追踪分页" className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={paging || index <= 0}
+                  onClick={loadPrevious}
+                  className="glass-control inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-medium hover:bg-accent disabled:opacity-40"
+                >
+                  <ChevronLeft size={14} aria-hidden="true" /> 上一页
+                </button>
+                <span className="tabular whitespace-nowrap text-xs text-muted-foreground">
+                  <span aria-live="polite" className="sr-only">第 {index + 1} 页{pageCount !== undefined ? `，共 ${pageCount} 页` : ''}</span>
+                  <Dropdown
+                    bare
+                    ariaLabel="每页条数"
+                    value={String(pageSize)}
+                    triggerLabel={pageSizeTriggerLabel}
+                    onChange={changePageSize}
+                    options={TRACE_PAGE_SIZES.map((size) => ({ value: String(size), label: `每页 ${size} 条` }))}
+                    className="glass-control inline-flex min-h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs tabular hover:bg-accent"
+                  />
+                </span>
+                <button
+                  type="button"
+                  disabled={paging || !canNext}
+                  onClick={() => void loadNext()}
+                  className="glass-control inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-medium hover:bg-accent disabled:opacity-40"
+                >
+                  下一页 <ChevronRight size={14} aria-hidden="true" />
+                </button>
                 {browsing && (
                   <button type="button" onClick={returnLatest} title="返回最新并恢复自动刷新"
                     className="glass-control inline-flex min-h-9 shrink-0 items-center rounded-lg px-2 text-xs font-medium text-foreground hover:bg-accent">
                     返回最新
                   </button>
                 )}
-              </ListPagination>
+              </nav>
               {paging && <div role="status" className="basis-full text-xs text-muted-foreground">正在查询第 {index + 2} 页…</div>}
               {pageError && (
                 <div role="alert" className="basis-full break-words text-xs text-muted-foreground">
@@ -723,10 +780,10 @@ export default function Traces({
             className="trace-list scrollbar-thin relative max-h-80 space-y-1 overflow-y-auto pr-1 sm:max-h-[645px]">
             {listMode === 'time'
               ? rows.map((r) => (
-                <TraceRow key={r.id} record={r} project={projectByTraceId.get(r.id)} taskTitle={r.task_id ? taskTitleById.get(r.task_id) : undefined} fileNames={data?.file_names?.[r.id]} selected={selected?.id === r.id} onSelect={() => setSelectedId(r.id)} />
+                <TraceRow key={r.id} record={r} project={projectByTraceId.get(r.id)} taskTitle={r.task_id ? taskTitleById.get(r.task_id) : undefined} fileNames={data?.file_names?.[r.id]} selected={selected?.id === r.id} showStatusIcon={showStatusIcon} onSelect={() => setSelectedId(r.id)} />
               ))
               : projectGroups.map((group) => (
-                <ProjectBlock key={group.key || '__no_project__'} group={group} taskTitleById={taskTitleById} fileNames={data?.file_names} selectedId={selected?.id ?? null} onSelect={(record) => setSelectedId(record.id)} />
+                <ProjectBlock key={group.key || '__no_project__'} group={group} taskTitleById={taskTitleById} fileNames={data?.file_names} selectedId={selected?.id ?? null} showStatusIcon={showStatusIcon} onSelect={(record) => setSelectedId(record.id)} />
               ))}
             {!data && !loadError && <div role="status" className="py-8 text-center text-sm text-muted-foreground">正在查询调用追踪…</div>}
             {data && rows.length === 0 && (

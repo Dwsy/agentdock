@@ -56,7 +56,9 @@ func (s *Store) CreateWithContext(title, goal, project, device string, condition
 	if err != nil {
 		return Task{}, err
 	}
-	id, err := newID()
+	// 发号必须在 store 锁内：read counter → +1 → 原子回写 → 保存任务文件一气完成，
+	// 锁（内存 sem + .store.lock）串行化并发创建，序号才不会撞号或乱序回退。
+	id, err := s.nextTaskIDLocked()
 	if err != nil {
 		return Task{}, err
 	}

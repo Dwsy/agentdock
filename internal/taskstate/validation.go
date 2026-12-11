@@ -1,8 +1,6 @@
 package taskstate
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -267,21 +265,18 @@ func ValidateTaskID(id string) error {
 }
 
 func validateID(id string) error {
-	if !strings.HasPrefix(id, "tsk_") || len(id) != 20 {
+	// 双格式兼容：旧存量是 tsk_ + 16 位小写 hex（20 字符），新发号是 tsk_ + 36 进制短序号（0-9a-z，大小写不敏感文件系统安全）。
+	// 旧格式必须继续放行，否则存量任务在 loadLocked/saveLocked 及写 API 预检处全部读不出来；
+	// 判断顺序要先认旧格式——它的后缀恰好也落在新字母表子集里，恰好 20 字符的 ID 先按旧格式计，
+	// 其余按短格式走 decodeTaskSeq（首位非 0、长度 ≤16、逐位查 0-9a-z 字母表并防溢出）。
+	if isLegacyTaskID(id) {
+		return nil
+	}
+	if !strings.HasPrefix(id, "tsk_") {
 		return errors.New("invalid task id")
 	}
-	for _, ch := range id[4:] {
-		if !strings.ContainsRune("0123456789abcdef", ch) {
-			return errors.New("invalid task id")
-		}
+	if _, err := decodeTaskSeq(id[4:]); err != nil {
+		return errors.New("invalid task id")
 	}
 	return nil
-}
-
-func newID() (string, error) {
-	raw := make([]byte, 8)
-	if _, err := rand.Read(raw); err != nil {
-		return "", fmt.Errorf("generate task id: %w", err)
-	}
-	return "tsk_" + hex.EncodeToString(raw), nil
 }

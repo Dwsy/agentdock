@@ -15,9 +15,9 @@ import (
 const maxRuntimeTaskActionBytes = 64 << 10
 
 // runtimeTaskActionNames 是任务写操作端点允许的动作。
-// 这里只暴露控制面板需要的原子写入；block/resume/final_review 仍归 task_manage
-// 工具的完整状态机，避免 Runtime API 长出第二套生命周期入口。
-var runtimeTaskActionNames = []string{"checkpoint", "complete", "delete"}
+// 这里只暴露控制面板需要的原子写入；final_review 仍归 task_manage 工具的
+// 完整状态机。block/resume 只转发到既有状态机，不另设迁移规则。
+var runtimeTaskActionNames = []string{"checkpoint", "complete", "block", "resume", "delete"}
 
 type runtimeTaskActionRequest struct {
 	Action           string   `json:"action"`
@@ -26,8 +26,8 @@ type runtimeTaskActionRequest struct {
 	Summary          string   `json:"summary,omitempty"`
 }
 
-// RuntimeTaskAction 处理任务写操作。checkpoint/complete 直接复用 taskstate
-// 状态机与校验，delete 与 RuntimeTaskDelete 同语义，不复制任何迁移逻辑。
+// RuntimeTaskAction 处理任务写操作。checkpoint/complete/block/resume 直接复用
+// taskstate 状态机与校验，delete 与 RuntimeTaskDelete 同语义，不复制迁移逻辑。
 func (s *Service) RuntimeTaskAction(id string, body []byte) (Result, error) {
 	id = strings.TrimSpace(id)
 	// ID 格式必须先于写入门闩校验：格式错误是入参问题（400），
@@ -69,6 +69,26 @@ func (s *Service) RuntimeTaskAction(id string, body []byte) (Result, error) {
 			return nil, taskActionWriteError(err)
 		}
 		s.notifyTaskEvent(task)
+		return runtimeTaskActionResult(request.Action, task), nil
+	case "block":
+		summary := strings.TrimSpace(request.Summary)
+		if summary == "" {
+			summary = "blocked from dashboard"
+		}
+		task, err := s.tasks.Block(id, summary)
+		if err != nil {
+			return nil, taskActionWriteError(err)
+		}
+		return runtimeTaskActionResult(request.Action, task), nil
+	case "resume":
+		summary := strings.TrimSpace(request.Summary)
+		if summary == "" {
+			summary = "resumed from dashboard"
+		}
+		task, err := s.tasks.Resume(id, summary)
+		if err != nil {
+			return nil, taskActionWriteError(err)
+		}
 		return runtimeTaskActionResult(request.Action, task), nil
 	case "delete":
 		task, err := s.tasks.Delete(id)

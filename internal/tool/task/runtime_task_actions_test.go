@@ -115,6 +115,39 @@ func TestRuntimeTaskActionCompleteFinishesReviewedTask(t *testing.T) {
 	requireActionError(t, err, "INVALID_STATUS", "conflict")
 }
 
+func TestRuntimeTaskActionBlockAndResumeRoundTrip(t *testing.T) {
+	service, _ := newTaskTestService(t)
+	id := newActionTask(t, service, taskstate.TaskStepInput{ID: "work", Title: "Work"})
+
+	result := mustTaskAction(t, service, id, `{"action":"block"}`)
+	summary, ok := result["task"].(map[string]any)
+	if !ok || result["action"] != "block" || summary["status"] != taskstate.StatusBlocked || summary["blocker"] != "blocked from dashboard" {
+		t.Fatalf("block result = %#v", result)
+	}
+
+	result = mustTaskAction(t, service, id, `{"action":"resume"}`)
+	summary, ok = result["task"].(map[string]any)
+	if !ok || result["action"] != "resume" || summary["status"] != taskstate.StatusActive {
+		t.Fatalf("resume result = %#v", result)
+	}
+
+	// active 任务不能再次 resume；已通过 final_review 的任务也不能 block。
+	_, err := service.RuntimeTaskAction(id, []byte(`{"action":"resume"}`))
+	requireActionError(t, err, "INVALID_STATUS", "conflict")
+
+	mustTaskAction(t, service, id, `{"action":"checkpoint","completed_step_ids":["work"]}`)
+	if _, err := service.tasks.FinalReview(id, taskstate.FinalReviewInput{
+		Status: taskstate.FinalReviewPass, Summary: "verified", VerifiedFacts: []string{"checked"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = service.RuntimeTaskAction(id, []byte(`{"action":"block"}`))
+	requireActionError(t, err, "INVALID_STATUS", "conflict")
+	if !strings.Contains(err.Error(), "already passed final review") {
+		t.Fatalf("error = %v, want final review gate reason", err)
+	}
+}
+
 func TestRuntimeTaskActionDeleteMatchesRuntimeDelete(t *testing.T) {
 	service, _ := newTaskTestService(t)
 	id := newActionTask(t, service)
@@ -145,7 +178,7 @@ func TestRuntimeTaskActionRejectsInvalidRequests(t *testing.T) {
 	}{
 		{name: "malformed json", body: `{"action":`},
 		{name: "missing action", body: `{}`},
-		{name: "unknown action", body: `{"action":"block"}`},
+		{name: "unknown action", body: `{"action":"archive"}`},
 		{name: "unknown field", body: `{"action":"delete","bogus":true}`},
 		{name: "checkpoint without steps", body: `{"action":"checkpoint"}`},
 		{name: "trailing json value", body: `{"action":"delete"} {}`},

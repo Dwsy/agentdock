@@ -71,6 +71,9 @@ function TaskCard({
   draggable,
   onDragStart,
   onDragEnd,
+  subtasks,
+  subtasksOpen,
+  onToggleSubtasks,
 }: {
   task: Task;
   projectName: string | null;
@@ -78,6 +81,10 @@ function TaskCard({
   draggable?: boolean;
   onDragStart?: (event: DragEvent, task: Task) => void;
   onDragEnd?: () => void;
+  /** 直接子任务（仅父卡传入，来自当前全量数据按 parent_id 过滤）。 */
+  subtasks?: Task[];
+  subtasksOpen?: boolean;
+  onToggleSubtasks?: (task: Task) => void;
 }) {
   const status = classifyStatus(task.status);
   const ui = STATUS_UI[status.kind];
@@ -141,23 +148,57 @@ function TaskCard({
             {task.phase && <span>阶段 {task.phase}</span>}
           </div>
           {subLabel && (
-            <div className="mt-1.5 flex items-center gap-2">
-              <GitBranch size={11} className="shrink-0 text-muted-foreground" />
-              <div
-                className="h-1 flex-1 overflow-hidden rounded-full bg-muted/30"
-                role="progressbar"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={subs ? Math.round((subs.completed / subs.total) * 100) : 0}
-                aria-label="子任务进度"
+            onToggleSubtasks ? (
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onToggleSubtasks(task);
+                }}
+                aria-expanded={Boolean(subtasksOpen)}
+                aria-label={subtasksOpen ? '收起子任务' : '展开子任务'}
+                title="展开子任务"
+                className="mt-1.5 flex w-full items-center gap-2 rounded text-left hover:bg-card/60"
               >
-                <div
-                  className="h-full rounded-full bg-violet-500/70"
-                  style={{ width: `${subs ? Math.round((subs.completed / subs.total) * 100) : 0}%` }}
+                <GitBranch size={11} className="shrink-0 text-muted-foreground" />
+                <span
+                  className="h-1 flex-1 overflow-hidden rounded-full bg-muted/30"
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={subs ? Math.round((subs.completed / subs.total) * 100) : 0}
+                  aria-label="子任务进度"
+                >
+                  <span
+                    className="block h-full rounded-full bg-violet-500/70"
+                    style={{ width: `${subs ? Math.round((subs.completed / subs.total) * 100) : 0}%` }}
+                  />
+                </span>
+                <span className="text-[11px] text-muted-foreground">{subLabel}</span>
+                <ChevronDown
+                  size={12}
+                  className={`shrink-0 text-muted-foreground transition-transform ${subtasksOpen ? '' : '-rotate-90'}`}
                 />
+              </button>
+            ) : (
+              <div className="mt-1.5 flex items-center gap-2">
+                <GitBranch size={11} className="shrink-0 text-muted-foreground" />
+                <div
+                  className="h-1 flex-1 overflow-hidden rounded-full bg-muted/30"
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={subs ? Math.round((subs.completed / subs.total) * 100) : 0}
+                  aria-label="子任务进度"
+                >
+                  <div
+                    className="h-full rounded-full bg-violet-500/70"
+                    style={{ width: `${subs ? Math.round((subs.completed / subs.total) * 100) : 0}%` }}
+                  />
+                </div>
+                <span className="text-[11px] text-muted-foreground">{subLabel}</span>
               </div>
-              <span className="text-[11px] text-muted-foreground">{subLabel}</span>
-            </div>
+            )
           )}
           {task.summary && (
             <p className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">{task.summary}</p>
@@ -188,6 +229,34 @@ function TaskCard({
             <div className="h-full rounded-full bg-sky-500/70" style={{ width: `${percent}%` }} />
           </div>
           <span className="tabular w-9 text-right text-[11px] text-muted-foreground">{percent}%</span>
+        </div>
+      )}
+      {subtasksOpen && subtasks !== undefined && (
+        <div className="mt-2 space-y-1 border-t border-border/50 pt-2">
+          {subtasks.length === 0 && (
+            <p className="text-[11px] text-muted-foreground">没有直接子任务</p>
+          )}
+          {subtasks.map((child) => {
+            const childStatus = classifyStatus(child.status);
+            const childTotal = Math.max(child.step_count, 0);
+            const childDone = Math.min(Math.max(child.completed_step_count, 0), childTotal || child.completed_step_count);
+            return (
+              <button
+                key={child.id}
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onOpen(child);
+                }}
+                className="u-press flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-card/70"
+              >
+                <GitBranch size={11} className="shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate text-[11px]" title={child.title}>{child.title}</span>
+                <span className="tabular shrink-0 text-[10px] text-muted-foreground">{childDone}/{childTotal} 步</span>
+                <Badge className={STATUS_UI[childStatus.kind].badge}>{childStatus.label}</Badge>
+              </button>
+            );
+          })}
         </div>
       )}
     </div>
@@ -233,6 +302,8 @@ export default function Tasks({
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverKind, setDragOverKind] = useState<TaskStatusKind | null>(null);
   const [boardHint, setBoardHint] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
+  // 展开的父任务卡（卡片内一层子任务）；仅本页内存态，不必持久化。
+  const [openSubtasksFor, setOpenSubtasksFor] = useState<string | null>(null);
 
   // 详情弹窗统一放在应用层：这里点开任务与追踪页点开是同一个弹窗。
   const openDetail = useCallback((task: Task) => {
@@ -346,13 +417,25 @@ export default function Tasks({
     return true;
   });
 
-  const canCompleteByDrag = useCallback((task: Task) => {
+  const canDragTask = useCallback((task: Task) => {
     const kind = classifyStatus(task.status).kind;
     return kind === 'active' || kind === 'blocked' || kind === 'pending';
   }, []);
 
+  // 子任务展开的数据：直接子任务始终在 data.tasks 全量里（不受搜索/项目筛选影响），
+  // 按 parent_id 本地过滤即可；搜索结果模式下父卡不在全量里时回退到当前看板数据。
+  const childrenOf = useCallback((parentId: string) => {
+    const fromAll = data.tasks.filter((task) => task.parent_id === parentId);
+    if (fromAll.length > 0) return fromAll;
+    return boardTasks.filter((task) => task.parent_id === parentId);
+  }, [boardTasks, data.tasks]);
+
+  const toggleSubtasks = useCallback((task: Task) => {
+    setOpenSubtasksFor((current) => (current === task.id ? null : task.id));
+  }, []);
+
   const onCardDragStart = useCallback((event: DragEvent, task: Task) => {
-    if (!canCompleteByDrag(task)) {
+    if (!canDragTask(task)) {
       event.preventDefault();
       return;
     }
@@ -365,21 +448,32 @@ export default function Tasks({
     } catch {
       // 部分浏览器对自定义拖影有限制，失败不影响拖拽本身。
     }
-  }, [canCompleteByDrag]);
+  }, [canDragTask]);
 
   const onCardDragEnd = useCallback(() => {
     setDraggingId(null);
     setDragOverKind(null);
   }, []);
 
+  // 拖拽到列的合法性与最终调用同一套判定：落点列必须是该任务当前状态能迁移到的列，
+  // 否则 dragover 不 preventDefault（浏览器显示禁止放置），drop 也不发请求。
+  const dragActionFor = useCallback((task: Task, target: TaskStatusKind): 'complete' | 'block' | 'resume' | null => {
+    const from = classifyStatus(task.status).kind;
+    if (from === target) return null;
+    if (target === 'completed' && (from === 'active' || from === 'blocked' || from === 'pending')) return 'complete';
+    if (target === 'blocked' && from === 'active') return 'block';
+    if (target === 'active' && from === 'blocked') return 'resume';
+    return null;
+  }, []);
+
   const onColumnDragOver = useCallback((event: DragEvent, kind: TaskStatusKind) => {
     if (!draggingId) return;
-    // 只有已完成列是合法落点；其余列拒绝放置，拖过去看板不给反馈更明确。
-    if (kind !== 'completed') return;
+    const task = boardTasks.find((item) => item.id === draggingId);
+    if (!task || !dragActionFor(task, kind)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
     if (dragOverKind !== kind) setDragOverKind(kind);
-  }, [draggingId, dragOverKind]);
+  }, [boardTasks, dragActionFor, draggingId, dragOverKind]);
 
   const onColumnDragLeave = useCallback((kind: TaskStatusKind) => {
     setDragOverKind((prev) => (prev === kind ? null : prev));
@@ -390,26 +484,29 @@ export default function Tasks({
     setDragOverKind(null);
     const taskId = draggingId ?? event.dataTransfer.getData('text/plain');
     setDraggingId(null);
-    if (!taskId || kind !== 'completed') return;
+    if (!taskId) return;
     const task = boardTasks.find((item) => item.id === taskId);
-    if (!task || !canCompleteByDrag(task)) return;
+    if (!task) return;
+    const action = dragActionFor(task, kind);
+    if (!action) return;
+    const verb = action === 'complete' ? '完成' : action === 'block' ? '标记阻塞' : '恢复进行中';
     // 乐观提示先行，失败按后端原话回弹说明（未评审/步骤未完都会明确拒绝）。
-    setBoardHint({ kind: 'info', text: `正在完成「${task.title}」…` });
+    setBoardHint({ kind: 'info', text: `正在${verb}「${task.title}」…` });
     try {
-      await api.taskComplete(taskId);
-      setBoardHint({ kind: 'ok', text: `已完成「${task.title}」` });
+      await api.taskAction(taskId, action);
+      setBoardHint({ kind: 'ok', text: `已${verb}「${task.title}」` });
       onRefresh?.();
     } catch (err) {
-      const message = err instanceof Error ? err.message : '完成失败';
+      const message = err instanceof Error ? err.message : `${verb}失败`;
       // 409 多为 final_review 未通过：卡片回原列，并把后端口径说清，不静默吞。
       setBoardHint({
         kind: 'error',
-        text: message.includes('final_review')
+        text: action === 'complete' && message.includes('final_review')
           ? `「${task.title}」需先通过评审才能完成，请打开详情页走 final_review。`
-          : `完成「${task.title}」失败：${message}`,
+          : `${verb}「${task.title}」失败：${message}`,
       });
     }
-  }, [boardTasks, canCompleteByDrag, draggingId, onRefresh]);
+  }, [boardTasks, dragActionFor, draggingId, onRefresh]);
 
   return (
     <>
@@ -684,9 +781,12 @@ export default function Tasks({
                                 task={task}
                                 projectName={showProjectName ? projectBasename(normalizeProject(task.project) || UNCLASSIFIED_PROJECT) : null}
                                 onOpen={openDetail}
-                                draggable={canCompleteByDrag(task)}
+                                draggable={canDragTask(task)}
                                 onDragStart={onCardDragStart}
                                 onDragEnd={onCardDragEnd}
+                                subtasks={task.subtask_progress && task.subtask_progress.total > 0 ? childrenOf(task.id) : undefined}
+                                subtasksOpen={openSubtasksFor === task.id}
+                                onToggleSubtasks={toggleSubtasks}
                               />
                             ))}
                           </div>

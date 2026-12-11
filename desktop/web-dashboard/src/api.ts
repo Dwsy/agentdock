@@ -1135,9 +1135,9 @@ export const api = {
   },
   taskDetail: (id: string) => get<TaskDetail>(`/tasks/${encodeURIComponent(id)}`),
   taskActivity: (id: string) => get<TaskActivity>(`/tasks/${encodeURIComponent(id)}/activity`),
-  // 看板拖拽完成：后端只允许 complete（且要求先 final_review=pass），
-  // 其余迁移（block/resume）仍归 task_manage 工具，控制面板不另开写链路。
-  taskComplete: (id: string) => post<{ ok: boolean; task_id: string; task: unknown }>(`/tasks/${encodeURIComponent(id)}/actions`, { action: 'complete' }),
+  // 看板拖拽：complete 仍受 final_review 门禁；block/resume 复用既有状态机。
+  taskAction: (id: string, action: 'complete' | 'block' | 'resume') =>
+    post<{ ok: boolean; task_id: string; action: string; task: unknown }>(`/tasks/${encodeURIComponent(id)}/actions`, { action }),
   traces: (options: TraceQueryOptions = {}, signal?: AbortSignal) => {
     const params = new URLSearchParams({ limit: String(options.limit ?? 80), view: options.view ?? 'summary' });
     if (options.beforeId !== undefined) params.set('before_id', String(options.beforeId));

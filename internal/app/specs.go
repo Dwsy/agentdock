@@ -83,7 +83,7 @@ func (s ToolSpec) definition(cfg config.Config) ToolDefinition {
 	}
 	inputSchema := contract.InputSchema
 	if toolAcceptsTaskID(s.Name) {
-		inputSchema = withTaskIDInputSchema(inputSchema, cfg)
+		inputSchema = withTaskIDInputSchema(inputSchema, cfg.TaskIDRequired && toolRequiresTaskID(s.Name))
 	}
 	annotations := cloneToolAnnotations(s.Annotations)
 	if canonical, ok := mcpcontract.AnnotationContract(s.Name); ok {
@@ -108,12 +108,16 @@ func toolAcceptsTaskID(name string) bool {
 	return name != "task_create" && name != "task_manage"
 }
 
+func toolRequiresTaskID(name string) bool {
+	return toolAcceptsTaskID(name) && name != "workspace_context"
+}
+
 // withTaskIDInputSchema 注入 task_id 参数。
 //
 // 默认它是可选的关联键；强制模式（AGENTDOCK_TASK_ID_REQUIRED）下把 task_id
 // 写进 required，客户端与模型从 schema 就能看出「这次调用必须挂任务」，
 // 不必等到被服务端拒绝才后知后觉。
-func withTaskIDInputSchema(schema map[string]any, cfg config.Config) map[string]any {
+func withTaskIDInputSchema(schema map[string]any, required bool) map[string]any {
 	if len(schema) == 0 {
 		return schema
 	}
@@ -125,14 +129,14 @@ func withTaskIDInputSchema(schema map[string]any, cfg config.Config) map[string]
 		props = make(map[string]any, 1)
 	}
 	if _, exists := props["task_id"]; !exists {
-		if cfg.TaskIDRequired {
+		if required {
 			props["task_id"] = toolcontract.String("Required AgentDock task ID. Call task_create first and pass the returned task_id in this call.")
 		} else {
 			props["task_id"] = toolcontract.String("Optional AgentDock task ID to associate this tool call with a persistent task.")
 		}
 	}
 	cloned["properties"] = props
-	if cfg.TaskIDRequired {
+	if required {
 		cloned["required"] = withRequiredProperty(schema["required"], "task_id")
 	}
 	return cloned

@@ -80,6 +80,12 @@ func TestTaskIDRequiredMarksTaskIDRequiredInSchema(t *testing.T) {
 				found = true
 			}
 		}
+		if def.Name == "workspace_context" {
+			if _, ok := props["task_id"]; !ok || found {
+				t.Fatalf("workspace_context must retain optional task_id, properties=%#v required=%#v", props, required)
+			}
+			continue
+		}
 		if !found {
 			t.Fatalf("%s should require task_id, got required=%#v", def.Name, required)
 		}

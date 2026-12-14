@@ -45,7 +45,7 @@ func (r *Runtime) agentDockContext(ctx context.Context, nexusLocalOnly bool) (Re
 	if r.cfg.TaskIDRequired {
 		// 强制模式下这条规则是硬约束的说明：模型不知道开关状态时只会试错一次。
 		contextResult.Rules = append(contextResult.Rules,
-			"当前 AgentDock 开启了强制任务 ID：除 task_create / task_manage 外，每次工具调用都必须带 task_id；先调 task_create 拿到 task_id，后续调用原样带回。",
+			"当前 AgentDock 开启了强制任务 ID：workspace_context 可直接调用；除 workspace_context / task_create / task_manage 外，调用须带 task_id。调 task_create 后原样使用返回的 task_id。",
 		)
 	}
 	if !nexusLocalOnly {

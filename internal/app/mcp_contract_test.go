@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/uvwt/agentdock-protocol/mcpcontract"
-	"github.com/uvwt/agentdock/internal/config"
 )
 
 func TestCanonicalToolDefinitionsMatchSharedContract(t *testing.T) {
@@ -26,7 +25,7 @@ func TestCanonicalToolDefinitionsMatchSharedContract(t *testing.T) {
 		}
 		wantInput, _ := mcpcontract.InputSchema(name)
 		if toolAcceptsTaskID(name) {
-			wantInput = withTaskIDInputSchema(wantInput, config.Config{})
+			wantInput = withTaskIDInputSchema(wantInput, false)
 		}
 		var wantOutput map[string]any
 		if name == mcpcontract.ToolAgentDockContext {

@@ -24,6 +24,14 @@ func TestTaskIDRequiredEnforcedOverMCP(t *testing.T) {
 		}
 		tools[tool.Name] = tool
 	}
+	for _, args := range []map[string]any{{}, {"task_id": "tsk_optional_001"}} {
+		workspace, err := harness.session.CallTool(t.Context(), &mcpsdk.CallToolParams{
+			Name: "workspace_context", Arguments: args,
+		})
+		if err != nil || workspace.IsError {
+			t.Fatalf("workspace_context args=%#v result=%#v err=%v", args, workspace, err)
+		}
+	}
 	schema, ok := tools["agentdock_context"].InputSchema.(map[string]any)
 	if !ok {
 		t.Fatalf("agentdock_context input schema = %#v", tools["agentdock_context"].InputSchema)

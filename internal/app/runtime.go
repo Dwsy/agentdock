@@ -471,7 +471,7 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (r
 	}
 	// 强制模式下 schema 把 task_id 列为 required，请求头带的任务 ID 必须补进参数，
 	// 否则「用 X-AgentDock-Task 传任务 ID」的调用方会被参数校验挡下。
-	if r.cfg.TaskIDRequired && toolAcceptsTaskID(name) {
+	if r.cfg.TaskIDRequired && toolRequiresTaskID(name) {
 		if _, ok := args["task_id"].(string); !ok {
 			if headerTaskID := observability.TaskIDFromContext(ctx); headerTaskID != "" {
 				withTaskID := make(map[string]any, len(args)+1)
@@ -542,7 +542,7 @@ func (r *Runtime) compactToolResult(name string, result *Result) {
 // 「先 task_create 再带上 task_id」，也不要留下一条查不到来源的调用记录。
 // 任务 ID 可以来自工具参数，也可以来自 X-AgentDock-Task 请求头。
 func (r *Runtime) requireTaskID(ctx context.Context, name string, args map[string]any) error {
-	if !r.cfg.TaskIDRequired || !toolAcceptsTaskID(name) {
+	if !r.cfg.TaskIDRequired || !toolRequiresTaskID(name) {
 		return nil
 	}
 	if taskID, ok := args["task_id"].(string); ok && strings.TrimSpace(taskID) != "" {

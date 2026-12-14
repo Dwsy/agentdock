@@ -81,6 +81,9 @@ func OpenObject(description string) map[string]any {
 // 才能用同一套单行渲染，不必按工具切换截断规则。
 const IntentMaxLength = 280
 
+// IntentDescription is the short trace-label guidance shared by AgentDock tools.
+const IntentDescription = "Optional short purpose, e.g. 'Verify pagination'. Do not repeat commands, paths, or steps."
+
 // BoundedString 构造带上限的字符串字段。上限让模型侧说明保持一句话，
 // 也保证 trace 预览不会被一段自由文本挤满。
 func BoundedString(description string, maxLength int) map[string]any {

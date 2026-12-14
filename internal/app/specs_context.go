@@ -13,7 +13,7 @@ func contextToolSpecs() []ToolSpec {
 			Name:        "workspace_context",
 			Contract:    canonicalToolContract,
 			Title:       "Workspace context",
-			Description: "Read the current workspace AGENTS.md inheritance chain and workspace-local Skill index. Call before project operations, after switching workspaces, or when workspace rules may have changed. workdir selection is request-local and does not change command defaults.",
+			Description: "Read the current workspace AGENTS.md inheritance chain and workspace-local Skill index. Call before project operations, after switching workspaces, or when workspace rules may have changed. workdir selection is request-local and does not change command defaults. Can be called directly before creating a task; no task ID or AgentDock context call is required.",
 			Handler:     ctxToolHandler((*Runtime).workspaceContextTool),
 		},
 	}

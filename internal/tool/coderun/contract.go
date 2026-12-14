@@ -33,7 +33,7 @@ func InputSchema() map[string]any {
 		"path":    toolcontract.String("Path to a script file containing the same async function body as code (tools/args/console are injected; no module system, imports, or top-level return outside the body). Relative paths resolve from the default working directory, like read_file. Mutually exclusive with code; exactly one of code/path is required."),
 		"persist": toolcontract.Boolean("Optional, default false. Only valid with code: writes the inline code to a server-generated file under the trace root before running and returns it as saved_path, so later runs can use path (or file_edit) instead of resending the whole script."),
 		"args":    toolcontract.OpenObject("Optional JSON object exposed to JavaScript as args. Defaults to {}."),
-		"intent":  toolcontract.BoundedString("Optional one-sentence reason you are composing this script. Shown to humans in the AgentDock control panel trace list.", toolcontract.IntentMaxLength),
+		"intent":  toolcontract.BoundedString(toolcontract.IntentDescription, toolcontract.IntentMaxLength),
 	})
 }
 

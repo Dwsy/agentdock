@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/uvwt/agentdock/internal/taskstate"
 )
 
 func TestRuntimeOverviewCountsTaskStatesAndRecentActiveTasks(t *testing.T) {
@@ -54,5 +56,41 @@ func TestRuntimeOverviewCountsTaskStatesAndRecentActiveTasks(t *testing.T) {
 	}
 	if scope["recent_window_hours"] != 24 {
 		t.Fatalf("overview recent window = %#v, want 24h", scope["recent_window_hours"])
+	}
+}
+
+func TestRuntimeTaskDetailAlwaysReturnsStepArray(t *testing.T) {
+	service, _ := newTaskTestService(t)
+	for _, inputs := range [][]taskstate.TaskStepInput{nil, {{ID: "verify", Title: "验证任务"}}} {
+		created, err := service.tasks.Create("fresh", "newly created task", []string{"done"}, inputs, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := service.RuntimeTask(created.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wire struct {
+			Task struct {
+				ID         string                `json:"id"`
+				Steps      []taskstate.TaskStep  `json:"steps"`
+				Conditions []taskstate.Condition `json:"conditions"`
+				Events     []taskstate.Event     `json:"events"`
+			} `json:"task"`
+		}
+		if err := json.Unmarshal(data, &wire); err != nil {
+			t.Fatal(err)
+		}
+		if wire.Task.ID != created.ID || wire.Task.Steps == nil || len(wire.Task.Steps) != len(inputs) ||
+			wire.Task.Events == nil || len(wire.Task.Conditions) != 1 {
+			t.Fatalf("unexpected task detail JSON: %s", data)
+		}
+		if len(inputs) > 0 && wire.Task.Steps[0].ID != inputs[0].ID {
+			t.Fatalf("step was lost: %#v", wire.Task.Steps)
+		}
 	}
 }

@@ -23,8 +23,9 @@ type taskActivityCall struct {
 }
 
 // taskActivityChange 是任务活动视图里的文件变更投影。
-// 与 FileChangeEntry 分离：活动契约只要文件维度，不再重复调用维度字段。
+// CallID 直接关联调用；本地调用的 TraceID 可以为空。
 type taskActivityChange struct {
+	CallID     uint64    `json:"call_id"`
 	TraceID    string    `json:"trace_id"`
 	Tool       string    `json:"tool"`
 	StartedAt  time.Time `json:"started_at"`
@@ -41,6 +42,15 @@ type taskActivityChange struct {
 // 把任务↔调用↔文件三者串成一条活动线。trace 关闭时返回 mode=off 与空数组：
 // UI 必须能区分“没开历史”和“这个任务没有活动”。
 func (r *Runtime) RuntimeTaskActivity(id string) (Result, error) {
+	return r.runtimeTaskActivity(id, false)
+}
+
+// RuntimeTaskActivitySummary omits diff bodies until the file panel is opened.
+func (r *Runtime) RuntimeTaskActivitySummary(id string) (Result, error) {
+	return r.runtimeTaskActivity(id, true)
+}
+
+func (r *Runtime) runtimeTaskActivity(id string, summary bool) (Result, error) {
 	taskID := strings.TrimSpace(id)
 	if r.traces == nil {
 		return Result{
@@ -67,7 +77,12 @@ func (r *Runtime) RuntimeTaskActivity(id string) (Result, error) {
 			TraceID:    record.TraceID,
 		})
 		for _, change := range record.FileChanges {
+			diff := change.Diff
+			if summary {
+				diff = ""
+			}
 			changes = append(changes, taskActivityChange{
+				CallID:     record.ID,
 				TraceID:    record.TraceID,
 				Tool:       record.Tool,
 				StartedAt:  record.StartedAt.UTC(),
@@ -76,7 +91,7 @@ func (r *Runtime) RuntimeTaskActivity(id string) (Result, error) {
 				MoveTo:     change.MoveTo,
 				Insertions: change.Insertions,
 				Deletions:  change.Deletions,
-				Diff:       change.Diff,
+				Diff:       diff,
 				Truncated:  change.Truncated,
 			})
 		}

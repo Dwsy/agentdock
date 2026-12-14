@@ -986,6 +986,14 @@ func Dispatch(ctx context.Context, runtime Runtime, request Request) (map[string
 				Code: "TASK_ACTIVITY_UNSUPPORTED", Message: "runtime does not support task activity", Category: "not_found",
 			}
 		}
+		if request.queryValue("view") == "summary" {
+			if summary, ok := runtime.(interface {
+				RuntimeTaskActivitySummary(string) (app.Result, error)
+			}); ok {
+				result, err := summary.RuntimeTaskActivitySummary(taskID)
+				return map[string]any(result), err
+			}
+		}
 		result, err := activity.RuntimeTaskActivity(taskID)
 		return map[string]any(result), err
 	case isTaskPath && taskSub == "actions":

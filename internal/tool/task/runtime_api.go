@@ -97,7 +97,24 @@ func (s *Service) RuntimeTask(id string) (Result, error) {
 	if err != nil {
 		return nil, taskToolError(err)
 	}
-	return Result{"ok": true, "source": "agentdock-api", "action": "get", "task": task}, nil
+	// The dashboard iterates these collections, including on newly created tasks.
+	// Keep the storage and MCP representations compact; only the detail API needs this shape.
+	detail := struct {
+		taskstate.Task
+		Steps      []taskstate.TaskStep  `json:"steps"`
+		Conditions []taskstate.Condition `json:"conditions"`
+		Events     []taskstate.Event     `json:"events"`
+	}{Task: task, Steps: task.Steps, Conditions: task.Conditions, Events: task.Events}
+	if detail.Steps == nil {
+		detail.Steps = []taskstate.TaskStep{}
+	}
+	if detail.Conditions == nil {
+		detail.Conditions = []taskstate.Condition{}
+	}
+	if detail.Events == nil {
+		detail.Events = []taskstate.Event{}
+	}
+	return Result{"ok": true, "source": "agentdock-api", "action": "get", "task": detail}, nil
 }
 
 func (s *Service) RuntimeTaskDelete(id string) (Result, error) {

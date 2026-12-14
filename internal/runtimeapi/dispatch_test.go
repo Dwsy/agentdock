@@ -667,3 +667,23 @@ func TestDispatchHealthRoute(t *testing.T) {
 		t.Fatalf("unexpected forced health dispatch: force=%v res=%#v", stub.lastForce, res)
 	}
 }
+
+type taskActivitySummaryStub struct{ taskRuntimeStub }
+
+func (r *taskActivitySummaryStub) RuntimeTaskActivitySummary(id string) (app.Result, error) {
+	return app.Result{"task_id": id, "summary": true}, nil
+}
+
+func TestDispatchTaskActivitySummaryIsOptIn(t *testing.T) {
+	stub := &taskActivitySummaryStub{}
+	for _, view := range []string{"summary", "full", ""} {
+		result, err := Dispatch(context.Background(), stub, Request{
+			Method: "GET",
+			Path:   "/internal/runtime/tasks/tsk_1/activity",
+			Query:  url.Values{"view": {view}},
+		})
+		if err != nil || result["task_id"] != "tsk_1" || (result["summary"] == true) != (view == "summary") {
+			t.Fatalf("view %q: result=%#v err=%v", view, result, err)
+		}
+	}
+}

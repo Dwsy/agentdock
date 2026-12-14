@@ -85,8 +85,24 @@ func TestRuntimeTaskActivityAggregatesCallsAndFileChanges(t *testing.T) {
 		t.Fatalf("file_changes = %#v", result)
 	}
 	change := changes[0]
+	if change.CallID == 0 || change.CallID != calls[1].ID {
+		t.Fatalf("file change must link to the file_edit call: %#v, calls=%#v", change, calls)
+	}
 	if change.Tool != "file_edit" || change.Path == "" || change.Action != "edit" || change.Diff == "" {
 		t.Fatalf("change projection = %#v", change)
+	}
+
+	summary, err := rt.RuntimeTaskActivitySummary("tsk_0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	summaryChanges := summary["file_changes"].([]taskActivityChange)
+	if summary["call_count"] != 2 || summary["change_count"] != 1 || len(summaryChanges) != 1 {
+		t.Fatalf("activity summary counts changed: %#v", summary)
+	}
+	change.Diff = ""
+	if summaryChanges[0] != change {
+		t.Fatalf("activity summary should omit only diff: %#v", summaryChanges[0])
 	}
 
 	// JSON 契约：Swift 端解码器依赖这些字段名，改名必须先改 UI。
@@ -98,7 +114,7 @@ func TestRuntimeTaskActivityAggregatesCallsAndFileChanges(t *testing.T) {
 	for _, field := range []string{
 		`"task_id"`, `"mode"`, `"calls"`, `"file_changes"`, `"call_count"`, `"change_count"`,
 		`"id"`, `"tool"`, `"source"`, `"started_at"`, `"duration_ms"`, `"success"`, `"trace_id"`,
-		`"path"`, `"action"`, `"move_to"`, `"insertions"`, `"deletions"`, `"diff"`, `"truncated"`,
+		`"call_id"`, `"path"`, `"action"`, `"move_to"`, `"insertions"`, `"deletions"`, `"diff"`, `"truncated"`,
 	} {
 		if !strings.Contains(body, field) {
 			t.Fatalf("activity JSON is missing %s: %s", field, body)

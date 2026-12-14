@@ -1,0 +1,105 @@
+/* Presets tint shared surfaces, not semantic status colors or the user's custom image. */
+:root[data-theme-preset='ocean']:not(.dark) {
+  --background: #e7eff9;
+  --foreground: #192e49;
+  --muted-foreground: #455972;
+  --panel: #f5f9ff;
+  --card: #f9fbff;
+  --popover: #f4f8ff;
+  --code-surface: #eaf1fa;
+  --glass-state: #d9e7fa;
+  --glass-state-edge: #7b9dc3;
+  --ring: #255c9b;
+}
+:root[data-theme-preset='ocean'].dark {
+  --background: #111d33;
+  --foreground: #ebf3ff;
+  --muted-foreground: #b9cde8;
+  --panel: #192942;
+  --card: #203552;
+  --popover: #1b2d49;
+  --code-surface: #101d32;
+  --glass-state: #28466b;
+  --glass-state-edge: #6387b6;
+  --chrome-solid: #15243d;
+  --ring: #9ac5ff;
+}
+:root[data-theme-preset='forest']:not(.dark) {
+  --background: #e8f0e9;
+  --foreground: #20392f;
+  --muted-foreground: #425d50;
+  --panel: #f3f9f3;
+  --card: #f8fcf8;
+  --popover: #f3f9f3;
+  --code-surface: #e8f1ea;
+  --glass-state: #d9ebdd;
+  --glass-state-edge: #789b84;
+  --ring: #256440;
+}
+:root[data-theme-preset='forest'].dark {
+  --background: #121f1a;
+  --foreground: #e8f5ec;
+  --muted-foreground: #bacfc1;
+  --panel: #1d2d25;
+  --card: #26392f;
+  --popover: #23332a;
+  --code-surface: #111f18;
+  --glass-state: #314b3b;
+  --glass-state-edge: #688e76;
+  --chrome-solid: #19271f;
+  --ring: #a2d4b1;
+}
+:root[data-theme-preset='amber']:not(.dark) {
+  --background: #f7eee0;
+  --foreground: #3c2b20;
+  --muted-foreground: #654f3b;
+  --panel: #fffbf2;
+  --card: #fffdf7;
+  --popover: #fffaf0;
+  --code-surface: #f6ecdd;
+  --glass-state: #f3e3ca;
+  --glass-state-edge: #a88c60;
+  --ring: #825621;
+}
+:root[data-theme-preset='amber'].dark {
+  --background: #251b15;
+  --foreground: #fff1e2;
+  --muted-foreground: #dbc5af;
+  --panel: #32251e;
+  --card: #422f24;
+  --popover: #3a2a22;
+  --code-surface: #251912;
+  --glass-state: #543b2c;
+  --glass-state-edge: #9b765b;
+  --chrome-solid: #2b201a;
+  --ring: #f2bc8b;
+}
+:root[data-theme-preset='plum']:not(.dark) {
+  --background: #f0e9f6;
+  --foreground: #372549;
+  --muted-foreground: #5e4b70;
+  --panel: #faf5ff;
+  --card: #fdfaff;
+  --popover: #fbf6ff;
+  --code-surface: #f0e8f7;
+  --glass-state: #eaddf4;
+  --glass-state-edge: #9f83b7;
+  --ring: #73499e;
+}
+:root[data-theme-preset='plum'].dark {
+  --background: #24182d;
+  --foreground: #f8eeff;
+  --muted-foreground: #d4c0e1;
+  --panel: #34243f;
+  --card: #413151;
+  --popover: #3a2a46;
+  --code-surface: #25192e;
+  --glass-state: #4e385f;
+  --glass-state-edge: #9475ae;
+  --chrome-solid: #2b2036;
+  --ring: #dcb7ff;
+}
+:root:is([data-theme-preset='ocean'], [data-theme-preset='forest'], [data-theme-preset='amber'], [data-theme-preset='plum']) .dashboard-wallpaper {
+  --classic-wallpaper: none;
+  background: radial-gradient(ellipse at 82% 8%, var(--glass-state), transparent 67%), var(--background);
+}

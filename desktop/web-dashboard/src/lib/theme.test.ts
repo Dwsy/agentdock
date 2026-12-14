@@ -3,7 +3,10 @@ import test from 'node:test';
 import {
   LEGACY_THEME_KEY,
   THEME_MODE_KEY,
-  nextThemeMode,
+  THEME_CYCLE,
+  THEME_PRESET_KEY,
+  THEME_PRESETS,
+  readThemePreset,
   parseThemeMode,
   readThemeMode,
   resolveDark,
@@ -64,11 +67,17 @@ test('存储抛错时按跟随系统处理', () => {
   assert.equal(readThemeMode(broken), 'system');
 });
 
-test('按钮循环顺序是 跟随系统 → 浅色 → 深色', () => {
-  assert.equal(nextThemeMode('system'), 'light');
-  assert.equal(nextThemeMode('light'), 'dark');
-  assert.equal(nextThemeMode('dark'), 'system');
-  assert.equal(themeModeLabel('system'), '跟随系统');
-  assert.equal(themeModeLabel('light'), '浅色');
-  assert.equal(themeModeLabel('dark'), '深色');
+test('模式顺序固定，标签用于主题设置', () => {
+  assert.deepEqual(THEME_CYCLE.map(themeModeLabel), ['跟随系统', '浅色', '深色']);
+});
+
+test('内置主题能独立恢复，非法值和存储错误回退到经典', () => {
+  for (const preset of Object.keys(THEME_PRESETS)) {
+    assert.equal(readThemePreset(fakeStorage({ [THEME_PRESET_KEY]: preset })), preset);
+  }
+  for (const preset of ['', 'unknown', '__proto__', 'constructor']) {
+    assert.equal(readThemePreset(fakeStorage({ [THEME_PRESET_KEY]: preset })), 'classic');
+  }
+  assert.equal(readThemePreset(null), 'classic');
+  assert.equal(readThemePreset({ getItem: () => { throw new Error('blocked'); } }), 'classic');
 });

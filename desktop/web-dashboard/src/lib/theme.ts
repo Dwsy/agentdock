@@ -14,7 +14,7 @@ export const THEME_MODE_KEY = 'agentdock-theme-mode';
 /** 旧布尔开关的键，只用于迁移清理。 */
 export const LEGACY_THEME_KEY = 'agentdock-theme';
 
-/** 点一下按钮的循环顺序：跟随系统 → 浅色 → 深色 → 跟随系统。 */
+/** 主题设置中的显示顺序。 */
 export const THEME_CYCLE: readonly ThemeMode[] = ['system', 'light', 'dark'];
 
 /** 只接受已知取值，其余（含 null、损坏数据）一律回到跟随系统。 */
@@ -49,15 +49,32 @@ export function resolveDark(mode: ThemeMode, systemDark: boolean): boolean {
   return systemDark;
 }
 
-/** 循环到下一个模式，供单按钮切换用。 */
-export function nextThemeMode(mode: ThemeMode): ThemeMode {
-  const index = THEME_CYCLE.indexOf(mode);
-  return THEME_CYCLE[(index + 1) % THEME_CYCLE.length];
-}
-
 /** 模式的中文名，用于按钮 title / aria-label。 */
 export function themeModeLabel(mode: ThemeMode): string {
   if (mode === 'light') return '浅色';
   if (mode === 'dark') return '深色';
   return '跟随系统';
+}
+
+export const THEME_PRESET_KEY = 'agentdock-theme-preset';
+
+// Each palette has a light and a dark version, including when the system switches automatically.
+export const THEME_PRESETS = {
+  classic: { label: '经典',  swatches: ['#f0f0f0', '#131a23'] },
+  ocean:   { label: '海盐蓝', swatches: ['#e7eff9', '#111d33'] },
+  forest:  { label: '苔原绿', swatches: ['#e8f0e9', '#121f1a'] },
+  amber:   { label: '暖砂金', swatches: ['#f7eee0', '#251b15'] },
+  plum:    { label: '暮紫',   swatches: ['#f0e9f6', '#24182d'] },
+} as const;
+
+export type ThemePreset = keyof typeof THEME_PRESETS;
+
+export function readThemePreset(storage: Pick<Storage, 'getItem'> | null | undefined): ThemePreset {
+  try {
+    const raw = storage?.getItem(THEME_PRESET_KEY);
+    if (raw && Object.hasOwn(THEME_PRESETS, raw)) return raw as ThemePreset;
+  } catch {
+    // Browser storage can be unavailable.
+  }
+  return 'classic';
 }

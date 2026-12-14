@@ -120,7 +120,7 @@ export default function DashboardBackground({ dialogRef }: { dialogRef: RefObjec
       </div>
       <dialog
         ref={dialogRef}
-        className="background-dialog bg-popover text-popover-foreground"
+        className="appearance-dialog bg-popover text-popover-foreground"
         aria-labelledby="background-title"
         aria-describedby="background-storage-note"
       >

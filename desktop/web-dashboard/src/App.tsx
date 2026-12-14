@@ -5,9 +5,6 @@ import {
   RefreshCw,
   Radio,
   WifiOff,
-  Sun,
-  Moon,
-  Monitor,
   LayoutDashboard,
   ChartNoAxesCombined,
   ScrollText,
@@ -55,16 +52,18 @@ import ManualLLMPage from './pages/ManualLLM';
 import PrivacyPage from './pages/Privacy';
 import RemoteAccessPage from './pages/RemoteAccess';
 import DashboardBackground from './components/DashboardBackground';
+import DashboardTheme from './components/DashboardTheme';
 import TaskDetailModal from './components/TaskDetailModal';
 import { Panel } from './ui';
 import { useHashRoute } from './lib/useHashRoute';
 import { usePersistedState } from './lib/usePersistedState';
 import {
   THEME_MODE_KEY,
-  nextThemeMode,
+  THEME_PRESET_KEY,
+  readThemePreset,
+  type ThemePreset,
   readThemeMode,
   resolveDark,
-  themeModeLabel,
   type ThemeMode,
 } from './lib/theme';
 
@@ -162,9 +161,9 @@ function BackgroundButton({ onClick }: { onClick: () => void }) {
       aria-label="背景设置"
       aria-haspopup="dialog"
       title="背景设置"
-      className="background-trigger u-press glass-control inline-flex h-7 w-full items-center justify-center gap-1.5 rounded-[8px] px-2.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+      className="background-trigger u-press glass-control inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground hover:text-foreground"
     >
-      <ImageIcon size={13} aria-hidden="true" /> 背景
+      <ImageIcon size={13} aria-hidden="true" />
     </button>
   );
 }
@@ -177,6 +176,7 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
   // 外观模式：跟随系统 / 浅色 / 深色。存的是用户意图，不是当前渲染结果，
   // 否则系统在日落后切深色会把「跟随系统」写成「深色」。
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => readThemeMode(safeLocalStorage()));
+  const [themePreset, setThemePreset] = useState<ThemePreset>(() => readThemePreset(safeLocalStorage()));
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false,
   );
@@ -299,13 +299,15 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
+    document.documentElement.dataset.themePreset = themePreset;
     document.querySelector('meta[name=color-scheme]')?.setAttribute('content', dark ? 'dark' : 'light');
     try {
       localStorage.setItem(THEME_MODE_KEY, themeMode);
+      localStorage.setItem(THEME_PRESET_KEY, themePreset);
     } catch {
       // 隐私模式下 localStorage 可能不可写，忽略即可
     }
-  }, [dark, themeMode]);
+  }, [dark, themeMode, themePreset]);
 
   // 移动端抽屉：Esc 关闭、移焦到关闭按钮、关闭后把焦点还给触发按钮。
   useEffect(() => {
@@ -523,17 +525,13 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
             >
               <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
             </button>
-            <div className="min-w-0 flex-1">
-              <BackgroundButton onClick={onOpenBackground} />
-            </div>
-            <button
-              onClick={() => setThemeMode((mode) => nextThemeMode(mode))}
-              aria-label={`外观：${themeModeLabel(themeMode)}，点击切换到${themeModeLabel(nextThemeMode(themeMode))}`}
-              title={`外观：${themeModeLabel(themeMode)}（点击切换到${themeModeLabel(nextThemeMode(themeMode))}）`}
-              className="u-press glass-control flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2"
-            >
-              {themeMode === 'system' ? <Monitor size={14} /> : themeMode === 'light' ? <Sun size={14} /> : <Moon size={14} />}
-            </button>
+            <BackgroundButton onClick={onOpenBackground} />
+            <DashboardTheme
+              mode={themeMode}
+              preset={themePreset}
+              onModeChange={setThemeMode}
+              onPresetChange={setThemePreset}
+            />
           </div>
         </div>
 

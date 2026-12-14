@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -26,6 +29,38 @@ func TestDashboardWallpaperCSP(t *testing.T) {
 	const want = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; media-src 'self' blob:; frame-src 'self' blob:; object-src 'self' blob:; font-src 'self' data:; connect-src 'self'; base-uri 'self'; frame-ancestors 'none'"
 	if got := recorder.Header().Get("Content-Security-Policy"); got != want {
 		t.Fatalf("dashboard CSP = %q, want %q", got, want)
+	}
+}
+
+func TestDashboardThemeBootstrapUsesSameOriginScript(t *testing.T) {
+	if _, err := fs.Stat(dashboardFS, "dashboard/dist/index.html"); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			t.Skip("build the dashboard to check its embedded assets")
+		}
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	registerDashboard(mux, testConfig(t), nil, http.NotFoundHandler())
+	get := func(path string) *httptest.ResponseRecorder {
+		r := httptest.NewRecorder()
+		mux.ServeHTTP(r, newLocalRuntimeRequest(http.MethodGet, "http://127.0.0.1:8765"+path, nil))
+		if r.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d, want 200", path, r.Code)
+		}
+		return r
+	}
+	const themePath = "/dashboard/theme-init.js"
+	body := get("/dashboard/").Body.String()
+	if !strings.Contains(body, `src="`+themePath+`"`) {
+		t.Fatal("dashboard must load the theme initializer from its own origin")
+	}
+	for _, tag := range regexp.MustCompile(`(?i)<script\b[^>]*>`).FindAllString(body, -1) {
+		if !strings.Contains(tag, " src=") {
+			t.Fatalf("dashboard CSP blocks inline script: %s", tag)
+		}
+	}
+	if asset := get(themePath); !strings.Contains(asset.Header().Get("Content-Type"), "javascript") {
+		t.Fatalf("theme bootstrap has incorrect content type: %q", asset.Header().Get("Content-Type"))
 	}
 }
 

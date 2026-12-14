@@ -95,6 +95,10 @@ func (svc *Service) newHostCommandInvocation(ctx context.Context, request ExecRe
 	}
 	releaseOnError = false
 	cfg := svc.config()
+	shell := session.ShellSpec{Path: cfg.CommandShell, Args: cfg.CommandShellArgs}
+	if strings.TrimSpace(request.SkillRef) == "" {
+		shell, commandEnv = applyHostBashProfile(cfg, shell, commandEnv, request.Env)
+	}
 	command := request.Cmd
 	if rewritten, changed := rewriteCommandForRTK(cfg, command); changed {
 		command = rewritten
@@ -105,7 +109,7 @@ func (svc *Service) newHostCommandInvocation(ctx context.Context, request ExecRe
 	}
 	return commandInvocation{
 		command: command, workdir: workdir, env: commandEnv, skillRelease: lease.Release,
-		shell: session.ShellSpec{Path: cfg.CommandShell, Args: cfg.CommandShellArgs},
+		shell: shell,
 	}, nil
 }
 

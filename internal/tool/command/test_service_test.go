@@ -66,7 +66,7 @@ func (s *Service) observeArgs(args map[string]any) (Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.Observe(request)
+	return s.Observe(context.Background(), request)
 }
 
 func (s *Service) actArgs(args map[string]any) (Result, error) {
@@ -99,7 +99,7 @@ func (s *Service) sessionStatusArgs(args map[string]any) (Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.sessionStatus(request)
+	return s.sessionStatus(context.Background(), request)
 }
 
 func (s *Service) writeStdinArgs(args map[string]any) (Result, error) {

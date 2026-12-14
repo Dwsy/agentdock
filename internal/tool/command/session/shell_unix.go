@@ -22,6 +22,9 @@ func shellCommandSpec(ctx context.Context, command string, spec ShellSpec) *exec
 	if shell == "" {
 		shell = "/bin/bash"
 	}
+	if spec.Startup != "" {
+		command = spec.Startup + "\n" + command
+	}
 	args := spec.shellArgs()
 	return exec.CommandContext(ctx, shell, append(args, command)...)
 }

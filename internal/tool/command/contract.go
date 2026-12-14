@@ -27,7 +27,7 @@ func InputSchema(name string) (map[string]any, bool) {
 	switch name {
 	case ToolBash:
 		props["cmd"] = stringProp("Command to run.")
-		props["intent"] = toolcontract.BoundedString("Optional one-sentence reason you are running this command. Shown to humans in the AgentDock control panel trace list.", toolcontract.IntentMaxLength)
+		props["intent"] = toolcontract.BoundedString(toolcontract.IntentDescription, toolcontract.IntentMaxLength)
 		props["workdir"] = stringProp(WorkdirDescription())
 		AddRuntimeProperties(props)
 		props["skill_ref"] = stringProp("Optional exact Skill reference returned by AgentDock context. When workdir is omitted, the command runs from that resolved Skill root and keeps its content read-locked for the command lifetime. Managed Skills also receive a private persistent SKILL_DATA_DIR.")
@@ -42,6 +42,9 @@ func InputSchema(name string) (map[string]any, bool) {
 	case ToolSessionObserve:
 		props["action"] = map[string]any{"type": "string", "description": "Read-only session action.", "enum": []string{"list", "status"}}
 		props["session_id"] = stringProp("Session id returned by bash, required for status.")
+		wait := boundedIntProp("Optional seconds to wait for a running session to finish (status only). Defaults to 0; returns the current status and unread output if the wait ends first.", 0, maxSessionObserveWaitSeconds)
+		wait["default"] = 0
+		props["wait_seconds"] = wait
 		props["max_output_bytes"] = boundedIntProp("Maximum output bytes. Defaults to 51200 (50KB) and is capped at 4194304.", 1, MaxOutputBytes)
 	case ToolSessionAct:
 		props["action"] = map[string]any{"type": "string", "description": "Mutating session action.", "enum": []string{"write", "kill", "kill_all"}}

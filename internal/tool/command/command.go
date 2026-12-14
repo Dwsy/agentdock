@@ -448,10 +448,24 @@ func waitForSessionsCompletion(sessions []*session.Session, timeout time.Duratio
 	return completed, timedOut
 }
 
-func (svc *Service) sessionStatus(request SessionObserveRequest) (Result, error) {
+func (svc *Service) sessionStatus(ctx context.Context, request SessionObserveRequest) (Result, error) {
 	s, ok := svc.sessions.Get(request.SessionID)
 	if !ok {
 		return nil, toolError("SESSION_NOT_FOUND", "session not found", "not_found")
+	}
+	if request.WaitSeconds > 0 {
+		timer := time.NewTimer(time.Duration(request.WaitSeconds) * time.Second)
+		defer timer.Stop()
+		select {
+		case <-s.Done:
+		case <-timer.C:
+		case <-ctx.Done():
+			// A cancelled observer must not consume output or stop the process.
+			return nil, ctx.Err()
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
 	maxBytes := commandOutputLimit(request.MaxOutputBytes)
 	select {

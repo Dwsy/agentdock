@@ -6,6 +6,8 @@ package session
 type ShellSpec struct {
 	Path string
 	Args []string
+	// Startup is trusted initialization for the Unix shell, not part of the reported command.
+	Startup string
 }
 
 // shellArgs returns the flag list used to pass a command string to the shell.

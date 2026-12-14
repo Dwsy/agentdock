@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"os"
 	"os/exec"
 	"sort"
@@ -721,9 +721,12 @@ func adjustCursorAfterDrop(cursor, dropped int) int {
 }
 
 func newID() (string, error) {
-	raw := make([]byte, 12)
-	if _, err := rand.Read(raw); err != nil {
+	// Share task IDs' compact prefix + lowercase base36 convention, not their
+	// counter: callers use this opaque handle for status, stdin, and kill.
+	// Retain the full 96 bits of randomness while saving at least ten characters.
+	var raw [12]byte
+	if _, err := rand.Read(raw[:]); err != nil {
 		return "", err
 	}
-	return "session-" + hex.EncodeToString(raw), nil
+	return "sh_" + new(big.Int).SetBytes(raw[:]).Text(36), nil
 }

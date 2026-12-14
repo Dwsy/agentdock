@@ -176,6 +176,7 @@ type Config struct {
 	CommandEnvFromEnv            map[string]string
 	CommandShell                 string
 	CommandShellArgs             []string
+	BashProfile                  string // Optional administrator-selected absolute startup file.
 	RTKEnabled                   bool
 	RTKReadEnabled               bool
 	RTKReadLevel                 string
@@ -414,6 +415,7 @@ func FromEnv() (Config, error) {
 		CommandEnvFromEnv:            commandEnvFromEnv,
 		CommandShell:                 commandShell,
 		CommandShellArgs:             []string{"-c"},
+		BashProfile:                  strings.TrimSpace(os.Getenv("AGENTDOCK_BASH_PROFILE")),
 		RTKEnabled:                   rtkEnabled,
 		RTKReadEnabled:               rtkReadEnabled,
 		RTKReadLevel:                 rtkReadLevel,
@@ -464,6 +466,9 @@ func FromEnv() (Config, error) {
 }
 
 func (c *Config) Normalize() error {
+	if c.BashProfile != "" && !filepath.IsAbs(c.BashProfile) {
+		return errors.New("AGENTDOCK_BASH_PROFILE must be an absolute path")
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("resolve user home for AgentDock directories: %w", err)

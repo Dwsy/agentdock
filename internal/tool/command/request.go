@@ -23,6 +23,7 @@ type ExecRequest struct {
 }
 
 type SessionObserveRequest struct {
+	WaitSeconds    int    `json:"wait_seconds,omitempty"`
 	Action         string `json:"action,omitempty"`
 	SessionID      string `json:"session_id,omitempty"`
 	MaxOutputBytes *int   `json:"max_output_bytes,omitempty"`

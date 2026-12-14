@@ -1,8 +1,17 @@
 package command
 
-import "strings"
+import (
+	"context"
+	"strings"
+)
 
-func (s *Service) Observe(request SessionObserveRequest) (Result, error) {
+const maxSessionObserveWaitSeconds = 45
+
+// Observe lists sessions or inspects one session, optionally waiting for it to finish.
+func (s *Service) Observe(ctx context.Context, request SessionObserveRequest) (Result, error) {
+	if request.WaitSeconds < 0 || request.WaitSeconds > maxSessionObserveWaitSeconds {
+		return nil, toolErrorDetails("INVALID_ARGUMENT", "wait_seconds must be between 0 and 45", "validation", map[string]any{"wait_seconds": request.WaitSeconds})
+	}
 	action := strings.ToLower(strings.TrimSpace(request.Action))
 	if action == "" {
 		action = "list"
@@ -11,7 +20,7 @@ func (s *Service) Observe(request SessionObserveRequest) (Result, error) {
 	case "list":
 		return s.listSessions()
 	case "status":
-		return s.sessionStatus(request)
+		return s.sessionStatus(ctx, request)
 	default:
 		return nil, toolErrorDetails("INVALID_ACTION", "unsupported session_observe action", "validation", map[string]any{"action": request.Action, "allowed": []string{"list", "status"}})
 	}

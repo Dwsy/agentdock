@@ -46,7 +46,11 @@ func TestStartCapturesCompleteOutputAndExitState(t *testing.T) {
 	if err := s.WaitError(); err == nil {
 		t.Fatal("WaitError() = nil, want exit error")
 	}
+	assertShortSessionID(t, s.ID)
 	result := s.Snapshot("exited", 1<<20)
+	if result.SessionID != s.ID {
+		t.Fatalf("snapshot session id = %q, want %q", result.SessionID, s.ID)
+	}
 	if result.Stdout != "stdout-value" {
 		t.Fatalf("stdout = %#v", result.Stdout)
 	}
@@ -219,9 +223,7 @@ func TestNewIDIsUniqueUnderConcurrency(t *testing.T) {
 	}
 	seen := make(map[string]struct{}, count)
 	for id := range ids {
-		if !strings.HasPrefix(id, "session-") {
-			t.Fatalf("id = %q, want session- prefix", id)
-		}
+		assertShortSessionID(t, id)
 		if _, exists := seen[id]; exists {
 			t.Fatalf("duplicate id = %q", id)
 		}
@@ -229,6 +231,29 @@ func TestNewIDIsUniqueUnderConcurrency(t *testing.T) {
 	}
 	if len(seen) != count {
 		t.Fatalf("unique ids = %d, want %d", len(seen), count)
+	}
+}
+
+func assertShortSessionID(t *testing.T, id string) {
+	t.Helper()
+	suffix, ok := strings.CutPrefix(id, "sh_")
+	if !ok || len(suffix) == 0 || len(suffix) > 19 {
+		t.Fatalf("session id = %q, want sh_ plus at most 19 base36 characters", id)
+	}
+	for _, c := range suffix {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z') {
+			t.Fatalf("session id = %q, want lowercase base36", id)
+		}
+	}
+}
+
+func TestStoreLookupAcceptsLegacySessionID(t *testing.T) {
+	const id = "session-71925a54b401a5b4434ac9dd"
+	s := &Session{ID: id}
+	store := NewStore()
+	store.Add(s)
+	if got, ok := store.Get(id); !ok || got != s {
+		t.Fatalf("get legacy id = %p, %v; want %p, true", got, ok, s)
 	}
 }
 

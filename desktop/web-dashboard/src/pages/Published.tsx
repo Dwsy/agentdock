@@ -132,6 +132,8 @@ export default function PublishedPage({
   const [revoking, setRevoking] = useState(false);
   const [actionFeedback, setActionFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [nexusLink, setNexusLink] = useState<{ artifactId: string; url: string }>();
+  const [linkTarget, setLinkTarget] = useState<string>();
 
   const items = data.artifacts ?? [];
 
@@ -174,6 +176,22 @@ export default function PublishedPage({
     navigator.clipboard?.writeText(value);
     setCopiedKey(key);
     setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1500);
+  };
+
+  const selectedUrl = selected?.url || (selected?.artifact_id === nexusLink?.artifactId ? nexusLink?.url : undefined);
+  const createNexusLink = async () => {
+    if (!selected || linkTarget) return;
+    const artifactId = selected.artifact_id;
+    setLinkTarget(artifactId);
+    setActionFeedback(null);
+    try {
+      const result = await api.artifactNexusLink(artifactId);
+      setNexusLink({ artifactId, url: result.url });
+    } catch (error) {
+      setActionFeedback({ type: 'err', text: '无法生成 Nexus 链接：' + (error instanceof Error ? error.message : String(error)) });
+    } finally {
+      setLinkTarget(undefined);
+    }
   };
 
   const handlePickFile = (file: File | null) => {
@@ -230,7 +248,7 @@ export default function PublishedPage({
       }
       setPublishFeedback({
         type: 'ok',
-        text: `已发布 ${res.artifact?.filename || '文件'}`,
+        text: `${res.artifact?.url ? '已发布' : '已保存到本机'} ${res.artifact?.filename || '文件'}`,
         url: res.artifact?.url || undefined,
       });
       await onRefresh();
@@ -268,7 +286,7 @@ export default function PublishedPage({
       await api.artifactRevoke(id);
       setConfirmRevokeId(null);
       if (selectedId === id) setSelectedId(null);
-      setActionFeedback({ type: 'ok', text: '发布已撤销，公网下载链接已立即失效' });
+      setActionFeedback({ type: 'ok', text: '发布已撤销，分享链接已失效' });
       await onRefresh();
     } catch (err: any) {
       setActionFeedback({ type: 'err', text: `撤销失败：${err?.message || err}` });
@@ -313,7 +331,7 @@ export default function PublishedPage({
           <div className="mb-4 flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-600 dark:text-amber-400">
             <AlertTriangle size={14} className="shrink-0" />
             <span>
-              未配置公网基址（<code className="rounded bg-amber-500/15 px-1 font-mono">AGENTDOCK_SERVER_URL</code>），暂不生成公网签名链接；本机预览、管理与下载仍可正常使用。
+              本机上传、预览和下载不需要公网地址。{data.nexus_paired ? '要分享文件，可手动生成 Nexus 临时链接，无需公开 Core。' : '要分享文件，可先配对 Nexus Workers。'}
             </span>
           </div>
         )}
@@ -338,7 +356,7 @@ export default function PublishedPage({
                     publishMode === 'upload' ? 'glass-chosen text-foreground' : 'text-muted-foreground'
                   }`}
                 >
-                  <Upload size={13} /> 上传文件发布
+                  <Upload size={13} /> 上传文件
                 </button>
               </div>
               <div className="flex items-center gap-2 text-xs">
@@ -410,7 +428,7 @@ export default function PublishedPage({
                     className="glass-primary flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-medium text-primary-foreground disabled:opacity-40"
                   >
                     {publishing ? <RefreshCw size={13} className="animate-spin" /> : <Upload size={13} />}
-                    {publishing ? '上传发布中…' : '上传并发布'}
+                    {publishing ? '正在上传…' : data.configured ? '上传并发布' : '上传到本机'}
                   </button>
                 </div>
               </div>
@@ -588,23 +606,32 @@ export default function PublishedPage({
                     </button>
                   </div>
 
-                  {/* 公网签名链接 */}
-                  {selected.url && (
+                  {/* Upload is local; sharing through Nexus is an explicit request. */}
+                  {data.nexus_paired && !selected.url && (
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                      <button type="button" disabled={!!linkTarget} onClick={() => void createNexusLink()}
+                        className="glass-control rounded-md px-2.5 py-1 disabled:opacity-50">
+                        {linkTarget === selected.artifact_id ? '正在生成…' : selectedUrl ? '重新生成 Nexus 链接' : '生成 Nexus 分享链接'}
+                      </button>
+                      <span>最多 1 小时。任何拿到链接的人在有效期内都能下载。</span>
+                    </div>
+                  )}
+                  {selectedUrl && (
                     <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border/50 bg-muted/20 px-3 py-2">
                       <Link2 size={13} className="shrink-0 text-muted-foreground" />
-                      <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground" title={selected.url}>
-                        {selected.url}
+                      <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground" title={selectedUrl}>
+                        {selectedUrl}
                       </span>
                       <button
                         type="button"
-                        onClick={() => copyValue(`url-${selected.artifact_id}`, selected.url)}
+                        onClick={() => copyValue(`url-${selected.artifact_id}`, selectedUrl)}
                         className="glass-control flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] text-foreground"
                       >
                         {copiedKey === `url-${selected.artifact_id}` ? <Check size={11} className="text-emerald-500" /> : <Copy size={11} />}
                         {copiedKey === `url-${selected.artifact_id}` ? '已复制' : '复制链接'}
                       </button>
                       <a
-                        href={selected.url}
+                        href={selectedUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="glass-control flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] text-foreground"
@@ -682,7 +709,7 @@ export default function PublishedPage({
                   </div>
 
                   <div className="text-[11px] text-muted-foreground/75">
-                    提示：延期会按新有效期重新签名并仅影响新链接，已分发的旧链接将失效；总保留期不超过创建起 7 天。
+                    提示：延期只改变文件保留期，不会延长已发出的 Nexus 链接。撤销文件可立即停用链接；总保留期不超过创建起 7 天。
                   </div>
 
                   {actionFeedback && (

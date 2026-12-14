@@ -134,6 +134,11 @@ type ArtifactPublishRuntime interface {
 	RuntimeArtifactPublish(context.Context, app.ArtifactPublishInput) (app.Result, error)
 }
 
+// ArtifactNexusLinkRuntime makes a share link without exposing the Core HTTP origin.
+type ArtifactNexusLinkRuntime interface {
+	RuntimeArtifactNexusLink(context.Context, string) (app.Result, error)
+}
+
 // ArtifactContentRuntime 按只读文件流打开未过期的发布物，供本机控制台预览与下载。
 type ArtifactContentRuntime interface {
 	RuntimeArtifactOpen(id string) (publicartifacts.Metadata, *os.File, error)

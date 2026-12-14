@@ -70,6 +70,7 @@ type Runtime struct {
 	spillCleanupOnce sync.Once
 	networkCapture   *observability.CaptureStore
 	artifacts        publicartifacts.Store
+	artifactRelay    artifactRelayState
 	tracing          *observability.Tracing
 	health           *health.Collector
 	resourceOnce     sync.Once
@@ -344,6 +345,7 @@ func (r *Runtime) Close() error {
 		r.closing = true
 		commandCancel := r.commandCancel
 		r.lifecycleMu.Unlock()
+		r.artifactRelay.close()
 
 		// 先禁止新的 command reservation，并等已经拿到 reservation 的启动流程离开
 		// cmd.Start/平台进程控制器建立窗口。此处不能持有 lifecycleMu 等待，否则启动路径

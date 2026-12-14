@@ -12,7 +12,7 @@ func MCPCaptureBodyPolicy(method, path string) (hideRequest, hideResponse bool) 
 		return false, false
 	}
 	switch strings.TrimSuffix(strings.TrimSpace(path), "/") {
-	case "/internal/runtime/mcp":
+	case "/internal/runtime/mcp", ArtifactRelayPath:
 		return true, true
 	case "/internal/runtime/mcp/oauth/callback":
 		return true, false

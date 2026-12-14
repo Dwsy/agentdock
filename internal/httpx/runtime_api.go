@@ -188,7 +188,7 @@ func requiresJSONContentType(method, path string) bool {
 		return true
 	}
 	// 任务写操作与发布物延期同样以 JSON 为请求体，一并纳入强制范围。
-	return runtimeapi.IsTaskActionsPath(cleanPath) || runtimeapi.IsArtifactExtendPath(cleanPath)
+	return runtimeapi.IsTaskActionsPath(cleanPath) || runtimeapi.IsArtifactExtendPath(cleanPath) || runtimeapi.IsArtifactNexusLinkPath(cleanPath)
 }
 
 func runtimeRequestBody(r *http.Request) ([]byte, error) {

@@ -439,7 +439,7 @@ export default function RemoteAccessPage() {
                   ))}
                 </div>
                 <p className="text-[11px] text-muted-foreground">
-                  默认 Nexus 承担 recall 记忆、evolution、task 与资源库等后端型功能；凭据文件：{state.nexus_device_identity}
+                  默认 Nexus 负责统一 MCP 接入、跨设备路由与产物（artifact）传输；凭据文件：{state.nexus_device_identity}
                 </p>
                 {links.some((entry) => !entry.id) && (
                   <p className="text-[11px] text-muted-foreground">

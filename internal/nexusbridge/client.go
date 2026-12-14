@@ -640,6 +640,12 @@ func nodeOperationRoute(incoming protocol.Message) (name string, runtimeMethod s
 }
 
 func (c *Client) dispatchRuntimeRequest(ctx context.Context, request runtimeapi.Request) (map[string]any, error) {
+	if request.Path == runtimeapi.ArtifactRelayPath {
+		if c.identity.Endpoint == "" || c.identity.NodeID == "" {
+			return nil, &app.ToolError{Code: "NEXUS_RELAY_AUTH_REQUIRED", Message: "authenticated device identity is required", Category: "validation"}
+		}
+		return runtimeapi.DispatchArtifactRelay(ctx, c.runtime, c.identity.Endpoint+"#"+c.identity.NodeID, request)
+	}
 	// Nexus Runtime operation 沿用原有 64 KiB Bridge 请求上限；HTTP 各路由仍保留自己的错误语义。
 	if len(request.Body) > 64*1024 {
 		return nil, &app.ToolError{Code: "INVALID_ARGUMENT", Message: "runtime request body is too large", Category: "validation"}

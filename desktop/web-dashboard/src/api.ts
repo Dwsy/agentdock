@@ -465,6 +465,7 @@ export type Artifacts = {
   source: string;
   public_base_url: string;
   configured: boolean;
+  nexus_paired?: boolean;
   artifacts: ArtifactItem[];
   count: number;
 };
@@ -933,7 +934,7 @@ export type NexusLink = {
   protocol_version: string;
   contract_version: string;
   is_workers: boolean;
-  /** 是否为默认 nexus：承担 recall 记忆 / evolution / task / 资源库等后端型功能。 */
+  /** 是否为默认 nexus：承担统一 MCP 接入、跨设备路由与产物（artifact）传输。 */
   active: boolean;
   /** 该 nexus 的桥接是否已握手成功。 */
   connected: boolean;
@@ -1209,6 +1210,7 @@ export const api = {
   fileChanges: () => get<FileChanges>('/file-changes?view=summary'),
   artifacts: () => get<Artifacts>('/artifacts'),
   artifactPublish: (payload: ArtifactPublishPayload) => post<ArtifactMutationResult>('/artifacts', payload),
+  artifactNexusLink: (id: string) => post<{ ok: boolean; url: string }>(`/artifacts/${encodeURIComponent(id)}/nexus-link`, {}),
   artifactExtend: (id: string, hours: number) => post<ArtifactMutationResult>(`/artifacts/${encodeURIComponent(id)}/extend`, { hours }),
   artifactRevoke: (id: string) => del<ArtifactMutationResult>(`/artifacts/${encodeURIComponent(id)}`),
   artifactContentUrl: (id: string, download = false) =>

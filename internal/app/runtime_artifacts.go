@@ -33,6 +33,7 @@ func (r *Runtime) RuntimeArtifacts(ctx context.Context) (Result, error) {
 		return nil, err
 	}
 	publicBase := strings.TrimRight(strings.TrimSpace(r.cfg.OAuthServerURL), "/")
+	_, nexusIdentityErr := r.resourceIdentity()
 	items, err := r.artifacts.List(time.Now(), publicBase)
 	if err != nil {
 		return nil, err
@@ -42,6 +43,7 @@ func (r *Runtime) RuntimeArtifacts(ctx context.Context) (Result, error) {
 		"source":          runtimeAPISource,
 		"public_base_url": publicBase,
 		"configured":      publicBase != "",
+		"nexus_paired":    nexusIdentityErr == nil,
 		"artifacts":       items,
 		"count":           len(items),
 	}, nil

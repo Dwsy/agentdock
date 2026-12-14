@@ -43,7 +43,7 @@ func MethodAllowed(method, path string) bool {
 		// 发布物子资源各司其职：撤销是 DELETE，延期是 POST，内容读取是 GET/HEAD，
 		// 不允许 GET 兜底放行写操作。
 		switch sub {
-		case "extend":
+		case "extend", "nexus-link":
 			return method == http.MethodPost
 		case "content":
 			return method == http.MethodGet || method == http.MethodHead
@@ -137,7 +137,7 @@ func AllowHeader(path string) string {
 	}
 	if _, sub, ok := runtimeArtifactPath(cleanPath); ok {
 		switch sub {
-		case "extend":
+		case "extend", "nexus-link":
 			return "POST"
 		case "content":
 			return "GET, HEAD"
@@ -211,6 +211,12 @@ func IsTaskActionsPath(path string) bool {
 func IsArtifactExtendPath(path string) bool {
 	_, sub, ok := runtimeArtifactPath(strings.TrimSuffix(strings.TrimSpace(path), "/"))
 	return ok && sub == "extend"
+}
+
+// IsArtifactNexusLinkPath reports whether path issues an explicit remote share link.
+func IsArtifactNexusLinkPath(path string) bool {
+	_, sub, ok := runtimeArtifactPath(strings.TrimSuffix(strings.TrimSpace(path), "/"))
+	return ok && sub == "nexus-link"
 }
 
 // IsArtifactPublishPath 判断路径是否为控制面主动发布文件的写操作路由。
@@ -548,6 +554,13 @@ func Dispatch(ctx context.Context, runtime Runtime, request Request) (map[string
 			}
 		}
 		result, err := artifacts.RuntimeArtifacts(ctx)
+		return map[string]any(result), err
+	case isArtifactPath && artifactSub == "nexus-link":
+		signer, ok := runtime.(ArtifactNexusLinkRuntime)
+		if !ok {
+			return nil, &app.ToolError{Code: "NEXUS_SIGN_UNSUPPORTED", Message: "runtime does not support Nexus links", Category: "not_found"}
+		}
+		result, err := signer.RuntimeArtifactNexusLink(ctx, artifactID)
 		return map[string]any(result), err
 	case isArtifactPath && artifactSub == "content":
 		return nil, &app.ToolError{
@@ -1240,6 +1253,8 @@ func runtimeArtifactPath(path string) (id, sub string, ok bool) {
 		return id, "", true
 	case len(parts) == 2 && parts[1] == "extend":
 		return id, "extend", true
+	case len(parts) == 2 && parts[1] == "nexus-link":
+		return id, "nexus-link", true
 	case len(parts) == 2 && parts[1] == "content":
 		return id, "content", true
 	default:

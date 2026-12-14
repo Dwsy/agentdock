@@ -178,7 +178,7 @@ func TestSearchTextGoFallbackIncludesColumnsAndContext(t *testing.T) {
 	if matches[0]["column"] != 5 || matches[0]["match_text"] != "needle" {
 		t.Fatalf("missing column/match_text: %#v", matches[0])
 	}
-	if matches[0]["context_start_line"] != 1 || matches[0]["context_end_line"] != 3 {
+	if matches[0]["start"] != 1 || matches[0]["end"] != 3 {
 		t.Fatalf("missing context range: %#v", matches[0])
 	}
 }
@@ -199,7 +199,7 @@ func TestParseRGJSONIncludesColumnsAndContext(t *testing.T) {
 	if !strings.HasSuffix(matches[0]["path"].(string), "main.go") || matches[0]["column"] != 1 || matches[0]["match_text"] != "needle" {
 		t.Fatalf("missing rg fields: %#v", matches[0])
 	}
-	if matches[0]["context_start_line"] != 1 || matches[0]["context_end_line"] != 3 {
+	if matches[0]["start"] != 1 || matches[0]["end"] != 3 {
 		t.Fatalf("missing rg context range: %#v", matches[0])
 	}
 }

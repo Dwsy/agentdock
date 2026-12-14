@@ -35,8 +35,8 @@ func TestSearchTextResultCapAndTrailingContext(t *testing.T) {
 				{"exact cap", "needle\nneedle\nafter", 2, 1, 2, false, []string{"after"}, 3},
 				{"above cap", "needle\nneedle\nnear\nfar\nneedle\nlast", 2, 1, 2, true, []string{"near"}, 3},
 				{"single exact cap", "before\nneedle\nafter", 1, 1, 1, false, []string{"after"}, 3},
-				{"no context", "before\nneedle\nafter", 1, 0, 1, false, nil, 2},
-				{"EOF", "needle", 1, 3, 1, false, nil, 1},
+				{"no context", "before\nneedle\nafter", 1, 0, 1, false, nil, 0},
+				{"EOF", "needle", 1, 3, 1, false, nil, 0},
 				{"short tail", "needle\nlast", 1, 3, 1, false, []string{"last"}, 2},
 				{"adjacent overflow", "needle\nneedle\nlast", 1, 2, 1, true, []string{"needle", "last"}, 3},
 				{"adjacent overflow with short tail", "needle\nneedle\nlast", 1, 3, 1, true, []string{"needle", "last"}, 3},
@@ -62,8 +62,10 @@ func TestSearchTextResultCapAndTrailingContext(t *testing.T) {
 						return
 					}
 					last := matches[len(matches)-1]
-					after, _ := last["after"].([]string)
-					if len(after) != len(tt.after) || strings.Join(after, "\n") != strings.Join(tt.after, "\n") || last["context_end_line"] != tt.end {
+					after, hasAfter := last["after"]
+					afterLines, _ := after.([]string)
+					end, _ := last["end"].(int)
+					if hasAfter != (len(tt.after) > 0) || len(afterLines) != len(tt.after) || strings.Join(afterLines, "\n") != strings.Join(tt.after, "\n") || end != tt.end {
 						t.Errorf("last match=%#v; want after=%#v end=%d", last, tt.after, tt.end)
 					}
 				})
@@ -129,8 +131,8 @@ func TestParseRGJSONStopsAfterConfirmedOverflowAndTrailingContext(t *testing.T) 
 		t.Fatalf("parseRGJSON() = matches=%#v truncated=%v ok=%v; want 1 match, truncated=true, ok=true", matches, truncated, ok)
 	}
 	after, _ := matches[0]["after"].([]string)
-	if len(after) != 1 || after[0] != "tail context" || matches[0]["context_end_line"] != 2 {
-		t.Fatalf("after context = %#v, context_end_line = %v; want [tail context], 2", after, matches[0]["context_end_line"])
+	if len(after) != 1 || after[0] != "tail context" || matches[0]["end"] != 2 {
+		t.Fatalf("after context = %#v, end = %v; want [tail context], 2", after, matches[0]["end"])
 	}
 }
 

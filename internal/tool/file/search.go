@@ -260,7 +260,7 @@ func (svc *Service) parseRGJSONReader(reader io.Reader, searchRoot string, opts 
 			contextEnd := lastLine + opts.ContextLines
 			if path == lastPath && event.Data.LineNumber > lastLine && event.Data.LineNumber <= contextEnd {
 				// An overflow match inside this window is also a line of trailing context.
-				after := lastMatch["after"].([]string)
+				after, _ := lastMatch["after"].([]string)
 				lastMatch["after"] = append(after, line)
 				if _, ok := lastMatch["start"]; !ok {
 					lastMatch["start"] = lastLine
@@ -297,8 +297,9 @@ func (svc *Service) parseRGJSONReader(reader io.Reader, searchRoot string, opts 
 			}
 			beforeLines := append([]string(nil), before[path]...)
 			before[path] = nil
-			entry := map[string]any{"path": path, "line": event.Data.LineNumber, "column": column, "preview": truncateString(line, 500), "match_text": truncateString(matchText, 500), "before": beforeLines, "after": []string{}}
+			entry := map[string]any{"path": path, "line": event.Data.LineNumber, "column": column, "preview": truncateString(line, 500), "match_text": truncateString(matchText, 500)}
 			if len(beforeLines) > 0 {
+				entry["before"] = beforeLines
 				entry["start"] = event.Data.LineNumber - len(beforeLines)
 				entry["end"] = event.Data.LineNumber
 			}
@@ -469,7 +470,13 @@ func (svc *Service) searchTextGoWithLimits(ctx context.Context, p workspace.Path
 				return filepath.SkipAll
 			}
 			before, after := contextAround(lines, i, opts.ContextLines)
-			entry := map[string]any{"path": displayPath, "line": i + 1, "column": column, "preview": truncateString(line, 500), "match_text": truncateString(matchText, 500), "before": before, "after": after}
+			entry := map[string]any{"path": displayPath, "line": i + 1, "column": column, "preview": truncateString(line, 500), "match_text": truncateString(matchText, 500)}
+			if len(before) > 0 {
+				entry["before"] = before
+			}
+			if len(after) > 0 {
+				entry["after"] = after
+			}
 			if len(before) > 0 || len(after) > 0 {
 				entry["start"] = i + 1 - len(before)
 				entry["end"] = i + 1 + len(after)

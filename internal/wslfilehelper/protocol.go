@@ -106,8 +106,8 @@ type SearchMatch struct {
 	Column           int      `json:"column"`
 	Preview          string   `json:"preview"`
 	MatchText        string   `json:"match_text"`
-	Before           []string `json:"before"`
-	After            []string `json:"after"`
+	Before           []string `json:"before,omitempty"`
+	After            []string `json:"after,omitempty"`
 	ContextStartLine *int     `json:"start,omitempty"`
 	ContextEndLine   *int     `json:"end,omitempty"`
 }

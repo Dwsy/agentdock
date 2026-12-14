@@ -122,7 +122,7 @@ exec /bin/sleep 10
 	if result["engine"] != "rg" || result["truncated"] != true || len(matches) != 1 {
 		t.Fatalf("result = %#v, want one match from rg and truncated=true", result)
 	}
-	if after := matches[0]["after"].([]string); len(after) != 2 || after[0] != "needle" || after[1] != "tail" || matches[0]["context_end_line"] != 3 {
-		t.Fatalf("match = %#v, want after=[needle tail] and context_end_line=3", matches[0])
+	if after := matches[0]["after"].([]string); len(after) != 2 || after[0] != "needle" || after[1] != "tail" || matches[0]["end"] != 3 {
+		t.Fatalf("match = %#v, want after=[needle tail] and end=3", matches[0])
 	}
 }

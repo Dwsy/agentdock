@@ -72,7 +72,7 @@ func InputSchema(name string) (map[string]any, bool) {
 		required = []string{"query"}
 	case ToolFileEdit:
 		props["action"] = map[string]any{"type": "string", "description": "File edit action.", "enum": []string{"replace", "patch", "add", "delete", "move"}}
-		props["intent"] = toolcontract.BoundedString("Optional one-sentence reason you are editing this file. Shown to humans in the AgentDock control panel trace list.", toolcontract.IntentMaxLength)
+		props["intent"] = toolcontract.BoundedString(toolcontract.IntentDescription, toolcontract.IntentMaxLength)
 		props["path"] = stringProp(PathDescription("Host path for replace, add, delete, or move. Relative paths resolve from ~/AgentDock."))
 		AddRuntimeProperties(props)
 		props["old"] = stringProp("Exact UTF-8 text to replace.")
@@ -146,7 +146,7 @@ func OutputSchema(name string) (map[string]any, bool) {
 		props["skipped_paths"] = stringArrayProp("Unreadable descendant paths skipped during traversal, relative to the requested path.")
 		required = []string{"path", "engine", "entry_count", "max_depth", "truncated", "partial", "skipped_paths"}
 	case ToolSearchText:
-		props["matches"] = arrayProp("Text search matches.")
+		props["matches"] = arrayProp("Text search matches. Per-match before and after context is omitted when empty.")
 		props["engine"] = stringProp("Search engine used: rg or go_fallback.")
 		props["truncated"] = boolProp("Whether matches were truncated.")
 		props["partial"] = boolProp("Whether oversized files were skipped by the Go fallback.")

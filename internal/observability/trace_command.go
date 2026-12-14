@@ -201,6 +201,96 @@ func (c *CommandTrace) trimWithRedact(commandRedactEnabled bool) bool {
 }
 
 // searchFields 让结构化命令内容参与自由文本搜索：正文一旦从 Arguments/Result
+// ArgsSummaryMaxRunes 是列表入参摘要的字符上限：够放下动作 + 一句摘要，
+// 又不会让 100 条列表响应膨胀。它与命令摘要的 160 同量级，沿用同一档位。
+const ArgsSummaryMaxRunes = 160
+
+// argsSummaryFromPreview 从已脱敏的 Arguments 预览派生列表摘要，
+// 只服务少数「结果高度重复、区分度全在入参」的工具，其余工具返回空串
+// （file_edit 有文件变更列表、bash 有命令摘要，不需要再挤一行）。
+// 预览可能已被截断成非法 JSON：解析失败时退回对 action 做一次宽松扫描，
+// 仍找不到就返回空串，前端降级为只显示工具名。
+func argsSummaryFromPreview(tool, preview string) string {
+	if preview == "" {
+		return ""
+	}
+	switch tool {
+	case "task_manage", "task_create":
+	default:
+		return ""
+	}
+	// Arguments 预览已经过 redactTracePayload，这里不再跑一遍脱敏；
+	// 宽松扫描命中的 action 也只取已知动作集，避免把任意字符串当动作展示。
+	fields, _ := tracePreviewFieldsOf(preview)
+	action := ""
+	summary := ""
+	if fields != nil {
+		action = strings.TrimSpace(fields.text("action"))
+		if action == "" {
+			action = strings.TrimSpace(fields.text("status"))
+		}
+		summary = strings.TrimSpace(fields.text("summary"))
+		if summary == "" {
+			summary = strings.TrimSpace(fields.text("title"))
+		}
+		if summary == "" {
+			summary = strings.TrimSpace(fields.text("goal"))
+		}
+	}
+	if action == "" {
+		action = scanPreviewAction(preview)
+	}
+	parts := make([]string, 0, 2)
+	if action != "" {
+		parts = append(parts, action)
+	}
+	if summary != "" {
+		parts = append(parts, summary)
+	}
+	return truncateRunes(strings.Join(parts, " · "), ArgsSummaryMaxRunes)
+}
+
+// scanPreviewAction 在预览被截断成非法 JSON 时扫描 "action":"..."。
+// 只接受任务类工具的已知动作，避免把正文里的任意字段误当动作。
+func scanPreviewAction(preview string) string {
+	const needle = `"action"`
+	index := strings.Index(preview, needle)
+	if index < 0 {
+		return ""
+	}
+	rest := preview[index+len(needle):]
+	rest = strings.TrimSpace(rest)
+	if !strings.HasPrefix(rest, ":") {
+		return ""
+	}
+	rest = strings.TrimSpace(rest[1:])
+	if !strings.HasPrefix(rest, `"`) {
+		return ""
+	}
+	end := strings.Index(rest[1:], `"`)
+	if end < 0 {
+		return ""
+	}
+	action := rest[1 : 1+end]
+	switch action {
+	case "create", "list", "get", "checkpoint", "block", "resume", "final_review", "complete":
+		return action
+	}
+	return ""
+}
+
+// truncateRunes 按 rune 截断并追加省略号，避免切断多字节字符。
+func truncateRunes(value string, limit int) string {
+	if limit <= 0 {
+		return value
+	}
+	runes := []rune(value)
+	if len(runes) <= limit {
+		return value
+	}
+	return string(runes[:limit]) + "…"
+}
+
 func traceCommandSummary(command, action string) string {
 	line := command
 	if index := strings.IndexAny(line, "\r\n"); index >= 0 {
@@ -245,6 +335,42 @@ func traceCut(value string, limit int) string {
 		cut--
 	}
 	return value[:cut]
+}
+
+// tracePreviewFields 流式解析已被截断的 JSON 预览：完整字段保留，
+// 截断在中途的最后一个字段丢弃。与 app 层 tracePreviewPathFields 同一套
+// 容错语义（预览截断后不再是合法 JSON），但本包是叶子包，不能反向依赖 app。
+type tracePreviewFields map[string]json.RawMessage
+
+func (fields tracePreviewFields) text(key string) string {
+	var value string
+	_ = json.Unmarshal(fields[key], &value)
+	return value
+}
+
+func tracePreviewFieldsOf(body string) (tracePreviewFields, bool) {
+	decoder := json.NewDecoder(strings.NewReader(body))
+	token, err := decoder.Token()
+	if err != nil || token != json.Delim('{') {
+		return nil, false
+	}
+	fields := make(tracePreviewFields)
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			break
+		}
+		name, ok := key.(string)
+		if !ok {
+			break
+		}
+		var value json.RawMessage
+		if decoder.Decode(&value) != nil {
+			break
+		}
+		fields[name] = value
+	}
+	return fields, len(fields) > 0
 }
 
 func traceString(source map[string]any, key string) (string, bool) {

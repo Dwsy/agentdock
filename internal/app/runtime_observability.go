@@ -158,7 +158,7 @@ func (r *Runtime) observeToolCall(parentCtx, ctx context.Context, name string, s
 			ErrorCategory:        errorCategory,
 			TraceID:              traceID,
 			Arguments:            argsJSON,
-			Result:               traceResultTextWithRedact(result, command, commandRedactEnabled),
+			Result:               traceResultTextWithRedact(toolName, result, command, commandRedactEnabled),
 			Error:                traceErrorText(callErr),
 			Command:              command,
 			FileChanges:          changes,
@@ -222,13 +222,24 @@ func tracePayload(value any) string {
 // 整段挤掉，控制面板只能看到一串编码。剥掉 base64 并记录省略字节数，
 // 元数据就能完整保留。
 func traceResultText(result *Result, command *observability.CommandTrace) string {
-	return traceResultTextWithRedact(result, command, true)
+	return traceResultTextWithRedact("", result, command, true)
 }
 
 // traceResultTextWithRedact 是帶命令脫敏開關的版本：關閉時 diff_preview
 // 直通原文（仍按 TraceFullBytes 截斷）；只影響序列化進 trace Result 的副本，
 // 不觸碰工具返回給模型的正文。
-func traceResultTextWithRedact(result *Result, command *observability.CommandTrace, commandRedactEnabled bool) string {
+func traceResultTextWithRedact(tool string, result *Result, command *observability.CommandTrace, commandRedactEnabled bool) string {
+	if tool == "bash" && command != nil && result != nil {
+		// Save the original result fields without duplicating large streams. The
+		// dashboard rejoins them from the redacted, independently capped trace.
+		metadata := maps.Clone(*result)
+		for _, key := range []string{"stdout", "stderr"} {
+			if stream, ok := metadata[key].(string); ok && stream != "" {
+				delete(metadata, key)
+			}
+		}
+		return tracePayload(metadata)
+	}
 	if command != nil {
 		if summary, ok := command.ResultSummary(); ok {
 			return summary

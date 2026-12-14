@@ -64,12 +64,18 @@ func TestRuntimeTraceCapturesBashPayload(t *testing.T) {
 	if !command.StdoutPreviewTruncated || !record.Truncated {
 		t.Fatalf("truncation flags = %#v", record)
 	}
-	// 结果摘要只保留规模与退出状态：MB 级 stdout 不能再重复进 Result。
-	if len(record.Result) > 256 || strings.Contains(record.Result, "aaaa") {
+	// Keep the original metadata, but never duplicate the MiB stream in Result.
+	if len(record.Result) > 4<<10 || strings.Contains(record.Result, "aaaa") {
 		t.Fatalf("result preview = %d bytes: %q", len(record.Result), record.Result)
 	}
-	if !strings.Contains(record.Result, "stdout=1048576B") {
-		t.Fatalf("result summary = %q", record.Result)
+	var metadata map[string]any
+	if err := json.Unmarshal([]byte(record.Result), &metadata); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := metadata["stdout"]; exists || metadata["stderr"] != "" ||
+		metadata["exit_code"] != float64(0) || metadata["command_ok"] != true ||
+		metadata["terminal"] == nil || metadata["sandbox"] == nil {
+		t.Fatalf("unexpected result metadata: %v", metadata)
 	}
 	// 入参预览保留命令本身，供 grep/回读；正文大小受通用上限约束。
 	if !strings.Contains(record.Arguments, "yes a") || len(record.Arguments) > observability.TracePreviewBytes+len("…(truncated)") {

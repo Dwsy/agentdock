@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Terminal, Copy, Check, ChevronDown, Folder, Clock3, TerminalSquare, FileText } from 'lucide-react';
 import type { TraceRecord } from '../api';
+import { traceDisplayOutcome, traceOutcome } from '../lib/traceOutcome';
 import { ms, bytes } from '../ui';
 import { CodeTokens, useCodeTokens } from './CodeSource';
 
@@ -59,8 +60,15 @@ function SpilledOutputNotice({ path }: { path: string }) {
 export default function CommandBlock({ record }: { record: TraceRecord }) {
   const c = record.command;
   const [showStdout, setShowStdout] = useState(true);
-  const [showStderr, setShowStderr] = useState(true);
+  const [stderrOpen, setStderrOpen] = useState<boolean>();
   if (!c) return null;
+  const failed = traceOutcome(record) === 'error';
+  const warning = traceDisplayOutcome(record) === 'warning';
+  const showStderr = stderrOpen ?? (failed && !warning);
+  const stderrTone = warning ? 'text-amber-600 dark:text-amber-400' : failed ? 'text-red-500' : 'text-muted-foreground';
+  // Python tracebacks normally put the exception at the end. Keep its line
+  // visible without making the user scroll through the stack or hiding truncation.
+  const diagnostic = warning && !c.stderr_preview_truncated ? c.stderr?.trimEnd().split('\n').at(-1) : undefined;
   const stopReason = c.timed_out || c.status === 'timeout' ? '已超时' : c.status === 'killed' ? '已终止' : undefined;
   const hasMetadata = stopReason || c.execution_mode || c.workdir || c.session_id || c.exit_code != null || c.elapsed_ms != null || c.timeout_ms != null;
 
@@ -95,11 +103,12 @@ export default function CommandBlock({ record }: { record: TraceRecord }) {
       )}
       {c.stderr && (
         <div>
-          <button onClick={() => setShowStderr((v) => !v)} className="mb-1.5 flex items-center gap-1 text-[11px] font-medium text-red-500 hover:text-red-400">
+          <button type="button" aria-expanded={showStderr} onClick={() => setStderrOpen(!showStderr)} className={`mb-1.5 flex items-center gap-1 text-[11px] font-medium ${stderrTone} hover:underline`}>
             <ChevronDown size={12} className={`transition-transform ${showStderr ? '' : '-rotate-90'}`} />
-            标准错误 {c.stderr_bytes != null && `· ${bytes(c.stderr_bytes)}`}
+            {failed ? '标准错误' : '诊断输出'} {c.stderr_bytes != null && `· ${bytes(c.stderr_bytes)}`}
           </button>
-          {showStderr && <HighlightedBlock text={c.stderr} tone="error" />}
+          {!showStderr && diagnostic && <p className={`mb-1.5 break-all font-mono text-[11px] ${stderrTone}`}>{diagnostic.slice(0, 300)}{diagnostic.length > 300 ? '…' : ''}</p>}
+          {showStderr && <HighlightedBlock text={c.stderr} tone={failed && !warning ? 'error' : 'default'} />}
         </div>
       )}
       {c.full_output_path && <SpilledOutputNotice path={c.full_output_path} />}

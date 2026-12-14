@@ -1,7 +1,7 @@
-import type { ReactNode, ElementType } from 'react';
+import type { ReactNode, ElementType, ComponentPropsWithoutRef } from 'react';
 
-export function Panel({ className = '', children }: { className?: string; children: ReactNode }) {
-  return <div className={`glass-panel rounded-2xl ${className}`}>{children}</div>;
+export function Panel({ className = '', children, ...props }: ComponentPropsWithoutRef<'div'>) {
+  return <div {...props} className={`glass-panel rounded-2xl ${className}`}>{children}</div>;
 }
 
 export function SectionTitle({

@@ -18,7 +18,7 @@ export default function Modal({
   onClose: () => void;
   title?: ReactNode;
   children: ReactNode;
-  size?: 'md' | 'lg' | 'xl';
+  size?: 'md' | 'lg' | 'xl' | 'workspace';
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -41,23 +41,24 @@ export default function Modal({
   }, [open, onClose]);
 
   if (!open) return null;
+  const workspace = size === "workspace";
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-6">
       {/* 遮罩 */}
-      <div className="absolute inset-0 bg-black/55 backdrop-blur-[3px]" onClick={onClose} aria-hidden="true" />
+      <div className={`absolute inset-0 bg-black/55 ${workspace ? "" : "backdrop-blur-[3px]"}`} onClick={onClose} aria-hidden="true" />
       <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label={typeof title === 'string' ? title : undefined}
         tabIndex={-1}
-        className={`glass-panel animate-float-in relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-2xl shadow-2xl outline-none ${
-          size === 'xl' ? 'max-w-6xl' : size === 'lg' ? 'max-w-3xl' : 'max-w-2xl'
+        className={`glass-panel relative flex max-h-[94dvh] w-full flex-col overflow-hidden rounded-2xl shadow-2xl outline-none ${workspace ? "min-h-[55dvh] max-w-[94rem] bg-card" : "animate-float-in"} ${
+          workspace ? "" : size === 'xl' ? 'max-w-6xl' : size === 'lg' ? 'max-w-3xl' : 'max-w-2xl'
         }`}
       >
-        <div className="flex shrink-0 items-center gap-3 border-b border-border/60 px-4 py-3">
-          <div className="min-w-0 flex-1 truncate text-sm font-semibold">{title}</div>
+        <div className={workspace ? "absolute right-3 top-3 z-10 sm:right-5 sm:top-4" : "flex shrink-0 items-center gap-3 border-b border-border/60 px-4 py-3"}>
+          {!workspace && <div className="min-w-0 flex-1 truncate text-sm font-semibold">{title}</div>}
           <button
             onClick={onClose}
             aria-label="关闭"
@@ -67,7 +68,7 @@ export default function Modal({
             <X size={16} />
           </button>
         </div>
-        <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto p-3.5 sm:p-4">
+        <div className={`scrollbar-thin min-h-0 flex-1 overflow-y-auto overscroll-contain p-3.5 ${workspace ? "sm:px-6 sm:py-4" : "sm:p-4"}`}>
           {children}
         </div>
       </div>

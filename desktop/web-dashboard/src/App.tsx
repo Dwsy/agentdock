@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bot,
   Boxes,
@@ -10,6 +10,7 @@ import {
   ScrollText,
   Layers,
   ListChecks,
+  Inbox,
   Menu,
   X,
   PanelLeftClose,
@@ -40,22 +41,14 @@ import {
   type Tasks,
 } from './api';
 import OverviewPage from './pages/Overview';
-import AnalyticsPage from './pages/Analytics';
-import LivePage from './pages/Live';
-import TracesPage from './pages/Traces';
-import FileChangesPage from './pages/FileChanges';
-import TasksPage from './pages/Tasks';
-import PublishedPage from './pages/Published';
-import CapabilitiesPage from './pages/Capabilities';
-import ConfigPage from './pages/Config';
-import ManualLLMPage from './pages/ManualLLM';
-import PrivacyPage from './pages/Privacy';
-import RemoteAccessPage from './pages/RemoteAccess';
 import DashboardBackground from './components/DashboardBackground';
 import DashboardTheme from './components/DashboardTheme';
 import TaskDetailModal from './components/TaskDetailModal';
 import { Panel } from './ui';
-import { useHashRoute } from './lib/useHashRoute';
+import { getDashboardHash, useDashboardHash, useHashRoute, writeDashboardHash } from './lib/useHashRoute';
+import { splitDashboardHash, traceFilterParams } from './lib/traceFilterUrl';
+import { taskHasUnread } from './lib/taskReadState';
+import { useTaskReads } from './lib/useTaskReads';
 import { usePersistedState } from './lib/usePersistedState';
 import {
   THEME_MODE_KEY,
@@ -67,12 +60,27 @@ import {
   type ThemeMode,
 } from './lib/theme';
 
+const AnalyticsPage = lazy(() => import('./pages/Analytics'));
+const LivePage = lazy(() => import('./pages/Live'));
+const TracesPage = lazy(() => import('./pages/Traces'));
+const FileChangesPage = lazy(() => import('./pages/FileChanges'));
+const TasksPage = lazy(() => import('./pages/Tasks'));
+const TaskInbox = lazy(() => import('./components/TaskInbox'));
+const PublishedPage = lazy(() => import('./pages/Published'));
+const CapabilitiesPage = lazy(() => import('./pages/Capabilities'));
+const ConfigPage = lazy(() => import('./pages/Config'));
+const ManualLLMPage = lazy(() => import('./pages/ManualLLM'));
+const PrivacyPage = lazy(() => import('./pages/Privacy'));
+const RemoteAccessPage = lazy(() => import('./pages/RemoteAccess'));
+
+
 type Snapshot = {
   status: Status;
   overview: Overview;
   analytics: Analytics;
   alerts: Alerts;
   tasks: Tasks;
+  recentTasks: Tasks;
   fileChanges: FileChanges;
   artifacts: Artifacts;
   skills: Skills;
@@ -84,6 +92,7 @@ type Snapshot = {
 
 /** 任务列表一次拉全量（接口硬上限 10000，实际任务量远小于此）。 */
 const TASK_LIMIT = 10000;
+const OVERVIEW_TASK_LIMIT = 8;
 
 /** 隐私模式下访问 localStorage 本身就可能抛错，取不到就当没有存储。 */
 function safeLocalStorage(): Storage | null {
@@ -100,6 +109,7 @@ const NAV = [
   { id: 'live', label: '实时事件', icon: Radio, group: '监控' },
   { id: 'traces', label: '调用追踪', icon: ScrollText, group: '监控' },
   { id: 'files', label: '文件变更', icon: Layers, group: '监控' },
+  { id: 'inbox', label: '任务收件箱', icon: Inbox, group: '管理' },
   { id: 'tasks', label: '任务与告警', icon: ListChecks, group: '管理' },
   { id: 'published', label: '文件发布', icon: Share2, group: '管理' },
   { id: 'manual_llm', label: '手动推理', icon: Terminal, group: '管理' },
@@ -114,11 +124,12 @@ const PAGE_IDS: readonly PageId[] = NAV.map((n) => n.id);
 type SnapshotKey = keyof Snapshot;
 const SHELL_KEYS: readonly SnapshotKey[] = ['status', 'alerts', 'manualLLM'];
 const PAGE_KEYS: Record<PageId, readonly SnapshotKey[]> = {
-  overview: ['overview', 'analytics', 'tasks'],
+  overview: ['overview', 'analytics', 'recentTasks'],
   analytics: [],
   live: [],
   traces: ['tasks'],
   files: ['fileChanges', 'tasks'],
+  inbox: ['tasks'],
   tasks: ['tasks'],
   published: ['artifacts'],
   manual_llm: [],
@@ -134,6 +145,7 @@ const FETCHERS: { [K in SnapshotKey]: () => Promise<Snapshot[K]> } = {
   analytics: () => api.analytics(),
   alerts: () => api.alerts(),
   tasks: () => api.tasks(TASK_LIMIT),
+  recentTasks: () => api.tasks(OVERVIEW_TASK_LIMIT),
   fileChanges: () => api.fileChanges(),
   artifacts: () => api.artifacts(),
   skills: () => api.skills(),
@@ -183,13 +195,15 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
   const dark = resolveDark(themeMode, systemDark);
   // 当前页写进 URL hash，刷新/前进后退都保持。
   const [page, setHashPage] = useHashRoute<PageId>(PAGE_IDS, 'overview');
+  const hash = useDashboardHash();
+  const taskReads = useTaskReads();
   const pageRef = useRef<PageId>(page);
   pageRef.current = page;
   const inFlightRef = useRef(false);
   const pendingForceRef = useRef(false);
   const [tracesRefresh, setTracesRefresh] = useState(0);
   const [analyticsRefresh, setAnalyticsRefresh] = useState(0);
-  const [pendingTraceNav, setPendingTraceNav] = useState<{ taskId?: string; traceId?: number } | undefined>(undefined);
+  const [pendingTraceId, setPendingTraceId] = useState<number>();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // 桌面端（≥1024px）侧栏折叠成图标 rail；移动端仍走抽屉逻辑，与此互不干扰。
   const [sidebarCollapsed, setSidebarCollapsed] = usePersistedState('sidebar-collapsed', false);
@@ -231,6 +245,7 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
           analytics: got.analytics ?? { ok: false, source: '', started_at: '', total_calls: 0, total_errors: 0, window_calls: 0, active_calls: 0, total_input_tokens: 0, total_output_tokens: 0, process: { goroutines: 0, heap_alloc_bytes: 0, heap_inuse_bytes: 0, heap_sys_bytes: 0, gc_cycles: 0, uptime_ms: 0 }, tool_stats: [], recent_calls: [], daily_tokens: [] },
           alerts: got.alerts ?? { ok: false, source: '', alerts: [], resolved_count: 0, rules: [] },
           tasks: got.tasks ?? { ok: false, source: '', action: '', count: 0, tasks: [] },
+          recentTasks: got.recentTasks ?? { ok: false, source: '', action: '', count: 0, tasks: [] },
           fileChanges: got.fileChanges ?? { ok: false, source: '', count: 0, status: '', changes: [] },
           artifacts: got.artifacts ?? { ok: false, source: '', public_base_url: '', configured: false, artifacts: [], count: 0 },
           skills: got.skills ?? { ok: false, source: '', action: '', count: 0, skills: [] },
@@ -314,7 +329,7 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
     if (!sidebarOpen) return;
     closeButtonRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !document.querySelector('dialog:modal')) {
         event.preventDefault();
         setSidebarOpen(false);
       }
@@ -337,18 +352,25 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
     void load(true);
   };
 
-  const consumedTraceNav = useCallback(() => setPendingTraceNav(undefined), []);
+  const consumedTraceNav = useCallback(() => setPendingTraceId(undefined), []);
 
-  // 查看任务：就地弹出任务详情，不跳去任务页——追踪页里上下文还在，别把人扔走。
-  const [detailTaskId, setDetailTaskId] = useState<string | undefined>(undefined);
+  // A task can be opened from any page without discarding that page's filters.
+  const detailTaskId = splitDashboardHash(hash).params.get('task_detail') || undefined;
   const openTask = useCallback((taskId: string) => {
-    setDetailTaskId(taskId);
+    const { page: routePage, params } = splitDashboardHash(getDashboardHash());
+    params.set('task_detail', taskId);
+    writeDashboardHash(routePage || 'tasks', params);
+  }, []);
+  const closeTask = useCallback(() => {
+    const { page: routePage, params } = splitDashboardHash(getDashboardHash());
+    params.delete('task_detail');
+    writeDashboardHash(routePage || 'tasks', params, true);
   }, []);
 
   const openTracesForTask = useCallback((taskId: string, traceId?: number) => {
-    setPendingTraceNav({ taskId, traceId });
+    setPendingTraceId(traceId);
     pageRef.current = 'traces';
-    setHashPage('traces');
+    setHashPage('traces', traceFilterParams({ task: taskId }));
     setSidebarOpen(false);
     void load(true);
   }, [load, setHashPage]);
@@ -393,7 +415,7 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
     );
   }
 
-  const { status, overview, analytics, alerts, tasks, fileChanges, artifacts, skills, plugins, mcp, catalog, manualLLM } = data;
+  const { status, overview, analytics, alerts, tasks, recentTasks, fileChanges, artifacts, skills, plugins, mcp, catalog, manualLLM } = data;
   const activeAlerts = alerts.alerts.filter((a) => a.active).length;
   const activeManualCount = (manualLLM.stats?.queued_count ?? 0) + (manualLLM.stats?.active_count ?? 0);
   // 列表里能查到就用它当兜底标题，查不到就让弹窗自己拉一次详情。
@@ -402,7 +424,7 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
   const content = (() => {
     switch (page) {
       case 'overview':
-        return <OverviewPage status={status} overview={overview} analytics={analytics} alerts={alerts} tasks={tasks} onOpenAnalytics={() => navigate('analytics')} />;
+        return <OverviewPage status={status} overview={overview} analytics={analytics} alerts={alerts} tasks={recentTasks} onOpenAnalytics={() => navigate('analytics')} />;
       case 'analytics':
         return <AnalyticsPage refreshKey={analyticsRefresh} onOpenTraces={() => navigate('traces')} />;
       case 'live':
@@ -423,14 +445,21 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
           <TracesPage
             refreshKey={tracesRefresh}
             tasks={tasks.tasks}
-            initialTaskId={pendingTraceNav?.taskId}
-            initialTraceId={pendingTraceNav?.traceId}
+            initialTraceId={pendingTraceId}
             onConsumedInitial={consumedTraceNav}
             onOpenTask={openTask}
           />
         );
       case 'files':
         return <FileChangesPage data={fileChanges} tasks={tasks} onOpenTask={openTask} />;
+      case 'inbox':
+        return tasks.ok ? (
+          <TaskInbox tasks={tasks.tasks} unreadTaskIds={new Set(tasks.tasks.filter((task) => taskHasUnread(task, taskReads)).map((task) => task.id))} onOpenTask={openTask} />
+        ) : (
+          <Panel className="p-5 text-sm text-muted-foreground" role="status">
+            {error ? '暂时无法读取任务。' : '正在加载任务收件箱…'}
+          </Panel>
+        );
       case 'tasks':
         return (
           <TasksPage
@@ -606,20 +635,23 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
               <AlertTriangle size={15} /> 最近一次刷新失败：{error}（展示的是上次成功的数据）
             </div>
           )}
-          {content}
+          <Suspense fallback={<div role="status" className="p-6 text-sm text-muted-foreground">正在加载页面…</div>}>
+            {content}
+          </Suspense>
         </main>
       </div>
 
       {/* 任务详情弹窗挂在应用层：任何页面都能就地打开，不用跳去任务页 */}
+      {detailTaskId && (
       <TaskDetailModal
         taskId={detailTaskId}
         fallback={detailTask}
-        onClose={() => setDetailTaskId(undefined)}
-        onOpenTraces={(taskId, traceId) => {
-          setDetailTaskId(undefined);
-          openTracesForTask(taskId, traceId);
-        }}
+        tasks={tasks.ok ? tasks.tasks : undefined}
+        onOpenTask={openTask}
+        onClose={closeTask}
+        onOpenTraces={openTracesForTask}
       />
+      )}
     </div>
   );
 }

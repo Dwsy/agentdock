@@ -3,19 +3,86 @@ import { FileJson, FileText, Code2, RefreshCw, AlertCircle, FilePenLine, Info, C
 import { api, type TraceRecord } from '../api';
 import { ms, shortPath } from '../ui';
 import { usePersistedState } from '../lib/usePersistedState';
-import { traceOutcome } from '../lib/traceOutcome';
-import { hasTruncatedPayload, hasTruncatedPreview, isTraceTextTruncated, loadTraceDetail, parseTraceResult, traceChangeDiff, traceFileDiff } from '../lib/traceDetail';
+import { traceDisplayLabels, traceDisplayOutcome, traceOutcome } from '../lib/traceOutcome';
+import { bashTraceRawResult, hasTruncatedPayload, hasTruncatedPreview, isTraceTextTruncated, loadTraceDetail, parseTraceResult, traceChangeDiff, traceFileDiff } from '../lib/traceDetail';
 import { CodeSource } from './CodeSource';
 import CommandBlock from './CommandBlock';
 import MarkdownView from './MarkdownView';
 import FileChangePreview, { isMarkdownPath, type Tab as FileTab } from './FileChangePreview';
 import CopyButton from './CopyButton';
+import { SearchArgsCard, SearchResultCard } from './SearchTraceCards';
+import { parseSearchArgs, parseSearchResult, searchErrorText } from '../lib/searchTrace';
+import { TreeArgsCard, TreeResultCard } from './TreeTraceCards';
+import { parseTreeArgs, parseTreeResult, treeErrorText } from '../lib/treeTrace';
 import { ReadFileCard, ViewImageCard, type ReadFileResult, type ViewImageResult } from './TraceResultCards';
 
 const sourceClass = 'code-surface scrollbar-thin overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed';
 
 function formatResult(text: string): string {
   try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
+}
+
+// task_manage / task_create 的结果几乎都是任务状态回显，区分度全在入参。
+// 把入参按字段拆开显示（动作、摘要、完成步骤…），比一行 JSON 好读得多。
+const TASK_ARG_LABELS: Record<string, string> = {
+  action: '动作',
+  summary: '摘要',
+  completed_step_ids: '完成步骤',
+  current_step_id: '当前步骤',
+  step_id: '步骤',
+  status: '状态',
+  title: '标题',
+  goal: '目标',
+  task_id: '任务 ID',
+  parent_id: '父任务',
+  project: '项目',
+  query: '搜索关键词',
+  path: '路径过滤',
+  limit: '上限',
+  verified: '已验证',
+  risks: '风险',
+  completion_conditions: '完成条件',
+  steps: '步骤',
+  template_id: '模板',
+  source_template_ids: '来源模板',
+};
+
+function formatArgValue(key: string, value: unknown): string {
+  if (Array.isArray(value)) {
+    if (key === 'steps') {
+      return value.map((step) => {
+        if (step && typeof step === 'object') {
+          const s = step as { id?: unknown; title?: unknown };
+          const id = typeof s.id === 'string' ? s.id : '';
+          const title = typeof s.title === 'string' ? s.title : '';
+          return [id, title].filter(Boolean).join(' ');
+        }
+        return String(step);
+      }).filter(Boolean).join('；');
+    }
+    return value.map((item) => (typeof item === 'string' ? item : JSON.stringify(item))).join('、');
+  }
+  if (value && typeof value === 'object') return JSON.stringify(value);
+  return String(value);
+}
+
+/** 任务类入参的结构化展示：解析失败（预览被截断）时退回原始 JSON 文本。 */
+function TaskArgsView({ text }: { text: string }) {
+  const parsed = parseTraceResult<Record<string, unknown>>(text);
+  if (!parsed) {
+    return <CodeSource text={formatResult(text)} language="json" className={`${sourceClass} mt-2 max-h-64 rounded-lg bg-muted/30 py-2.5 ps-2.5 pe-10`} />;
+  }
+  const rows = Object.entries(parsed).filter(([, value]) => value !== undefined && value !== null && value !== '');
+  return (
+    <div className="mt-2 space-y-1 rounded-lg bg-muted/30 py-2.5 ps-2.5 pe-10">
+      {rows.map(([key, value]) => (
+        <div key={key} className="flex items-baseline gap-2 text-[11px]">
+          <span className="w-20 shrink-0 text-muted-foreground">{TASK_ARG_LABELS[key] ?? key}</span>
+          <span className="min-w-0 flex-1 break-all text-foreground/90">{formatArgValue(key, value)}</span>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function extractMarkdown(s?: string): string | null {
@@ -33,13 +100,15 @@ export default function TraceDetail({
   taskTitle,
   onOpenTask,
   onFilterTask,
+  taskFilterActive,
 }: {
   record: TraceRecord;
   taskTitle?: string;
   onOpenTask?: (taskId: string) => void;
   onFilterTask?: (taskId: string) => void;
+  taskFilterActive?: boolean;
 }) {
-  return <TraceDetailBody key={record.id} record={record} taskTitle={taskTitle} onOpenTask={onOpenTask} onFilterTask={onFilterTask} />;
+  return <TraceDetailBody key={record.id} record={record} taskTitle={taskTitle} onOpenTask={onOpenTask} onFilterTask={onFilterTask} taskFilterActive={taskFilterActive} />;
 }
 
 /** 单条调用详情：优先用详情接口拉全文，失败则退回列表记录。 */
@@ -48,11 +117,13 @@ function TraceDetailBody({
   taskTitle,
   onOpenTask,
   onFilterTask,
+  taskFilterActive,
 }: {
   record: TraceRecord;
   taskTitle?: string;
   onOpenTask?: (taskId: string) => void;
   onFilterTask?: (taskId: string) => void;
+  taskFilterActive?: boolean;
 }) {
   const [request, setRequest] = useState<Awaited<ReturnType<typeof loadTraceDetail>> | 'failed'>();
   const [view, setView] = usePersistedState<'auto' | 'source'>('trace-detail-view', 'auto');
@@ -84,6 +155,9 @@ function TraceDetailBody({
   const cmd = r.command || full?.command ? { ...r.command, ...full?.command } : undefined;
   const argumentsText = full?.arguments ?? r.arguments;
   const resultText = full?.result ?? r.result;
+  const bashRaw = useMemo(() => openRawResult && !loading && r.tool === 'bash' ? bashTraceRawResult(r, full) : null,
+    [openRawResult, loading, r, full]);
+  const rawResultText = bashRaw?.text ?? resultText;
   const mdFromResult = extractMarkdown(resultText) || extractMarkdown(r.result);
   // 兼容详情接口缺少 file_changes 的旧 Core。
   const fileChanges = r.file_changes ?? record.file_changes;
@@ -111,13 +185,24 @@ function TraceDetailBody({
   // 解析失败（预览被截断成非法 JSON）时退回通用渲染，不展示半个对象。
   const readFileResult = r.tool === 'read_file' ? parseTraceResult<ReadFileResult>(resultText) : null;
   const viewImageResult = r.tool === 'view_image' ? parseTraceResult<ViewImageResult>(resultText) : null;
+  const isSearch = r.tool === 'search_text';
+  const searchArgs = useMemo(() => isSearch ? parseSearchArgs(argumentsText) : null, [isSearch, argumentsText]);
+  const searchResult = useMemo(() => isSearch ? parseSearchResult(resultText) : null, [isSearch, resultText]);
+  const isTree = r.tool === 'tree_dir';
+  const treeArgs = useMemo(() => isTree ? parseTreeArgs(argumentsText) : null, [isTree, argumentsText]);
+  const treeResult = useMemo(() => isTree ? parseTreeResult(resultText) : null, [isTree, resultText]);
   const hasTypedCard = Boolean(readFileResult || viewImageResult);
   const outcome = traceOutcome(r);
-  const outcomeLabel = outcome === 'error' ? '失败' : outcome === 'running' ? '运行中' : '成功';
-  const outcomeTone = outcome === 'error' ? 'text-red-500' : outcome === 'running' ? 'text-amber-500' : 'text-emerald-500';
+  const displayOutcome = traceDisplayOutcome({ success: r.success, command: cmd });
+  const outcomeLabel = traceDisplayLabels[displayOutcome];
+  const outcomeTone = displayOutcome === 'error' ? 'text-red-500'
+    : displayOutcome === 'warning' || displayOutcome === 'running' ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-500';
   const hasCommandOutput = cmd?.command || cmd?.stdout || cmd?.stderr || cmd?.summary;
   const hasPrimaryContent = Boolean(fileChanges?.length || hasCommandOutput || resultText);
-  const argumentsOpen = openArguments ?? (!loading && !hasPrimaryContent);
+  // task_manage 的结果只是任务状态回显，入参才是要看的：这类调用默认展开入参，
+  // 与有文件变更/命令输出时默认收起的逻辑相反。
+  const isTaskTool = r.tool === 'task_manage' || r.tool === 'task_create';
+  const argumentsOpen = openArguments ?? (!loading && (isTaskTool || (!isSearch && !isTree && !hasPrimaryContent)));
   const setFileTab = (index: number, tab: FileTab) => setFileTabs((prev) => ({ ...prev, [index]: tab }));
   const totalInsertions = (fileChanges ?? []).reduce((sum, fc) => sum + (fc.insertions ?? 0), 0);
   const totalDeletions = (fileChanges ?? []).reduce((sum, fc) => sum + (fc.deletions ?? 0), 0);
@@ -129,7 +214,7 @@ function TraceDetailBody({
       <div className="rounded-xl border border-border/60 bg-card/30 px-3 py-2.5">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[11px] text-muted-foreground">
           <span className="truncate font-mono text-xs font-medium text-foreground" title={r.tool}>{r.tool}</span>
-          <span className={`shrink-0 font-medium ${outcomeTone}`}>{outcomeLabel}</span>
+          <span className={`shrink-0 font-medium ${outcomeTone}`} title={displayOutcome === 'warning' ? '已有部分输出，但命令最终失败' : undefined}>{outcomeLabel}</span>
           <span className="shrink-0 font-mono">#{r.id}</span>
           {loading && <span role="status" title="正在读取调用详情"><RefreshCw size={12} aria-hidden="true" className="animate-spin" /><span className="sr-only">正在读取调用详情</span></span>}
           <div className="flex shrink-0 items-center gap-1">
@@ -161,9 +246,9 @@ function TraceDetailBody({
               <button
                 type="button"
                 onClick={() => onFilterTask(r.task_id!)}
-                className="glass-control inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+                className={`glass-control inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] ${taskFilterActive ? 'glass-chosen text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
               >
-                <ListFilter size={10} /> 筛选此任务
+                <ListFilter size={10} aria-hidden="true" /> {taskFilterActive ? '取消任务筛选' : '筛选此任务'}
               </button>
             )}
             {onOpenTask && (
@@ -177,27 +262,60 @@ function TraceDetailBody({
             )}
           </div>
         )}
-        {r.error_code && <p className="mt-2 flex items-center gap-1 break-all text-[11px] text-red-500"><AlertCircle size={12} aria-hidden="true" className="shrink-0" /> <span>{r.error_code} {r.error_category && `(${r.error_category})`}</span></p>}
+        {r.error_code && <p className={`mt-2 flex items-center gap-1 break-all text-[11px] ${displayOutcome === 'warning' ? outcomeTone : 'text-red-500'}`}><AlertCircle size={12} aria-hidden="true" className="shrink-0" /> <span>{r.error_code} {r.error_category && `(${r.error_category})`}</span></p>}
         {notice && <p role="status" className="mt-2 text-[11px] text-muted-foreground">{notice}</p>}
         <div id={argumentsId} hidden={!argumentsOpen} className="relative">
           {argumentsOpen && (argumentsText ? (
             <>
-              <CodeSource text={argumentsText} language="json" className={`${sourceClass} mt-2 max-h-64 rounded-lg bg-muted/30 py-2.5 ps-2.5 pe-10`} />
+              {isTaskTool
+                ? <TaskArgsView text={argumentsText} />
+                : <CodeSource text={formatResult(argumentsText)} language="json" className={`${sourceClass} mt-2 max-h-64 rounded-lg bg-muted/30 py-2.5 ps-2.5 pe-10`} />}
               <CopyButton text={argumentsText} label="复制原始参数" className="glass-control absolute right-2 top-2 inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-muted-foreground hover:text-foreground" />
             </>
           ) : <p className="mt-2 text-[11px] text-muted-foreground">{loading ? '正在读取原始参数…' : request === 'failed' ? '未能读取原始参数。' : '此调用未返回原始参数。'}</p>)}
         </div>
         <div id={rawResultId} hidden={!openRawResult} className="relative">
-          {openRawResult && (resultText ? (
+          {openRawResult && (rawResultText ? (
             <>
-              <CodeSource text={formatResult(resultText)} language="json" className={`${sourceClass} mt-2 max-h-64 rounded-lg bg-muted/30 py-2.5 ps-2.5 pe-10`} />
-              <CopyButton text={resultText} label="复制原始返回" className="glass-control absolute right-2 top-2 inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-muted-foreground hover:text-foreground" />
+              {bashRaw?.recovered && <p className="mt-2 text-[11px] text-muted-foreground">原始字段未完整保存；以下 JSON 从已保存的命令结果还原。</p>}
+              {bashRaw?.truncated && <p className="mt-2 text-[11px] text-muted-foreground">输出已截断；JSON 仅包含追踪保留的正文。</p>}
+              <CodeSource text={bashRaw?.text ?? formatResult(rawResultText)} language="json" className={`${sourceClass} mt-2 max-h-64 rounded-lg bg-muted/30 py-2.5 ps-2.5 pe-10`} />
+              <CopyButton text={rawResultText} label="复制原始返回" className="glass-control absolute right-2 top-2 inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-muted-foreground hover:text-foreground" />
             </>
           ) : <p className="mt-2 text-[11px] text-muted-foreground">{loading ? '正在读取原始返回…' : request === 'failed' ? '未能读取原始返回。' : '此调用未返回结果正文。'}</p>)}
         </div>
       </div>
 
-      {fileChanges?.length ? (
+      {isSearch && searchArgs && <SearchArgsCard data={searchArgs} />}
+      {isSearch && !searchArgs && !loading && (
+        <p className="px-1 text-[11px] text-muted-foreground">未能渲染搜索参数，可查看原始参数。</p>
+      )}
+
+      {isSearch ? (
+        searchResult ? <SearchResultCard data={searchResult} /> : !loading && (
+          <section aria-label="搜索结果" className="rounded-xl border border-border/60 bg-card/30 px-3 py-2.5 text-xs">
+            <h3 className="font-medium">搜索结果</h3>
+            <p className="mt-1 break-words text-muted-foreground">
+              {outcome === 'error' ? searchErrorText(resultText) ?? '搜索失败，可查看原始返回。' :
+                outcome === 'running' ? '搜索仍在运行。' : '未能渲染搜索结果，可查看原始返回。'}
+            </p>
+          </section>
+        )
+      ) : isTree ? (
+        <>
+          {treeArgs && <TreeArgsCard data={treeArgs} />}
+          {!treeArgs && !loading && <p className="px-1 text-[11px] text-muted-foreground">未能渲染目录参数，可查看原始参数。</p>}
+          {treeResult ? <TreeResultCard data={treeResult} /> : !loading && (
+            <section aria-label="目录结果" className="rounded-xl border border-border/60 bg-card/30 px-3 py-2.5 text-xs">
+              <h3 className="font-medium">目录结果</h3>
+              <p className="mt-1 break-words text-muted-foreground">
+                {outcome === 'error' ? treeErrorText(resultText) ?? '读取目录失败，可查看原始返回。' :
+                  outcome === 'running' ? '仍在读取目录。' : '未能渲染目录结果，可查看原始返回。'}
+              </p>
+            </section>
+          )}
+        </>
+      ) : fileChanges?.length ? (
         // file_edit / file_write：直接渲染结构化 diff，不做 JSON 平铺。
         // 标题、文件行、视图切换收在一张卡里，正文不再另起一条带。
         <div className="overflow-hidden rounded-xl border border-border/60 bg-card/30">

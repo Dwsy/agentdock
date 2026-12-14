@@ -1,42 +1,51 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { splitDashboardHash } from './traceFilterUrl';
 
-/**
- * 用 URL hash 记住当前页：#overview、#files 等。
- * 刷新后 hash 还在，页面不变；浏览器前进/后退也能切页。
- */
-export function useHashRoute<T extends string>(validIds: readonly T[], defaultId: T): [T, (id: T) => void] {
-  const parse = useCallback((): T => {
-    const raw = window.location.hash.replace(/^#\/?/, '');
-    return (validIds as readonly string[]).includes(raw) ? (raw as T) : defaultId;
+const routeEvent = 'dashboardroutechange';
+
+export function getDashboardHash() {
+  return window.location.hash;
+}
+
+function subscribe(onChange: () => void) {
+  window.addEventListener('hashchange', onChange);
+  window.addEventListener('popstate', onChange);
+  window.addEventListener(routeEvent, onChange);
+  return () => {
+    window.removeEventListener('hashchange', onChange);
+    window.removeEventListener('popstate', onChange);
+    window.removeEventListener(routeEvent, onChange);
+  };
+}
+
+export function useDashboardHash() {
+  return useSyncExternalStore(subscribe, getDashboardHash);
+}
+
+export function writeDashboardHash(page: string, params?: URLSearchParams, replace = false) {
+  const query = params?.toString();
+  const next = '#' + page + (query ? '?' + query : '');
+  const current = getDashboardHash();
+  if (current === next || (!replace && !params && splitDashboardHash(current).page === page)) return;
+  if (replace) window.history.replaceState(window.history.state, '', next);
+  else window.history.pushState(window.history.state, '', next);
+  // pushState/replaceState do not emit hashchange.
+  window.dispatchEvent(new Event(routeEvent));
+}
+
+/** Browser navigation is the source of truth for the current dashboard page. */
+export function useHashRoute<T extends string>(validIds: readonly T[], defaultId: T): [T, (id: T, params?: URLSearchParams) => void] {
+  const getPage = useCallback(() => {
+    const { page } = splitDashboardHash(getDashboardHash());
+    return (validIds as readonly string[]).includes(page) ? (page as T) : defaultId;
   }, [validIds, defaultId]);
-
-  const [page, setPage] = useState<T>(parse);
+  const page = useSyncExternalStore(subscribe, getPage);
 
   useEffect(() => {
-    // 首次进入把当前页写进 hash（replace 而非 push，不污染后退历史）。
-    if (!window.location.hash || parse() === defaultId) {
-      const next = `#${page}`;
-      if (window.location.hash !== next) {
-        window.history.replaceState(null, '', next);
-      }
-    }
-    const onChange = () => setPage(parse());
-    window.addEventListener('hashchange', onChange);
-    return () => window.removeEventListener('hashchange', onChange);
-    // page 只在首次用于补 hash，后续切页由 navigate 负责
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [parse, defaultId]);
+    // Normalize only an invalid or missing page; an explicit route can carry filters.
+    const raw = splitDashboardHash(getDashboardHash()).page;
+    if (!(validIds as readonly string[]).includes(raw)) writeDashboardHash(defaultId, undefined, true);
+  }, [defaultId, validIds]);
 
-  const navigate = useCallback(
-    (id: T) => {
-      setPage(id);
-      const next = `#${id}`;
-      if (window.location.hash !== next) {
-        window.location.hash = id;
-      }
-    },
-    [],
-  );
-
-  return [page, navigate];
+  return [page, writeDashboardHash];
 }

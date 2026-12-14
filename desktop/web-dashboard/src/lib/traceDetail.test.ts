@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { FileChange, TraceDetail, TraceRecord } from '../api';
 import { fileDiffPreview } from './diffPreview.ts';
-import { hasTruncatedPreview, loadTraceDetail, traceChangeDiff, traceFileChangeCounts, traceFileDiff } from './traceDetail.ts';
+import { bashTraceRawResult, hasTruncatedPreview, loadTraceDetail, traceChangeDiff, traceFileChangeCounts, traceFileDiff } from './traceDetail.ts';
 
 const summary: TraceRecord = {
   id: 17, tool: 'generic_tool', source: 'test', started_at: '', duration_ms: 0, success: true,
@@ -97,4 +97,26 @@ test('left list sums the recorded edits across files and preserves an omitted ze
   assert.deepEqual(traceFileChangeCounts(edit.file_changes), { insertions: 3, deletions: 2 });
   assert.deepEqual(traceFileChangeCounts([{ ...edit.file_changes![0], deletions: undefined }]), { insertions: 2, deletions: 0 });
   assert.equal(traceFileChangeCounts(undefined), undefined);
+});
+
+
+test('Bash raw JSON rejoins full redacted streams and preserves original metadata', () => {
+  const meta = { status: 'exited', exit_code: 0, timed_out: false, stderr: '', sandbox: { enabled: false } };
+  const record = { ...summary, tool: 'bash', result: JSON.stringify(meta),
+    command: { command: 'do not copy arguments', stdout: 'preview…(truncated)', stdout_preview_truncated: true } };
+  const result = bashTraceRawResult(record, { command: { stdout: 'line 1\n[line 2] \"quoted\"' } });
+  assert.deepEqual(result && JSON.parse(result.text), { ...meta, stdout: 'line 1\n[line 2] \"quoted\"' });
+  assert.equal(result?.recovered, false);
+  assert.equal(result?.truncated, false);
+  assert.equal(bashTraceRawResult(record)?.truncated, true);
+});
+
+test('legacy Bash raw JSON only claims preserved fields and flags tool truncation after full fetch', () => {
+  const record = { ...summary, tool: 'bash', result: 'status=exited exit_code=0 stdout=51200B stderr=0B',
+    command: { status: 'exited', stdout: 'preview', exit_code: 0, stdout_truncated: true, full_output_path: '/tmp/command.txt' } };
+  const result = bashTraceRawResult(record, { command: { stdout: 'captured output' } });
+  assert.deepEqual(result && JSON.parse(result.text), { status: 'exited', exit_code: 0, stdout: 'captured output', stdout_truncated: true, full_output_path: '/tmp/command.txt' });
+  assert.equal(result?.recovered, true);
+  assert.equal(result?.truncated, true);
+  assert.equal(bashTraceRawResult({ ...summary, tool: 'bash', command: { command: 'bash' } }), null);
 });

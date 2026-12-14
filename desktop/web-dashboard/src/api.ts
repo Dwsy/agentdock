@@ -266,8 +266,9 @@ export type TaskDetail = {
   };
 };
 
-/** 任务活动接口的逐文件投影：只有文件维度字段，没有 FileChangeEntry 的调用维度字段。 */
+/** 任务活动的逐文件投影，旧版 Core 可能没有数字调用 ID。 */
 export type TaskActivityChange = {
+  call_id?: number;
   trace_id: string;
   tool: string;
   started_at: string;
@@ -349,6 +350,11 @@ export type TraceRecord = {
    * run_code 支持，且字段始终可选；老版本 Core 完全不下发。
    */
   intent?: string;
+  /**
+   * 列表页入参摘要（动作 + 关键字段），summary 投影保留。老 Core 不下发，
+   * 此时只能等点开详情才看得到入参。
+   */
+  args_summary?: string;
   arguments?: string;
   result?: string;
   command?: {
@@ -1189,8 +1195,24 @@ export const api = {
     const search = needle ? `&q=${encodeURIComponent(needle)}` : '';
     return get<Tasks>(`/tasks?limit=${limit}${search}`);
   },
-  taskDetail: (id: string) => get<TaskDetail>(`/tasks/${encodeURIComponent(id)}`),
-  taskActivity: (id: string) => get<TaskActivity>(`/tasks/${encodeURIComponent(id)}/activity`),
+  taskDetail: async (id: string, signal?: AbortSignal): Promise<TaskDetail> => {
+    const result = await get<TaskDetail>(`/tasks/${encodeURIComponent(id)}`, signal);
+    // Older Core builds can omit empty steps. Keep this compatible with both APIs.
+    const task = result.task;
+    if (!task || task.id !== id) throw new Error('任务详情缺失或与请求不一致');
+    return {
+      ...result,
+      task: {
+        ...task,
+        steps: Array.isArray(task.steps) ? task.steps : [],
+        conditions: Array.isArray(task.conditions) ? task.conditions : [],
+        events: Array.isArray(task.events) ? task.events : [],
+        summary: typeof task.summary === 'string' ? task.summary : '',
+      },
+    };
+  },
+  taskActivity: (id: string, view: "summary" | "full", signal?: AbortSignal) =>
+    get<TaskActivity>(`/tasks/${encodeURIComponent(id)}/activity?view=${view}`, signal),
   // 看板拖拽：complete 仍受 final_review 门禁；block/resume 复用既有状态机。
   taskAction: (id: string, action: 'complete' | 'block' | 'resume') =>
     post<{ ok: boolean; task_id: string; action: string; task: unknown }>(`/tasks/${encodeURIComponent(id)}/actions`, { action }),

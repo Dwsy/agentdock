@@ -1,51 +1,39 @@
-import { useEffect, useState } from 'react';
-import { api, type Task } from '../api';
+import type { Task } from '../api';
 import Modal from './Modal';
-import TaskDetailPage from './TaskDetailPage';
+import { lazy, Suspense } from 'react';
 
-/**
- * 任务详情弹窗：调用追踪 / 文件变更等页面就地打开，不必跳去任务页。
- * 详情内容用宽屏双栏，标题、目标、步骤等长文本不再挤在窄条里。
- */
+const TaskDetailPage = lazy(() => import('./TaskDetailPage'));
+
 export default function TaskDetailModal({
   taskId,
   fallback,
+  tasks,
+  onOpenTask,
   onClose,
   onOpenTraces,
 }: {
   taskId?: string;
   fallback?: Task;
+  tasks?: Task[];
+  onOpenTask: (id: string) => void;
   onClose: () => void;
   onOpenTraces?: (taskId: string, traceId?: number) => void;
 }) {
-  const [title, setTitle] = useState('');
-
-  // 标题用列表项给的，没有再按 id 拉一次，省掉一次请求。
-  useEffect(() => {
-    if (!taskId) { setTitle(''); return; }
-    if (fallback?.title) { setTitle(fallback.title); return; }
-    let alive = true;
-    api.taskDetail(taskId)
-      .then((d) => { if (alive) setTitle(d.task?.title ?? ''); })
-      .catch(() => { if (alive) setTitle(''); });
-    return () => { alive = false; };
-  }, [taskId, fallback?.title]);
-
   return (
-    <Modal
-      open={!!taskId}
-      onClose={onClose}
-      title={title ? `任务详情 · ${title}` : '任务详情'}
-      size="xl"
-    >
+    <Modal open={!!taskId} onClose={onClose} title="任务详情" size="workspace">
+      <Suspense fallback={<div className="pr-12" role="status"><h2 className="break-words text-lg font-semibold">{fallback?.title ?? "任务详情"}</h2><p className="mt-3 text-sm text-muted-foreground">正在加载…</p></div>}>
       {taskId && (
         <TaskDetailPage
+          key={taskId}
           id={taskId}
           fallback={fallback}
+          tasks={tasks}
+          onOpenTask={onOpenTask}
           onClose={onClose}
           onOpenTraces={onOpenTraces}
         />
       )}
+      </Suspense>
     </Modal>
   );
 }

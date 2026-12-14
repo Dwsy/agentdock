@@ -96,3 +96,41 @@ export async function loadTraceDetail(id: number, full: boolean, request: Reques
   }
   return { detail, fullFailed: false };
 }
+
+
+/** Bash saves streams separately; rebuild valid JSON only when the raw panel opens. */
+export function bashTraceRawResult(record: TraceRecord, full?: TraceDetail['full']) {
+  const text = full?.result ?? record.result;
+  const candidate = parseTraceResult<Record<string, unknown>>(text);
+  const metadata = candidate && !Array.isArray(candidate) ? candidate : null;
+  const preview = record.command;
+  const archived = full?.command;
+  if (!preview || (!metadata && !preview.status && !preview.session_id &&
+      preview.exit_code === undefined && preview.stdout === undefined && preview.stderr === undefined)) return null;
+
+  // Historical Core versions stored a one-line summary, not the full metadata.
+  // Only include actual output fields that survived, not command arguments.
+  const value: Record<string, unknown> = metadata ? { ...metadata } : {
+    session_id: preview.session_id,
+    status: preview.status,
+    exit_code: preview.exit_code,
+    command_ok: preview.command_ok,
+    elapsed_ms: preview.elapsed_ms,
+    workdir: preview.workdir,
+    timed_out: preview.timed_out,
+    stdout_truncated: preview.stdout_truncated,
+    stderr_truncated: preview.stderr_truncated,
+    full_output_path: preview.full_output_path,
+  };
+  const output = {
+    ...value,
+    stdout: metadata?.stdout ?? archived?.stdout ?? preview.stdout,
+    stderr: metadata?.stderr ?? archived?.stderr ?? preview.stderr,
+  };
+  const truncated = value.stdout_truncated === true || value.stderr_truncated === true ||
+    (typeof output.stdout === 'string' && isTraceTextTruncated(output.stdout)) ||
+    (typeof output.stderr === 'string' && isTraceTextTruncated(output.stderr)) ||
+    (archived?.stdout === undefined && preview.stdout_preview_truncated === true) ||
+    (archived?.stderr === undefined && preview.stderr_preview_truncated === true);
+  return { text: JSON.stringify(output, null, 2), recovered: !metadata, truncated };
+}

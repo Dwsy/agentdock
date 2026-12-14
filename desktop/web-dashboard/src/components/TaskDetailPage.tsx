@@ -1,11 +1,20 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Target, ListOrdered, GitBranch, Radio, AlertTriangle, FileText,
-  CheckCircle2, Circle, XCircle, Clock3, Activity, FolderTree, RefreshCw, Hash, Copy, Check, ArrowUpRight,
+  CheckCircle2, Circle, XCircle, Clock3, Activity, FolderTree, RefreshCw, ArrowUpRight, ChevronRight,
 } from 'lucide-react';
 import { api, type Task, type TaskDetail, type TaskActivity } from '../api';
-import { Panel, Badge, ms, relTime, shortPath } from '../ui';
-import DiffViewer from '../components/DiffViewer';
+import { Panel, Badge, ms, relTime } from '../ui';
+import { activitySnapshot, compareSnapshots, detailSnapshot, eventKey, keyed, taskListSnapshot, type Mark, type Marks } from '../lib/taskDetailUpdates';
+
+import FreshMark from './TaskFreshMark';
+import TaskResumeCard from './TaskResumeCard';
+import CopyButton from './CopyButton';
+import { buildTaskHandoff } from '../lib/taskHandoff';
+import { compactTaskSnapshot, compareTaskReadSnapshot, type TaskRead } from '../lib/taskReadState';
+import { getTaskRead, markTaskRead } from '../lib/useTaskReads';
+
+const TaskFileChanges = lazy(() => import('./TaskFileChanges'));
 
 const statusMeta: Record<string, { label: string; cls: string }> = {
   completed: { label: '已完成', cls: 'bg-emerald-500/10 text-emerald-500' },
@@ -22,54 +31,46 @@ function fullTime(iso: string): string {
   return date.toLocaleString('zh-CN');
 }
 
-/** 自包含 Markdown 交接简报：粘贴给任意 Agent 即可领取并继续任务，格式与 macOS 原生端一致。 */
-function buildHandoffText(t: TaskDetail['task']): string {
-  const lines: string[] = [];
-  lines.push(`# 任务交接: ${t.title}`);
-  lines.push('');
-  lines.push(`- 任务 ID: ${t.id}`);
-  if (t.project) lines.push(`- 项目: ${t.project}`);
-  lines.push(`- 状态: ${t.status} / ${t.phase}`);
-  lines.push(`- 更新于: ${fullTime(t.updated_at)}`);
-
-  if (t.goal) {
-    lines.push('', '## 目标', t.goal);
-  }
-  if (t.conditions.length > 0) {
-    lines.push('', '## 完成条件');
-    for (const c of t.conditions) lines.push(`- ${c.text}`);
-  }
-  if (t.steps.length > 0) {
-    lines.push('', '## 步骤');
-    for (const s of t.steps) {
-      const mark = s.status === 'completed' ? '[x]' : s.status === 'in_progress' || s.status === 'active' ? '[>]' : '[ ]';
-      lines.push(`- ${mark} ${s.title} (${s.status})`);
-    }
-  }
-  if (t.blocker) {
-    lines.push('', '## 阻塞', t.blocker);
-  }
-  if (t.summary) {
-    lines.push('', '## 摘要', t.summary);
-  }
-  if (t.events.length > 0) {
-    lines.push('', '## 最近事件');
-    for (const e of t.events.slice(-10)) lines.push(`- ${fullTime(e.created_at)} ${e.summary}`);
-  }
-  lines.push('', '## 如何继续');
-  lines.push('领取本任务后用 task_manage 继续推进：调用 get 加载完整状态，checkpoint 更新步骤进度，block 记录阻塞，resume 在阻塞解除后继续，final_review 记录验收评审，complete 关闭任务。');
-  return lines.join('\n');
-}
-
-function Section({ icon: Icon, title, hint, action, children }: { icon: any; title: string; hint?: string; action?: React.ReactNode; children: React.ReactNode }) {
+function Section({ icon: Icon, title, hint, mark, children }: { icon: any; title: string; hint?: string; mark?: Mark; children: React.ReactNode }) {
   return (
     <div>
       <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
         <Icon size={13} /> {title} {hint && <span className="ml-1 tabular font-normal text-muted-foreground/60">{hint}</span>}
-        {action && <div className="ml-auto">{action}</div>}
+        <FreshMark mark={mark} />
       </div>
       {children}
     </div>
+  );
+}
+
+function ActivitySection({ icon: Icon, title, count, unit, mark, jumpId, onToggle, children }: {
+  icon: typeof Radio; title: string; count: number; unit: string; mark?: Mark; jumpId?: string; onToggle?: (open: boolean) => void; children: () => React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details onToggle={(e) => { setOpen(e.currentTarget.open); onToggle?.(e.currentTarget.open); }} data-task-section={jumpId} tabIndex={jumpId ? -1 : undefined} className="group min-w-0 rounded-xl border border-border/60 bg-card/40">
+      <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold marker:hidden focus-visible:outline-2 focus-visible:outline-offset-2 [&::-webkit-details-marker]:hidden">
+        <Icon size={14} className="shrink-0 text-muted-foreground" />
+        {title} <span className="font-normal text-muted-foreground">{count} {unit}</span> <FreshMark mark={mark} />
+        <ChevronRight size={14} className="ml-auto shrink-0 text-muted-foreground group-open:rotate-90" aria-hidden="true" />
+      </summary>
+      {open && <div className="min-w-0 border-t border-border/60 p-3">{children()}</div>}
+    </details>
+  );
+}
+
+function DetailText({ text }: { text: string }) {
+  const style = 'min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] text-sm leading-relaxed';
+  if (text.length <= 450 && text.split('\n').length <= 5) return <p className={style}>{text}</p>;
+  return (
+    <details className="group/text">
+      <summary className="cursor-pointer list-none rounded focus-visible:outline-2 [&::-webkit-details-marker]:hidden">
+        <span className={`line-clamp-5 group-open/text:hidden ${style}`}>{text}</span>
+        <span className="mt-1 inline-block text-xs font-medium text-sky-700 group-open/text:hidden dark:text-sky-300">展开全文</span>
+        <span className="hidden text-xs font-medium text-sky-700 group-open/text:inline dark:text-sky-300">收起全文</span>
+      </summary>
+      <p className={`mt-1 ${style}`}>{text}</p>
+    </details>
   );
 }
 
@@ -79,53 +80,185 @@ function fallbackDetail(task: Task): TaskDetail {
     ok: false, source: 'list-fallback', action: 'get',
     task: {
       id: task.id, title: task.title, goal: task.goal, project: task.project,
-      status: task.status, phase: task.phase, review_status: task.review_status,
+      status: task.status, phase: task.phase, review_status: task.review_status, blocker: task.blocker,
       conditions: [], steps: [], events: [], summary: task.summary ?? '',
       created_at: task.created_at, updated_at: task.updated_at, completed_at: task.completed_at,
     },
   };
 }
 
+function useVisiblePoll(id: string, reload: number, enabled: boolean, delay: number, interval: number, read: (signal: AbortSignal) => Promise<void>) {
+  const latest = useRef(read);
+  latest.current = read;
+  useEffect(() => {
+    if (!enabled) return;
+    let current = true;
+    let request: AbortController | undefined;
+    let timer: ReturnType<typeof setTimeout>;
+    const start = () => {
+      if (!current || request || document.visibilityState === 'hidden') return;
+      const controller = new AbortController();
+      request = controller;
+      void latest.current(controller.signal).finally(() => {
+        if (request !== controller) return;
+        request = undefined;
+        if (current && document.visibilityState === 'visible') timer = setTimeout(start, interval);
+      });
+    };
+    const visibility = () => {
+      clearTimeout(timer);
+      if (document.visibilityState === 'visible') start();
+      else { request?.abort(); request = undefined; }
+    };
+    if (delay) timer = setTimeout(start, delay);
+    else start();
+    document.addEventListener('visibilitychange', visibility);
+    return () => {
+      current = false;
+      request?.abort();
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', visibility);
+    };
+  }, [id, reload, enabled, delay, interval]);
+}
+
 export default function TaskDetailPage({
   id,
   fallback,
+  tasks,
+  onOpenTask,
   onClose,
   onOpenTraces,
 }: {
   id: string;
   fallback?: Task;
+  tasks?: Task[];
+  onOpenTask: (id: string) => void;
   onClose: () => void;
   onOpenTraces?: (taskId: string, traceId?: number) => void;
 }) {
   const [detail, setDetail] = useState<TaskDetail | null>(() => fallback ? fallbackDetail(fallback) : null);
   const [activity, setActivity] = useState<TaskActivity | null>(null);
   const [loading, setLoading] = useState(true);
-  const [partialError, setPartialError] = useState<string | null>(null);
-  const [expandedDiff, setExpandedDiff] = useState<number | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [detailError, setDetailError] = useState(false);
+  const [activityError, setActivityError] = useState(false);
+  const [filesOpen, setFilesOpen] = useState(false);
+  const [fullActivity, setFullActivity] = useState(false);
+  const [eventLimit, setEventLimit] = useState(12);
+  const handoff = useMemo(() => detail?.ok ? buildTaskHandoff(detail.task, { dashboardUrl: window.location.href, activity }) : '', [detail, activity]);
+  const [reload, setReload] = useState(0);
+  const [marks, setMarks] = useState<Marks>({});
+  const previous = useRef(new Map<string, ReadonlyMap<string, string>>());
+  const openedAt = useRef(Date.now());
+  const [lastRead, setLastRead] = useState(() => getTaskRead(id));
+  const initialRead = useRef(lastRead);
+  const seen = useRef<Omit<TaskRead, 'seenAt'>>({});
+  const detailRoot = useRef<HTMLDivElement>(null);
+  const hasUnread = useRef(false);
+  const persistSeen = (force = false) => {
+    // Don't clear unseen changes by just refreshing or closing the dialog.
+    if (seen.current.detail && (force || !hasUnread.current)) markTaskRead(id, { ...seen.current, seenAt: Date.now() });
+  };
 
-  const copyHandoff = async () => {
+  useEffect(() => {
+    const save = () => persistSeen();
+    window.addEventListener('pagehide', save);
+    return () => {
+      window.removeEventListener('pagehide', save);
+      save();
+    };
+  }, [id]);
+
+  const markRead = () => {
+    persistSeen(true);
+    hasUnread.current = false;
+    setLastRead(getTaskRead(id));
+    setMarks({});
+  };
+
+  const jumpTo = (section: string) => {
+    const target = detailRoot.current?.querySelector<HTMLElement>('[data-task-section="' + section + '"]');
+    if (!target) return;
+    if (target instanceof HTMLDetailsElement) target.open = true;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'nearest' });
+  };
+
+  const record = (scope: string, snapshot: ReadonlyMap<string, string>) => {
+    const before = previous.current.get(scope);
+    const changed = !before && (scope === 'detail' || scope === 'activity')
+      ? compareTaskReadSnapshot(initialRead.current?.[scope], snapshot, scope === 'detail')
+      : compareSnapshots(before, snapshot, scope !== 'tasks');
+    previous.current.set(scope, snapshot);
+    if (scope === 'detail' || scope === 'activity') seen.current[scope] = compactTaskSnapshot(snapshot);
+    if (scope === 'activity') {
+      // Old read receipts included diff bodies. Keep their keys for new-file detection
+      // but avoid marking an unchanged file just because the projection changed.
+      if (!before && initialRead.current?.activityProjection !== 2) {
+        for (const key of Object.keys(changed)) {
+          if (key.startsWith('files/') && changed[key] === 'updated') delete changed[key];
+        }
+      }
+      seen.current.activityProjection = 2;
+    }
+    if (scope === 'tasks') {
+      for (const t of tasks ?? []) {
+        const key = `tasks/${t.id}`;
+        // 列表可能是旧缓存，也可能在打开后才首次成功返回。
+        if (snapshot.has(key) && !before?.has(key) && Date.parse(t.created_at) >= openedAt.current) changed[key] = 'new';
+        else if (changed[key] === 'new') delete changed[key];
+      }
+    }
+    if (Object.keys(changed).length) {
+      if (scope !== 'tasks') hasUnread.current = true;
+      setMarks((saved) => {
+        const next = { ...saved, ...changed };
+        for (const key of Object.keys(changed)) if (saved[key] === 'new') next[key] = 'new';
+        return next;
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (tasks) record('tasks', taskListSnapshot(tasks, id));
+  }, [tasks, id]);
+
+  const retry = () => {
+    setDetailError(false);
+    setActivityError(false);
+    setReload((value) => value + 1);
+  };
+
+  useVisiblePoll(id, reload, true, 0, 4000, async (signal) => {
     try {
-      await navigator.clipboard.writeText(buildHandoffText(detail!.task));
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch { /* 剪贴板被拒绝时静默 */ }
-  };
+      const value = await api.taskDetail(id, signal);
+      if (signal.aborted) return;
+      seen.current.updatedAt = value.task.updated_at;
+      record('detail', detailSnapshot(value.task));
+      setDetail(value);
+      setDetailError(false);
+    } catch {
+      if (!signal.aborted) setDetailError(true);
+    } finally {
+      if (!signal.aborted) setLoading(false);
+    }
+  });
+  // Paint the overview first. Background polling still supplies counts and fresh marks
+  // without constructing hidden lists or downloading diff bodies.
+  useVisiblePoll(id, reload, !loading, filesOpen ? 0 : 250, 8000, async (signal) => {
+    try {
+      const value = await api.taskActivity(id, filesOpen ? 'full' : 'summary', signal);
+      if (signal.aborted) return;
+      if (value.mode !== 'off') record('activity', activitySnapshot(value));
+      setActivity(value);
+      setFullActivity(filesOpen);
+      setActivityError(false);
+    } catch {
+      if (!signal.aborted) setActivityError(true);
+    }
+  });
 
-  const load = () => {
-    setLoading(true);
-    // 展开状态用数组索引：重新拉取活动后列表可能变化，先折叠避免指向别的条目。
-    setExpandedDiff(null);
-    Promise.allSettled([api.taskDetail(id), api.taskActivity(id)]).then(([d, a]) => {
-      if (d.status === 'fulfilled') setDetail(d.value);
-      else if (!fallback) setPartialError(`详情：${d.reason?.message || d.reason}`);
-      if (a.status === 'fulfilled') setActivity(a.value);
-      const fails = [d, a].filter((r) => r.status === 'rejected');
-      if (fails.length && detail) setPartialError(`${fails.length} 个详情接口暂时无响应，显示可用数据`);
-      setLoading(false);
-    });
-  };
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [id]);
+  const partialError = [detailError && '任务详情', activityError && '关联活动'].filter(Boolean).join('、');
 
   if (loading && !detail) {
     return <div className="flex items-center justify-center py-24 text-muted-foreground"><RefreshCw size={18} className="mr-3 animate-spin" /> 加载任务详情…</div>;
@@ -135,7 +268,8 @@ export default function TaskDetailPage({
       <div className="p-8 text-center">
         <AlertTriangle size={28} className="mx-auto text-red-500" />
         <div className="mt-3 text-sm">加载失败：{partialError}</div>
-        <button onClick={onClose} className="glass-control mt-4 rounded-lg px-4 py-2 text-sm">关闭</button>
+        <button type="button" onClick={retry} className="glass-control mt-4 mr-2 rounded-lg px-4 py-2 text-sm">重试</button>
+        <button type="button" onClick={onClose} className="glass-control mt-4 rounded-lg px-4 py-2 text-sm">关闭</button>
       </div>
     );
   }
@@ -143,151 +277,172 @@ export default function TaskDetailPage({
   const t = detail.task;
   const sm = statusOf(t.status);
   const doneSteps = t.steps.filter((s) => s.status === 'completed').length;
+  const stepCount = detail.ok ? t.steps.length : (fallback?.step_count ?? 0);
   const callCount = activity?.call_count ?? 0;
   const changeCount = activity?.change_count ?? 0;
+  const groupMark = (group: string): Mark | undefined => marks[group]
+    || (Object.keys(marks).some((key) => key.startsWith(group + '/')) ? 'updated' : undefined);
+  const changedTasks = (tasks ?? []).filter((task) => task.id !== id && marks[`tasks/${task.id}`]);
 
   return (
-    <div className="space-y-3">
-      {partialError && (
-        <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-500">
-          <AlertTriangle size={13} /> {partialError} · <button onClick={load} className="underline">重试</button>
+    <div ref={detailRoot} className="min-w-0 space-y-3">
+      <header data-task-section="header" tabIndex={-1} className="space-y-2 border-b border-border/60 pb-3 pr-12">
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+          <h2 className="min-w-0 basis-full whitespace-normal [overflow-wrap:anywhere] text-lg font-semibold leading-snug sm:flex-1 sm:basis-96 sm:text-xl">{t.title} <FreshMark mark={marks.header} /></h2>
+          {detail.ok && (
+            <CopyButton
+              text={handoff}
+              label="复制接手说明"
+              title="复制目标、进展、验证、阻塞和证据链接"
+              showLabel
+              className="u-press glass-control flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2"
+            />
+          )}
         </div>
-      )}
-
-      {/* 标题 + 全部徽标一行，元信息压成一行，整体收紧 */}
-      <div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="font-mono text-[11px] text-muted-foreground">{t.id}</span>
-          {t.project && <Badge className="bg-violet-500/10 text-violet-500">{t.project}</Badge>}
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <span className="font-mono text-xs text-muted-foreground">{t.id}</span>
           <Badge className={sm.cls}>{sm.label}</Badge>
           {t.phase && <Badge className="bg-sky-500/10 text-sky-500">{t.phase}</Badge>}
           {t.review_status && <Badge className="bg-muted/20 text-muted-foreground">评审 {t.review_status}</Badge>}
-          <button
-            onClick={copyHandoff}
-            title="复制任务交接简报，粘贴给 Agent 即可领取并继续任务"
-            className="u-press glass-control ml-auto flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
-          >
-            {copied ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
-            {copied ? '已复制交接简报' : '复制任务交接'}
-          </button>
+          {t.project && <span className="min-w-0 max-w-full break-all text-xs text-muted-foreground" title={t.project}>{t.project}</span>}
         </div>
-        <h2 className="mt-1.5 text-base font-semibold leading-snug">{t.title}</h2>
-        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
-          <span>创建 {new Date(t.created_at).toLocaleString('zh-CN')}</span>
-          <span>更新 {relTime(t.updated_at)}</span>
-          {t.completed_at && <span>完成 {new Date(t.completed_at).toLocaleString('zh-CN')}</span>}
-          {t.steps.length > 0 && <span>步骤 {doneSteps}/{t.steps.length}</span>}
+        <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <span>创建 {fullTime(t.created_at)}</span>
+          <span title={fullTime(t.updated_at)}>更新 {relTime(t.updated_at)}</span>
+          {t.completed_at && <span>完成 {fullTime(t.completed_at)}</span>}
+          {stepCount > 0 && <span>步骤 {detail.ok ? doneSteps : fallback?.completed_step_count ?? 0}/{stepCount}</span>}
         </div>
-      </div>
+      </header>
 
-      {t.blocker && (
-        <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-500">
-          <AlertTriangle size={15} className="mt-0.5 shrink-0" />
-          <div><span className="font-medium">阻塞原因：</span><span className="text-amber-500/90">{t.blocker}</span></div>
+      {partialError && (
+        <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-500">
+          <AlertTriangle size={13} /> 无法刷新{partialError}，保留上次成功的数据 · <button onClick={retry} className="underline">重试</button>
         </div>
       )}
 
-      {/* 宽屏双栏：左列讲清「任务本身」，右列讲清「任务发生了什么」。
-          窄屏塌回单列，顺序仍是步骤 → 目标 → 摘要 → 条件 → 时间线。 */}
-      <div className="grid gap-3 xl:grid-cols-2 xl:items-start">
-        <div className="space-y-3">
-          {t.steps.length > 0 && (
-            <Panel className="p-3.5">
-              <Section icon={ListOrdered} title="步骤" hint={`${doneSteps}/${t.steps.length}`}>
-                <div className="mb-2.5 h-1.5 overflow-hidden rounded-full bg-muted/60">
-                  <div className="h-full rounded-full bg-sky-500 transition-all" style={{ width: `${(doneSteps / t.steps.length) * 100}%` }} />
-                </div>
-                <div className="space-y-1.5">
-                  {t.steps.map((s) => {
-                    const ss = statusOf(s.status);
-                    return (
-                      <div key={s.id} className="flex items-start gap-2.5 rounded-lg border border-border/50 bg-card/40 px-2.5 py-2">
-                        {s.status === 'completed' ? <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-500" /> : <Circle size={14} className="mt-0.5 shrink-0 text-sky-500" />}
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-[10px] text-muted-foreground">{s.id}</span>
-                            <Badge className={ss.cls}>{ss.label}</Badge>
-                            {s.phase && <span className="text-[10px] text-muted-foreground/70">{s.phase}</span>}
-                            {s.updated_at && <span className="text-[10px] text-muted-foreground/70">{relTime(s.updated_at)}</span>}
-                          </div>
-                          <div className="mt-0.5 text-xs leading-relaxed">{s.title}</div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </Section>
-            </Panel>
-          )}
 
-          {t.goal && (
-            <Panel className="p-3.5">
-              <Section icon={Target} title="目标"><p className="rounded-lg bg-muted/30 p-2.5 text-xs leading-relaxed text-muted-foreground">{t.goal}</p></Section>
-            </Panel>
-          )}
-
-          {t.summary && (
-            <Panel className="p-3.5">
-              <Section icon={FileText} title="摘要"><p className="text-xs leading-relaxed text-muted-foreground">{t.summary}</p></Section>
-            </Panel>
-          )}
-
-          {t.conditions.length > 0 && (
-            <Panel className="p-3.5">
-              <Section icon={GitBranch} title="完成条件" hint={`${t.conditions.length} 项`}>
-                <div className="space-y-1.5">
-                  {t.conditions.map((c) => (
-                    <div key={c.id} className="flex items-start gap-2 rounded-lg border border-border/50 bg-card/40 px-2.5 py-2 text-xs">
-                      <Hash size={12} className="mt-0.5 shrink-0 font-mono text-muted-foreground" />
-                      <div className="min-w-0 flex-1"><span className="mr-1.5 font-mono text-muted-foreground">{c.id}</span>{c.text}</div>
-                    </div>
-                  ))}
-                </div>
-              </Section>
-            </Panel>
-          )}
+      {(t.blocker || marks.blocker) && (
+        <div data-task-section="blocker" tabIndex={-1} className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-amber-600 dark:text-amber-400">
+          <AlertTriangle size={15} className="mt-0.5 shrink-0" />
+          <div className="min-w-0"><div className="mb-1 text-xs font-semibold">阻塞原因 <FreshMark mark={marks.blocker} /></div><DetailText text={t.blocker || "阻塞原因已清除"} /></div>
         </div>
+      )}
 
-        <div className="space-y-3">
-          {t.events.length > 0 && (
-            <Panel className="p-3.5">
-              <Section icon={Radio} title="事件时间线" hint={`${t.events.length} 条`}>
-                <div className="relative space-y-3 border-l border-border/60 pl-4">
-                  {[...t.events].reverse().map((e, i) => (
-                    <div key={i} className="relative">
+      {(t.goal || t.summary || marks.goal || marks.summary) && (
+        <Panel data-task-section="overview" tabIndex={-1} className="min-w-0 divide-y divide-border/50 px-3 sm:px-4">
+          {(t.goal || marks.goal) && <div className="py-3"><Section icon={Target} title="目标" mark={marks.goal}><DetailText text={t.goal || "已清除"} /></Section></div>}
+          {(t.summary || marks.summary) && <div className="py-3"><Section icon={FileText} title="摘要" mark={marks.summary}><DetailText text={t.summary || "已清除"} /></Section></div>}
+        </Panel>
+      )}
+
+      <nav aria-label="跳转到任务详情区块" className="flex flex-wrap gap-1.5">
+        {([
+          ['steps', '步骤', stepCount],
+          ['conditions', '完成条件', t.conditions.length],
+          ['events', '时间线', t.events.length],
+          ['calls', '调用', callCount],
+          ['files', '文件', changeCount],
+        ] as const).filter(([section, , count]) => count > 0 && (section !== 'steps' || detail.ok)).map(([section, label, count]) => (
+          <button key={section} type="button" onClick={() => jumpTo(section)} className="glass-control rounded-md px-2.5 py-1 text-xs focus-visible:outline-2">
+            {label} <span className="tabular text-muted-foreground">{count}</span> <FreshMark mark={groupMark(section)} />
+          </button>
+        ))}
+      </nav>
+
+      <TaskResumeCard since={lastRead ? fullTime(new Date(lastRead.seenAt).toISOString()) : undefined} marks={marks} summary={t.summary} onRead={markRead} onJump={jumpTo} />
+      {changedTasks.length > 0 && (
+        <ActivitySection icon={ListOrdered} title="其他任务的变化" count={changedTasks.length} unit="项" mark="updated">
+          {() => <ul className="max-h-56 divide-y divide-border/50 overflow-y-auto">
+            {changedTasks.map((task) => (
+              <li key={task.id}>
+                <button type="button" className="flex w-full items-start gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-muted/30 focus-visible:outline-2" onClick={() => onOpenTask(task.id)}>
+                  <FreshMark mark={marks[`tasks/${task.id}`]} />
+                  <span className="min-w-0 flex-1 break-words">{task.title}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">{statusOf(task.status).label}</span>
+                </button>
+              </li>
+            ))}
+          </ul>}
+        </ActivitySection>
+      )}
+
+      {(t.steps.length > 0 || groupMark("steps")) && (
+        <Panel data-task-section="steps" tabIndex={-1} className="min-w-0 p-3">
+          <Section icon={ListOrdered} title="步骤" mark={groupMark("steps")} hint={`${doneSteps}/${t.steps.length}`}>
+            <div role="progressbar" aria-label="步骤进度" aria-valuemin={0} aria-valuemax={t.steps.length} aria-valuenow={doneSteps} className="mb-2 h-1 overflow-hidden rounded-full bg-muted/60">
+              <div className="h-full rounded-full bg-sky-500" style={{ width: `${(doneSteps / Math.max(t.steps.length, 1)) * 100}%` }} />
+            </div>
+            <ol className="divide-y divide-border/50">
+              {t.steps.map((s) => {
+                const ss = statusOf(s.status);
+                return (
+                  <li key={s.id} className="flex items-start gap-2 py-1.5">
+                    {s.status === 'completed' ? <CheckCircle2 size={14} className="mt-1 shrink-0 text-emerald-500" /> : <Circle size={14} className="mt-1 shrink-0 text-sky-500" />}
+                    <div className="min-w-0 flex-1 gap-x-4 lg:flex lg:flex-wrap lg:items-baseline lg:justify-between">
+                      <div className="min-w-0 lg:flex-1 lg:basis-96"><DetailText text={s.title} /></div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                        <Badge className={ss.cls}>{ss.label}</Badge>
+                        <FreshMark mark={marks[`steps/${s.id}`]} />
+                        <span className="min-w-0 break-all font-mono">{s.id}</span>
+                        {s.phase && <span>{s.phase}</span>}
+                        {s.updated_at && <span title={fullTime(s.updated_at)}>{relTime(s.updated_at)}</span>}
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          </Section>
+        </Panel>
+      )}
+      {(t.conditions.length > 0 || groupMark("conditions")) && (
+        <ActivitySection jumpId="conditions" icon={GitBranch} title="完成条件" count={t.conditions.length} unit="项" mark={groupMark("conditions")}>
+          {() => <ul className="divide-y divide-border/50">
+            {t.conditions.map((c) => (
+              <li key={c.id} className="flex items-baseline gap-2 py-1.5">
+                <span className="max-w-24 shrink-0 break-all font-mono text-xs text-muted-foreground">{c.id}</span>
+                <div className="min-w-0 flex-1"><DetailText text={c.text} /></div>
+                <FreshMark mark={marks[`conditions/${c.id}`]} />
+              </li>
+            ))}
+          </ul>}
+        </ActivitySection>
+      )}
+
+      {(t.events.length > 0 || callCount > 0 || changeCount > 0 || activity || groupMark("events") || groupMark("calls") || groupMark("files")) && (
+        <div className="space-y-1.5">
+          {(t.events.length > 0 || groupMark("events")) && (
+            <ActivitySection jumpId="events" icon={Radio} title="事件时间线" mark={groupMark("events")} count={t.events.length} unit="条">
+                {() => <div className="relative space-y-3 border-l border-border/60 pl-4">
+                  {keyed(t.events, eventKey).reverse().slice(0, eventLimit).map(({ item: e, key }) => (
+                    <div key={key} className="relative">
                       <span className="absolute -left-[21px] top-1 h-2 w-2 rounded-full bg-primary ring-4 ring-background" />
-                      <div className="flex items-center gap-2"><Badge className="bg-muted/20 text-muted-foreground">{e.type}</Badge><span className="text-[10px] text-muted-foreground">{new Date(e.created_at).toLocaleString('zh-CN')}</span></div>
-                      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{e.summary}</p>
+                      <div className="flex items-center gap-2"><Badge className="bg-muted/20 text-muted-foreground">{e.type}</Badge><FreshMark mark={marks[`events/${key}`]} /><span className="text-[10px] text-muted-foreground">{new Date(e.created_at).toLocaleString('zh-CN')}</span></div>
+                      <div className="mt-1 text-muted-foreground"><DetailText text={e.summary} /></div>
                     </div>
                   ))}
-                </div>
-              </Section>
-            </Panel>
+                  {eventLimit < t.events.length && <button type="button" className="glass-control rounded-md px-3 py-1.5 text-xs" onClick={() => setEventLimit((limit) => limit + 12)}>查看更多事件（还有 {t.events.length - eventLimit} 条）</button>}
+                </div>}
+              </ActivitySection>
           )}
-
-          {/* 关联区块：只有真的有数据时才显示，避免常年挂两个「0 / 无」的空壳 */}
-          {callCount > 0 && (
-            <Panel className="p-3.5">
-              <Section
-                icon={Activity}
-                title="关联调用"
-                hint={`${callCount} 次`}
-                action={onOpenTraces && (
+          {(callCount > 0 || groupMark("calls")) && (
+            <ActivitySection jumpId="calls" icon={Activity} title="关联调用" mark={groupMark("calls")} count={callCount} unit="次">
+                {() => <>{onOpenTraces && (
                   <button
                     type="button"
                     onClick={() => onOpenTraces(t.id)}
-                    className="glass-control inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-normal text-sky-600 hover:text-sky-500 dark:text-sky-400"
+                    className="glass-control mb-2 inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-sky-700 dark:text-sky-300"
                   >
                     在调用追踪中查看 <ArrowUpRight size={11} />
                   </button>
                 )}
-              >
                 <div className="scrollbar-thin max-h-72 space-y-1.5 overflow-y-auto pr-1">
                   {activity?.calls.map((c) => {
                     const body = (
                       <>
                         {c.success ? <CheckCircle2 size={13} className="shrink-0 text-emerald-500" /> : <XCircle size={13} className="shrink-0 text-red-500" />}
                         <span className="truncate font-mono">{c.tool}</span>
+                        <FreshMark mark={marks[`calls/${c.id}`]} />
                         {(c.user_agent || c.source) && (
                           <span className="hidden truncate text-[10px] text-muted-foreground sm:inline">
                             {c.user_agent || c.source}
@@ -315,43 +470,22 @@ export default function TaskDetailPage({
                       </div>
                     );
                   })}
-                </div>
-              </Section>
-            </Panel>
+                </div></>}
+              </ActivitySection>
           )}
 
-          {changeCount > 0 && (
-            <Panel className="p-3.5">
-              <Section icon={FolderTree} title="关联文件变更" hint={`${changeCount} 处`}>
-                <div className="scrollbar-thin max-h-72 space-y-1.5 overflow-y-auto pr-1">
-                  {/* 活动投影没有稳定的逐文件 id（trace_id 只到调用级），用数组索引作为展开状态与 key。 */}
-                  {activity?.file_changes.map((c, index) => (
-                    <div key={index} className="rounded-lg border border-border/50 bg-card/40">
-                      <button onClick={() => setExpandedDiff(expandedDiff === index ? null : index)} className="flex w-full items-center gap-2 p-2 text-left text-xs">
-                        <Badge className={c.action === 'create' ? 'bg-sky-500/10 text-sky-500' : 'bg-violet-500/10 text-violet-500'}>{c.action}</Badge>
-                        <span className="min-w-0 flex-1 truncate font-mono" title={c.path}>{shortPath(c.path)}</span>
-                        <span className="text-[10px] text-emerald-500">+{c.insertions || 0}</span>
-                      </button>
-                      {expandedDiff === index && (
-                        <div className="border-t border-border/50 p-2">
-                          <DiffViewer
-                            diff={c.diff || ''}
-                            filePath={c.path}
-                            moveTo={c.move_to}
-                            insertions={c.insertions}
-                            deletions={c.deletions}
-                            truncated={c.truncated}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </Section>
-            </Panel>
+          {(activity || groupMark("files")) && (
+            <ActivitySection jumpId="files" icon={FolderTree} title="关联文件变更" mark={groupMark("files")} count={changeCount} unit="条" onToggle={setFilesOpen}>
+              {() => <Suspense fallback={<p role="status" className="text-xs text-muted-foreground">加载文件视图…</p>}>
+                {!fullActivity && changeCount > 0 && !activityError
+                  ? <p role="status" className="text-xs text-muted-foreground">正在加载文件及差异…</p>
+                  : <TaskFileChanges activity={activity} marks={marks}
+                      onOpenTrace={onOpenTraces ? (traceId) => onOpenTraces(t.id, traceId) : undefined} />}
+              </Suspense>}
+            </ActivitySection>
           )}
         </div>
-      </div>
+      )}
     </div>
   );
 }

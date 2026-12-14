@@ -326,7 +326,7 @@ export default function Overview({ status, overview, analytics, alerts, tasks, o
     ? '任务列表暂不可用'
     : !tasksListPresent
       ? '任务列表字段未提供'
-      : `${countText(loadedTaskCount)} 条已载入${isNumber(tasks.limit) && loadedTaskCount === tasks.limit ? ' · 已达单次载入上限' : ''}`;
+      : `显示最近 ${countText(loadedTaskCount)} 条`;
 
   const [tokenSelection, setTokenSelection] = useState(DEFAULT_HISTORY_SELECTION);
   const dailyTokens = analyticsAvailable && Array.isArray(analytics.daily_tokens) ? analytics.daily_tokens : undefined;
@@ -394,7 +394,6 @@ export default function Overview({ status, overview, analytics, alerts, tasks, o
     { label: '鉴权', on: status.auth_enabled, basis: '已配置访问令牌或启用 OAuth' },
     { label: 'Nexus', on: status.nexus_enabled, basis: '已配置 Nexus 端点' },
     { label: 'Memory', on: status.memory_enabled, basis: '与 Nexus 同源：Nexus 端点已配置' },
-    { label: 'Browser', on: status.browser_enabled, basis: '浏览器工具能力开关' },
   ];
 
   return (
@@ -498,7 +497,7 @@ export default function Overview({ status, overview, analytics, alerts, tasks, o
             icon={ScrollText}
             title="最近任务"
             hint={tasksHint}
-            hintTitle={`来源 /tasks：按 updated_at 倒序，本次载入 ${countText(loadedTaskCount)} 条${isNumber(tasks.limit) ? `（请求上限 ${tasks.limit}）` : ''}；页面展示最近 8 条`}
+            hintTitle={`来源 /tasks：按 updated_at 倒序请求最近 8 条，本次返回 ${countText(loadedTaskCount)} 条`}
           />
           <div className="scrollbar-thin max-h-[380px] space-y-2 overflow-y-auto pr-1">
             {recentTasks.map((t) => {

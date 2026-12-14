@@ -1,5 +1,15 @@
 # 运行时访问与连接恢复
 
+## 无公网的文件上传和分享
+
+- 浏览器可直接上传到本机控制台，不依赖 `AGENTDOCK_SERVER_URL`。上传、预览和下载沿用控制台认证与大小限制。
+- Nexus Workers 控制台的「文件中转」允许上传到在线的目标主机。浏览器提供 SHA-256，Worker 每次最多转发 256 KiB，文件不写入 Nexus 存储。Core 对未完成的上传限制并发并自动清理，只有完整且校验通过才保存到本机。\n- 已配对 Nexus Workers 时，可在文件详情显式生成分享链接。Core 只向配对 HTTPS 原点发送有效产物的元数据，不发送文件内容或跟随重定向；Worker 从设备令牌确定节点。访问临时链接时通过现有节点连接读取文件并校验 SHA-256。
+- 链接最长 1 小时、不会超过文件保留期。下载只限节点在线且文件仍有效；任何持有链接的人都能下载。旧版 Worker 不支持签名时，文件仍留在本机。
+
+## 命令会话状态等待
+
+`session_observe` 的 `status` 支持可选整数 `wait_seconds`（默认 0，最大 45）。会话先结束就返回最终结果；等待时间先到就返回当前状态和未读输出。取消观察不停止命令，`list` 不等待。
+
 ## Windows 控制面板与托盘
 
 控制面板和托盘通过 CLI 读取 Core 与 Tunnel 状态；CLI 优先查询本地控制管道，失败后由独立进程查询系统状态。
@@ -187,3 +197,9 @@ Windows 使用 `powershell -NoProfile -File scripts/test/test-install-windows.ps
 `go test ./internal/mcp/client ./internal/mcp/oauthclient ./internal/tool/file` 覆盖跨源凭据保护、后台发现畸形工具、失效会话恢复、授权清除与准备/换码/刷新竞态，以及回滚恢复窗口的并发文件冲突。
 
 这些自动化测试使用隔离的临时目录和模拟服务，不等同于真实网络上的多日运行、睡眠唤醒或安装包升级验收。
+
+### Bash 工具的 profile（macOS / Linux）
+
+普通主机 `bash` 仍以非登录、非交互的 `bash -c` 执行，不自动加载宿主的 `~/.bash_profile`、`~/.bashrc` 或 `~/.zshrc`。默认在常见 Android SDK 安装位置发现可执行的 `adb` 后，把 `platform-tools` 追加到默认 PATH，不抢占已有 CLI；请求显式传入 PATH 或配置 PATH 映射时，跳过此补充。
+
+要加载自己的 profile，在 Core 的 `agentdock.env` 配置 `AGENTDOCK_BASH_PROFILE=/absolute/path/to/agentdock-bash-profile.sh` 后重启 Core。用只由你控制、非交互、无输出的文件，不要指向项目里的脚本；每次普通 Bash 调用都会读取它。文件不可读时调用明确失败；删除配置并重启可回退。通过 `skill_ref` 绑定的命令、非 Bash 解释器和 Windows/WSL 不加载此 profile。若需要让管道中任一命令失败即反映到退出码，可在专用 profile 或单条命令中写 `set -o pipefail`；默认不改变现有管道行为。

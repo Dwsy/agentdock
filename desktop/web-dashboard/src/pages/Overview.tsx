@@ -259,6 +259,7 @@ export function ToolBars({
 
 const statusMeta: Record<string, { label: string; cls: string }> = {
   completed: { label: '已完成', cls: 'bg-emerald-500/10 text-emerald-500' },
+  archived: { label: '已归档', cls: 'bg-slate-500/10 text-slate-500' },
   active: { label: '进行中', cls: 'bg-sky-500/10 text-sky-500' },
   blocked: { label: '阻塞', cls: 'bg-amber-500/10 text-amber-500' },
   pending: { label: '待处理', cls: 'bg-muted/20 text-muted-foreground' },
@@ -284,7 +285,7 @@ export default function Overview({ status, overview, analytics, alerts, tasks, o
     : '任务概览暂不可用';
 
   const blockedTasks = overviewAvailable ? countText(overview.tasks?.blocked) : DASH;
-  const blockedSub = overviewAvailable ? `已完成 ${countText(overview.tasks?.completed)}` : '任务概览暂不可用';
+  const blockedSub = overviewAvailable ? `已完成 ${countText(overview.tasks?.completed)} · 已归档 ${countText(overview.tasks?.archived)}` : '任务概览暂不可用';
 
   const totalCalls = analyticsAvailable ? countText(analytics.total_calls, compact) : DASH;
   const callsSub = !analyticsAvailable

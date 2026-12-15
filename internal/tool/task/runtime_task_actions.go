@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/uvwt/agentdock/internal/taskstate"
 )
@@ -17,7 +18,7 @@ const maxRuntimeTaskActionBytes = 64 << 10
 // runtimeTaskActionNames 是任务写操作端点允许的动作。
 // 这里只暴露控制面板需要的原子写入；final_review 仍归 task_manage 工具的
 // 完整状态机。block/resume 只转发到既有状态机，不另设迁移规则。
-var runtimeTaskActionNames = []string{"checkpoint", "complete", "block", "resume", "delete"}
+var runtimeTaskActionNames = []string{"checkpoint", "complete", "block", "resume", "archive", "restore_archive", "delete"}
 
 type runtimeTaskActionRequest struct {
 	Action           string   `json:"action"`
@@ -89,6 +90,21 @@ func (s *Service) RuntimeTaskAction(id string, body []byte) (Result, error) {
 		if err != nil {
 			return nil, taskActionWriteError(err)
 		}
+		return runtimeTaskActionResult(request.Action, task), nil
+	case "archive", "restore_archive":
+		if request.Action == "archive" && request.Summary == "" {
+			return nil, runtimeTaskActionError("archive summary is required")
+		}
+		var task taskstate.Task
+		if request.Action == "archive" {
+			task, err = s.tasks.Archive(id, request.Summary, time.Time{})
+		} else {
+			task, err = s.tasks.RestoreArchive(id)
+		}
+		if err != nil {
+			return nil, taskActionWriteError(err)
+		}
+		s.notifyTaskEvent(task)
 		return runtimeTaskActionResult(request.Action, task), nil
 	case "delete":
 		task, err := s.tasks.Delete(id)

@@ -17,7 +17,7 @@ export function indexTaskInbox(tasks: Task[], unread: ReadonlySet<string>): Reco
   const all = [...tasks].sort((a, b) => taskTime(b) - taskTime(a) || a.id.localeCompare(b.id));
   return {
     attention: all.filter((task) => taskAttention(task) !== undefined),
-    unread: all.filter((task) => unread.has(task.id)),
+    unread: all.filter((task) => task.status !== 'archived' && unread.has(task.id)),
     all,
   };
 }

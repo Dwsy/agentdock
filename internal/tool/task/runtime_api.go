@@ -25,6 +25,7 @@ func (s *Service) RuntimeOverviewContext(ctx context.Context) (map[string]any, e
 		"active":            counts.Active,
 		"completed":         counts.Completed,
 		"blocked":           counts.Blocked,
+		"archived":          counts.Archived,
 		"active_recent_24h": counts.ActiveRecent,
 		// 计数不是无界的全量哈希：控制台需要知道扫描了多少条、截断发生在哪里。
 		"scope": map[string]any{
@@ -48,8 +49,8 @@ func (s *Service) RuntimeTasksContext(ctx context.Context, status string, limit 
 // 之外多一个 Any（宽搜索），因为控制台只有一个搜索框。
 func (s *Service) RuntimeTaskListContext(ctx context.Context, filter taskstate.ListFilter) (Result, error) {
 	statusFilter := taskstate.Status(strings.ToLower(strings.TrimSpace(string(filter.Status))))
-	if statusFilter != "" && statusFilter != taskstate.StatusActive && statusFilter != taskstate.StatusBlocked && statusFilter != taskstate.StatusCompleted {
-		return nil, toolErrorDetails("INVALID_STATUS", "unsupported task status filter", "validation", map[string]any{"status": statusFilter, "allowed": []string{"active", "blocked", "completed"}})
+	if statusFilter != "" && statusFilter != taskstate.StatusActive && statusFilter != taskstate.StatusBlocked && statusFilter != taskstate.StatusCompleted && statusFilter != taskstate.StatusArchived {
+		return nil, toolErrorDetails("INVALID_STATUS", "unsupported task status filter", "validation", map[string]any{"status": statusFilter, "allowed": []string{"active", "blocked", "completed", "archived"}})
 	}
 	if len([]rune(filter.Query)) > maxTaskListQueryRunes || len([]rune(filter.Path)) > maxTaskListPathRunes || len([]rune(filter.Any)) > maxTaskListQueryRunes {
 		return nil, toolErrorDetails("INVALID_ARGUMENT", "task search term is too long", "validation", map[string]any{"max_query": maxTaskListQueryRunes, "max_path": maxTaskListPathRunes})

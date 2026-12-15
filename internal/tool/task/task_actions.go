@@ -5,11 +5,12 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/uvwt/agentdock/internal/taskstate"
 )
 
-var taskActions = []string{"create", "list", "get", "checkpoint", "block", "resume", "final_review", "complete"}
+var taskActions = []string{"create", "list", "get", "checkpoint", "block", "resume", "final_review", "complete", "archive", "restore_archive"}
 
 var workflowTemplateActions = []string{"publish", "retire", "list", "get", "get_many", "match"}
 
@@ -226,8 +227,8 @@ func (s *Service) Manage(ctx context.Context, request ManageRequest) (Result, er
 		return result, nil
 	case "list":
 		status := taskstate.Status(input.Status)
-		if status != "" && status != taskstate.StatusActive && status != taskstate.StatusBlocked && status != taskstate.StatusCompleted {
-			return nil, toolErrorDetails("INVALID_STATUS", "unsupported task status filter", "validation", map[string]any{"status": status, "allowed": []string{"active", "blocked", "completed"}})
+		if status != "" && status != taskstate.StatusActive && status != taskstate.StatusBlocked && status != taskstate.StatusCompleted && status != taskstate.StatusArchived {
+			return nil, toolErrorDetails("INVALID_STATUS", "unsupported task status filter", "validation", map[string]any{"status": status, "allowed": []string{"active", "blocked", "completed", "archived"}})
 		}
 		if err := validateTaskListFilter(input.Query, input.Path); err != nil {
 			return nil, err
@@ -286,6 +287,10 @@ func (s *Service) Manage(ctx context.Context, request ManageRequest) (Result, er
 		task, err = s.tasks.FinalReview(input.TaskID, review)
 	case "complete":
 		task, err = s.tasks.Complete(input.TaskID)
+	case "archive":
+		task, err = s.tasks.Archive(input.TaskID, input.Summary, time.Time{})
+	case "restore_archive":
+		task, err = s.tasks.RestoreArchive(input.TaskID)
 	default:
 		return nil, toolErrorDetails("INVALID_ACTION", "unsupported task_manage action", "validation", map[string]any{"action": input.Action, "allowed": taskActions})
 	}
@@ -293,7 +298,7 @@ func (s *Service) Manage(ctx context.Context, request ManageRequest) (Result, er
 		return nil, taskToolError(err)
 	}
 	// 与 Runtime 任务写操作同一套事件投影：checkpoint/complete 成功后发布 task 事件。
-	if input.Action == "checkpoint" || input.Action == "complete" {
+	if input.Action == "checkpoint" || input.Action == "complete" || input.Action == "archive" || input.Action == "restore_archive" {
 		s.notifyTaskEvent(task)
 	}
 	return Result{"action": input.Action, "task_id": task.ID, "task_summary": compactTaskSummary(task), "state_dir": s.tasks.Root()}, nil

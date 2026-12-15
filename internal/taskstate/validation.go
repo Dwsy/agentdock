@@ -205,6 +205,9 @@ func conditionBigramSet(value string) map[string]struct{} {
 }
 
 func requireMutable(task *Task) error {
+	if task.Status == StatusArchived {
+		return errors.New("archived tasks must be restored before editing")
+	}
 	if task.Status == StatusCompleted {
 		return errors.New("completed tasks are immutable")
 	}

@@ -417,7 +417,11 @@ export default function Traces({
 
   // 项目分组只对已筛选的行做投影：先走工具/状态/搜索/头值，再分项目。
   const projectPaths = data?.project_paths;
-  const projectGroups = useMemo(() => groupTracesByProject(rows, projectPaths), [rows, projectPaths]);
+  const taskFirstProjection = data?.project_paths_task_first;
+  const projectGroups = useMemo(
+    () => groupTracesByProject(rows, projectPaths, { taskById, taskFirstProjection }),
+    [rows, projectPaths, taskById, taskFirstProjection],
+  );
   const projectByTraceId = useMemo(() => {
     const projects = new Map<number, TraceProjectGroup>();
     for (const group of projectGroups) {

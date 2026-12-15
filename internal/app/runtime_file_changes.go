@@ -242,7 +242,14 @@ func traceProjectRoot(path string) string {
 
 func traceDirectoryProjectRoot(start string) string {
 	dir := start
+	// 家目录不是项目根：用户常在 ~/ 下留 package.json 之类的散落文件，命中它会把
+	// 整个家目录误判成项目，~/ 下所有文件都被归到同一个假项目里。越过家目录再往上
+	// 找也没有意义，所以到 home 就停。
+	home, _ := os.UserHomeDir()
 	for range 24 {
+		if home != "" && dir == home {
+			break
+		}
 		for _, marker := range traceProjectMarkers {
 			if _, err := os.Stat(filepath.Join(dir, marker)); err == nil {
 				return dir

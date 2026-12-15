@@ -15,6 +15,7 @@ type SubtaskProgress struct {
 	Completed int `json:"completed"`
 	Active    int `json:"active"`
 	Blocked   int `json:"blocked"`
+	Archived  int `json:"archived"`
 }
 
 // ProgressFor 按 parent_id 扫描直接子任务并汇总状态计数。
@@ -38,6 +39,8 @@ func (s *Store) ProgressFor(ctx context.Context, parentID string) (SubtaskProgre
 			progress.Completed++
 		case StatusBlocked:
 			progress.Blocked++
+		case StatusArchived:
+			progress.Archived++
 		default:
 			progress.Active++
 		}

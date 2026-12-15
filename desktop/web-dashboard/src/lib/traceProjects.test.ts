@@ -103,3 +103,26 @@ test('按次数降序排列，未分类固定最后', () => {
   ]);
   assert.deepEqual(groups.map((g) => g.full), ['/b/two', '/a/one', '']);
 });
+
+test('old Core: a task-bound trace never adopts an inferred subdirectory', () => {
+  const records = [
+    rec({ id: 161623, task_id: 'tsk_2d', tool: 'read_file' }),
+    rec({ id: 2, task_id: 'empty', command: { workdir: '/w/app' } }),
+    rec({ id: 3, task_id: 'deleted', command: { workdir: '/w/app' } }),
+    rec({ id: 4, tool: 'search_text' }),
+  ];
+  const inferred = { 161623: '/w/bw-platform/ui-cabinet/app', 2: '/w/app', 3: '/w/app', 4: '/w/app' };
+  const taskById = new Map([['tsk_2d', { project: '/w/bw-platform' }], ['empty', {}]]);
+  const groups = groupTracesByProject(records, inferred, { taskById });
+  assert.deepEqual(groups.map(g => [g.name, g.records.map(r => r.id)]), [
+    ['app', [4]], ['bw-platform', [161623]], ['未分类', [2, 3]],
+  ]);
+});
+
+test('new Core: task-first projection also labels tasks absent from the web task list', () => {
+  const trace = rec({ id: 161623, task_id: 'tsk_2d', command: { workdir: '/w/app' } });
+  const taskById = new Map([['tsk_2d', { project: '/w/stale' }]]);
+  const options = { taskFirstProjection: true, taskById };
+  assert.equal(traceProjectPath(trace, { 161623: '/w/bw-platform' }, options), '/w/bw-platform');
+  assert.equal(traceProjectPath(trace, {}, options), '');
+});

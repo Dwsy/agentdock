@@ -87,6 +87,8 @@ func (s *Store) ListWithProgressContext(ctx context.Context, filter ListFilter) 
 				progress.Completed++
 			case StatusBlocked:
 				progress.Blocked++
+			case StatusArchived:
+				progress.Archived++
 			default:
 				progress.Active++
 			}
@@ -115,7 +117,13 @@ func (s *Store) ListWithProgressContext(ctx context.Context, filter ListFilter) 
 		return nil, nil, 0, err
 	}
 	hitCount := len(matched)
-	sort.Slice(matched, func(i, j int) bool { return matched[i].UpdatedAt.After(matched[j].UpdatedAt) })
+	sort.Slice(matched, func(i, j int) bool {
+		left, right := matched[i], matched[j]
+		if (left.Status == StatusArchived) != (right.Status == StatusArchived) {
+			return left.Status != StatusArchived
+		}
+		return left.UpdatedAt.After(right.UpdatedAt)
+	})
 	if len(matched) > limit {
 		matched = matched[:limit]
 	}
@@ -195,6 +203,9 @@ func matchTaskProjectPath(project, path string) bool {
 // title / goal / summary / project。控制台额外用 project 的展示名再匹配一次，
 // 服务端 project 已是小写原文，包含匹配即可覆盖。
 func taskMatchesQuery(task *Task, needle string) bool {
+	if task.Archive != nil && strings.Contains(strings.ToLower(task.Archive.Summary), needle) {
+		return true
+	}
 	for _, value := range []string{task.Title, task.Goal, task.Summary, task.Project} {
 		if strings.Contains(strings.ToLower(value), needle) {
 			return true

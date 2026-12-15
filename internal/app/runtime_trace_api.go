@@ -1,6 +1,10 @@
 package app
 
-import "github.com/uvwt/agentdock/internal/observability"
+import (
+	"strings"
+
+	"github.com/uvwt/agentdock/internal/observability"
+)
 
 // RuntimeTraces 返回当前 trace 窗口内的调用记录。
 // trace 关闭时也返回成功结构（mode=off），让控制面板能区分“未开启”和“查询失败”。
@@ -19,6 +23,7 @@ func (r *Runtime) RuntimeTraces(query observability.TraceQuery) (Result, error) 
 		}
 		if query.Summary && query.Projects {
 			result["project_paths"] = map[uint64]string{}
+			result["project_paths_task_first"] = true
 			result["file_names"] = map[uint64][]string{}
 		}
 		return result, nil
@@ -41,9 +46,23 @@ func (r *Runtime) RuntimeTraces(query observability.TraceQuery) (Result, error) 
 	if withProjects {
 		paths := make(map[uint64]string)
 		fileNames := make(map[uint64][]string)
+		taskProjects := make(map[string]string)
 		for i, record := range records {
-			if path := r.traceProjectPath(record); path != "" {
-				paths[record.ID] = path
+			var project string
+			if taskID := strings.TrimSpace(record.TaskID); taskID != "" {
+				// One lookup per distinct task on this page, including tasks
+				// not present in the dashboard's current task list.
+				var seen bool
+				project, seen = taskProjects[taskID]
+				if !seen {
+					project = strings.TrimSpace(r.taskTools.ProjectForTask(taskID))
+					taskProjects[taskID] = project
+				}
+			} else {
+				project = r.traceProjectPath(record)
+			}
+			if project != "" {
+				paths[record.ID] = project
 			}
 			if names := traceFileNames(record); len(names) > 0 {
 				fileNames[record.ID] = names
@@ -51,6 +70,7 @@ func (r *Runtime) RuntimeTraces(query observability.TraceQuery) (Result, error) 
 			records[i] = record.Summary()
 		}
 		result["project_paths"] = paths
+		result["project_paths_task_first"] = true
 		result["file_names"] = fileNames
 	}
 	return result, nil

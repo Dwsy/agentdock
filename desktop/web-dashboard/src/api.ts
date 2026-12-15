@@ -9,7 +9,6 @@ export type Status = {
   agentdock_default_dir: string;
   path_model: string;
   auth_enabled: boolean;
-  browser_enabled: boolean;
   manual_llm_enabled?: boolean;
   memory_enabled: boolean;
   nexus_enabled: boolean;
@@ -27,6 +26,7 @@ export type Overview = {
     completed: number;
     blocked: number;
     active_recent_24h: number;
+    archived?: number;
     /** 取样范围：扫描到的任务总数、统计上限与「近期活跃」窗口。 */
     scope?: {
       limit?: number;
@@ -196,7 +196,14 @@ export type SubtaskProgress = {
   completed: number;
   active: number;
   blocked: number;
+  archived?: number;
   has_subtasks: boolean;
+};
+
+export type TaskArchive = {
+  previous_status: string;
+  archived_at: string;
+  summary: string;
 };
 
 export type Task = {
@@ -218,6 +225,7 @@ export type Task = {
   created_at: string;
   updated_at: string;
   completed_at?: string;
+  archive?: TaskArchive;
   step_count: number;
   completed_step_count: number;
   event_count: number;
@@ -263,6 +271,7 @@ export type TaskDetail = {
     created_at: string;
     updated_at: string;
     completed_at?: string;
+    archive?: TaskArchive;
   };
 };
 
@@ -395,8 +404,10 @@ export type Traces = {
   view: string;
   tools: string[];
   records: TraceRecord[];
-  /** Web 摘要附带的目录归属，按追踪 ID 索引。 */
+  /** Web 摘要的项目归属，按追踪 ID 索引。 */
   project_paths?: Record<string, string>;
+  /** 为 true 时，带 task_id 的路径仅来自任务，空缺代表未分类。 */
+  project_paths_task_first?: boolean;
   /** 读写文件调用的文件名，按追踪 ID 索引。 */
   file_names?: Record<string, string[]>;
   /** 是否还有更早的匹配记录；旧 Core 不提供时为 undefined。 */

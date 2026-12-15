@@ -68,6 +68,7 @@ const OverviewRecentWindow = 24 * time.Hour
 type OverviewCounts struct {
 	Active       int
 	Completed    int
+	Archived     int
 	Blocked      int
 	ActiveRecent int
 	Matched      int
@@ -112,6 +113,8 @@ func (s *Store) OverviewCountsContext(ctx context.Context, limit int) (OverviewC
 			counts.Completed++
 		case StatusBlocked:
 			counts.Blocked++
+		case StatusArchived:
+			counts.Archived++
 		}
 		if item.status == StatusActive && !item.updatedAt.Before(recentCutoff) {
 			counts.ActiveRecent++
@@ -205,6 +208,10 @@ func cloneTask(task Task) Task {
 		review.OpenRisks = slices.Clone(review.OpenRisks)
 		review.MissingChecks = slices.Clone(review.MissingChecks)
 		task.FinalReview = &review
+	}
+	if task.Archive != nil {
+		archive := *task.Archive
+		task.Archive = &archive
 	}
 	if task.CompletedAt != nil {
 		completedAt := *task.CompletedAt

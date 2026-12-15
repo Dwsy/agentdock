@@ -58,6 +58,9 @@ func (s *Store) CreateSubtask(parentID, title, goal, project, device string, con
 	if err != nil {
 		return Task{}, err
 	}
+	if parent.Status == StatusArchived {
+		return Task{}, errors.New("archived parent must be restored before adding subtasks")
+	}
 	if parent.Status == StatusCompleted {
 		return Task{}, fmt.Errorf("%w: %s", ErrParentTaskCompleted, parentID)
 	}

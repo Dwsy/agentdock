@@ -96,8 +96,10 @@ func TestServeStdioAdvertisesStableContextInstructions(t *testing.T) {
 			if result == nil || result.Instructions != test.want {
 				t.Fatalf("InitializeResult() = %#v, want stable instructions %q", result, test.want)
 			}
-			if !strings.Contains(result.Instructions, "workspace_context") {
-				t.Fatalf("stable instructions do not explain workspace_context: %q", result.Instructions)
+			for _, guidance := range []string{"workspace_context", "已有任务", "普通步骤留在原任务", "`parent_id`", "子任务 `task_id`"} {
+				if !strings.Contains(result.Instructions, guidance) {
+					t.Fatalf("initialize instructions missing %q: %q", guidance, result.Instructions)
+				}
 			}
 			if err := session.Close(); err != nil {
 				t.Fatalf("Close() error = %v", err)

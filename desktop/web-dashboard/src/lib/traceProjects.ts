@@ -8,8 +8,20 @@ export const NO_PROJECT_PATH = '';
 
 type TraceProjectPaths = Record<string, string>;
 
+type TraceProjectOptions = {
+  taskById?: ReadonlyMap<string, { project?: string }>;
+  taskFirstProjection?: boolean;
+};
+
 /** 旧 Core 的摘要只有命令和变更路径。 */
-export function traceProjectPath(record: TraceRecord, paths?: TraceProjectPaths): string {
+export function traceProjectPath(record: TraceRecord, paths?: TraceProjectPaths, options?: TraceProjectOptions): string {
+  const taskId = record.task_id?.trim();
+  if (taskId) {
+    // An old Core can return an inferred directory even for a task-bound row.
+    // Don't fall back to it when the task is missing or has no project.
+    if (options?.taskFirstProjection) return normalizeProject(paths?.[String(record.id)]);
+    return normalizeProject(options?.taskById?.get(taskId)?.project);
+  }
   if (paths) return normalizeProject(paths[String(record.id)]);
   const workdir = normalizeProject(record.command?.workdir);
   if (workdir) return workdir;
@@ -63,10 +75,10 @@ function disambiguate(groups: TraceProjectGroup[]): void {
  * 按项目路径给调用分组。同一路径的调用归一组，统计次数、失败数、平均耗时；
  * 按次数降序，未分类固定排最后。分组只做展示投影，不改动记录本身。
  */
-export function groupTracesByProject(records: TraceRecord[], paths?: TraceProjectPaths): TraceProjectGroup[] {
+export function groupTracesByProject(records: TraceRecord[], paths?: TraceProjectPaths, options?: TraceProjectOptions): TraceProjectGroup[] {
   const buckets = new Map<string, TraceProjectGroup>();
   for (const record of records) {
-    const full = traceProjectPath(record, paths);
+    const full = traceProjectPath(record, paths, options);
     const key = full || NO_PROJECT_PATH;
     const errors = traceOutcome(record) === 'error' ? 1 : 0;
     const existing = buckets.get(key);

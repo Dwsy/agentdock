@@ -9,6 +9,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); dates u
 
 ### Changed / 变更
 
+- **Web 控制台清除已砍能力的残留配置与文案（2026-12-12）**：此前 ACP、浏览器自动化与 macOS Accessibility（`cd487da3`）以及 recall 向量检索（`9884132a`）已从后端整栈移除，但 Web 控制台前端未同步清理——配置页「能力」分组仍显示 5 个已失效的环境变量（`AGENTDOCK_BROWSER_ENABLED` / `BROWSER_CDP_URL` / `BROWSER_REUSE_EXISTING_CDP` / `ACP_ENABLED` / `ACP_DEFAULT_PROFILE`），概览页仍读后端已不再返回的 `browser_enabled` 显示 Browser 开关。现在删除这些死字段、`Status` 类型里的 `browser_enabled` 与 App 空壳兜底值；RemoteAccess 与类型注释中「Nexus 承担 recall/evolution/task/资源库」的过时描述改为「统一 MCP 接入、跨设备路由与产物传输」。随 AgentDock 用户指南与 `agents-context.md` 同步删除 Recall/Workflow 已不存在的能力描述。`traceToolGroups.ts` 里 `recall_*` 的分组映射**保留**——历史追踪记录仍带这些工具名，删掉会让旧记录失去分组。前端类型检查与构建通过。
+
 - **调用追踪：`task_manage` 入参补齐列表摘要，详情默认展开结构化入参（2026-12-11）**：`task_manage` 的结果几乎全是同一份任务状态回显，连续几条调用在列表里长得一模一样（只显示同一个关联任务名），详情页入参又默认折叠、还要点开才看得见那行长 JSON。现在落盘时从已脱敏的 Arguments 预览派生一个 `args_summary` 小字段（动作 + 一句摘要，如 `checkpoint · 已完成 4 份文档`），summary 投影保留它，列表行直接以它作标题；旧记录没有该字段时前端自然降级。详情页对 `task_manage`/`task_create` 默认展开入参，并按字段拆开展示（动作、摘要、完成步骤、当前步骤…），原始 JSON 仍可复制。
 - **任务看板拖拽闭环 + 子任务卡片内展开（2026-12-11）**：任务看板此前只能拖到「已完成」列并尝试完成，拖到「阻塞」「进行中」列都无响应，父卡的子任务进度条也点不开。现在 Runtime 写接口开放 `block`/`resume` 两个动作（复用既有状态机校验与固定摘要兜底，不复制迁移规则；`final_review` 仍只归 `task_manage`，已通过评审的任务拖到阻塞列会被后端明确拒绝）；前端 `taskAction` 统一发 `complete`/`block`/`resume`，拖拽合法性按「源状态 → 目标列」同一套判定决定落点高亮与是否发请求，失败按后端原话明确提示前往详情页评审。父任务卡的子任务进度条改为可点击展开，展开后直接列出其直接子任务（从全量任务按 `parent_id` 过滤，点行进详情；搜索模式下回退当前看板数据），与详情页的「一层子任务摘要」口径一致。已验证：后端 `internal/tool/task`、`internal/taskstate`、`internal/runtimeapi` 共 249 条测试通过，前端类型检查通过，浏览器实测三条拖拽拒绝/成功路径与子任务展开均正常。
 
@@ -37,6 +39,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); dates u
 - **`bash` / `file_edit` / `run_code` 新增可选入参 `intent`，让模型说明「为什么调这个工具」**：schema 上限 280 字符（`toolcontract.IntentMaxLength`），只在这三个会被人审阅的高价值工具上公开；不传完全不影响调用，传了则按通用脱敏规则清洗后存入 trace 记录的新字段 `intent`（记录时按 rune 再兜一次 `IntentMaxChars`，兼容已落盘的旧数据）。`intent` 属索引信息而不属正文，因此 `Summary()` 投影保留它，列表接口不拉详情也能显示；同时参与 trace 自由文本搜索，并作为 CSV 导出的末尾追加列。Web 控制台调用追踪的列表行以两行限高渲染、详情页顶部单独成条，**只在 Web 控制台呈现**，macOS / Windows 原生界面不改。改动覆盖三处请求结构（`command.ExecRequest` / `file.EditRequest` / `coderun.Request`）与契约测试，新增 `internal/observability/trace_intent_test.go`、`internal/app/runtime_trace_intent_test.go`。
 
 ### Fixed / 修复
+
+- **`run_code` 入参 schema 补回「code 与 path 恰好给一个」的互斥约束**：`f98074c2` 给 `run_code` 增加 `path` / `persist` 入参时，把原来的 `required: ["code"]` 换成了纯描述文字里的「exactly one of code/path is required」——JSON Schema 描述不是约束，于是空入参 `{}`、`code` 与 `path` 同时给出都能通过 schema 校验，只能等运行期 `runner.go` 才报「exactly one of code or path is required」，客户端侧的输入校验形同虚设。现在入参 schema 加 `oneOf`（两个分支各声明 `type: object` 与对应 `required`，与 `file_publish` 的既有写法一致），空入参与双给都被 schema 拒绝。
+
+- **调用追踪不再把家目录误判成项目根**：项目根是「从文件路径向上找 `.git` / `go.mod` / `package.json` 等标记，命中的那一层」。家目录里常留着散落的 `package.json`（例如在 ~ 下直接跑过一次 `npm install`），一旦命中，`~` 下所有文件都会被归进同一个假项目，追踪页的项目分组就此错位。现在向上查找到用户家目录就停：家目录本身不算项目根，家目录以下的项目照常识别。
+
+- **配置回显里 `AGENTDOCK_MANUAL_LLM_MODELS` 按运行期的归一化形式显示**：模型别名在 `agentdock.env` 里保留用户原文（如 ` gemini4neon, , gemini4neon, another-model `），运行期按逗号切分、去首尾空格、丢空项。回显与「是否已生效」判断此前直接拿原文和归一化后的生效值比，于是重启后两者永远不相等——「待重启生效」提示消不掉，回显也一直显示未生效的原始文本。现在比较与回显都先归一化（`config.NormalizeCommaSeparated`）。
+
+- **补齐 `task_manage` 契约测试与脚本治理清单（2026-12-15）**：任务归档功能给 `task_manage` 的 action 枚举加了 `archive` / `restore_archive`，`internal/mcp/registry_test.go` 的期望值没同步，`internal/mcp` 整包测试红；`ade994a7` 新增的三个脚本（`scripts/install/install-agentdock-nexus.ps1`、`scripts/install/windows-supervisor/start-agentdock.ps1`、`scripts/nexus/node-exec.sh`）没有登记进 `scripts/governance/inventory.yaml`，`scripts/test` 的治理清单测试在 HEAD 上就已失败。现在期望值补齐两个归档动作，三个脚本按用途登记（便携版安装 / Windows supervisor / 运维手工脚本），`internal/observability` 两个文件同时补 `gofmt` 对齐。
+
+- **`bash` profile 测试不再受宿主环境影响**：`TestHostBashProfileFindsADBWithoutReplacingExplicitPATH` 想验证「默认 PATH 能找到 `$HOME/Library/Android/sdk/platform-tools` 下的 adb」，但开发机自己的 PATH 里就有真 adb（`~/Library/Android/sdk/platform-tools/adb`），它会抢在 AgentDock 追加的目录之前命中，测试在装了 Android SDK 的机器上必然失败。现在测试先从继承的 PATH 里剔掉真实的 SDK `platform-tools` 目录，只验证 AgentDock 自己的追加逻辑。
 
 - **命令输出被截断时，完整输出的外挂路径现在可见**：命令输出超过「最后 2000 行或 50KB（先到为准）」时，完整内容会被写到 `<AgentDockHome>/tmp/command-output-*.txt`，路径放在结果的 `full_output_path` 字段——但这个字段此前**没有任何消费方**：既没进 trace 记录，Web 控制台与 macOS 卡片也不渲染。于是调用追踪页只显示被截断的片段，看不到「完整输出在哪」，只能重新跑一遍命令。现在 `internal/observability/trace_command.go` 会把 `full_output_path` 收进 trace，Web 控制台在输出块下方显示橙色提示条（「输出已截断，完整内容见 <路径>」+ 复制按钮），macOS 端在「output truncated」徽标旁补同样的路径。
 

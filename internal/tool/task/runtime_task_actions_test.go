@@ -178,7 +178,7 @@ func TestRuntimeTaskActionRejectsInvalidRequests(t *testing.T) {
 	}{
 		{name: "malformed json", body: `{"action":`},
 		{name: "missing action", body: `{}`},
-		{name: "unknown action", body: `{"action":"archive"}`},
+		{name: "unknown action", body: `{"action":"not_a_task_action"}`},
 		{name: "unknown field", body: `{"action":"delete","bogus":true}`},
 		{name: "checkpoint without steps", body: `{"action":"checkpoint"}`},
 		{name: "trailing json value", body: `{"action":"delete"} {}`},
@@ -272,5 +272,40 @@ func TestRuntimeTaskActionResultIsStableJSONContract(t *testing.T) {
 		if !strings.Contains(body, field) {
 			t.Fatalf("action JSON is missing %s: %s", field, body)
 		}
+	}
+}
+
+func TestArchiveIsSeparateFromCompletionAndRestorable(t *testing.T) {
+	service, _ := newTaskTestService(t)
+	id := newActionTask(t, service)
+	mustTaskAction(t, service, id, `{"action":"checkpoint","completed_step_ids":["inspect"],"current_step_id":"verify","summary":"inspected; awaiting verification"}`)
+	got, err := service.Manage(t.Context(), ManageRequest{Action: "archive", TaskID: id, Summary: "refer to project report"})
+	if err != nil || got["task_summary"].(map[string]any)["status"] != taskstate.StatusArchived {
+		t.Fatalf("archive = %v, %v", got, err)
+	}
+	list, err := service.RuntimeTasks("archived", 10)
+	if err != nil || list["count"] != 1 {
+		t.Fatalf("archived list = %v, %v", list, err)
+	}
+	mcpList, err := service.Manage(t.Context(), ManageRequest{Action: "list", Status: "archived", Query: "project report"})
+	if err != nil || mcpList["count"] != 1 {
+		t.Fatalf("archive review search = %v, %v", mcpList, err)
+	}
+	counts, err := service.RuntimeOverview()
+	if err != nil || counts["archived"] != 1 || counts["completed"] != 0 || counts["active"] != 0 {
+		t.Fatalf("counts = %v, %v", counts, err)
+	}
+	task, err := service.tasks.Get(id)
+	if err != nil || task.Archive == nil || task.Archive.PreviousStatus != taskstate.StatusActive ||
+		task.CompletedAt != nil || task.Summary != "inspected; awaiting verification" ||
+		task.Steps[0].Status != taskstate.StepCompleted || task.Steps[1].Status != taskstate.StepInProgress {
+		t.Fatalf("archived task = %#v, %v", task, err)
+	}
+	_, err = service.RuntimeTaskAction(id, []byte(`{"action":"block"}`))
+	requireActionError(t, err, "INVALID_STATUS", "conflict")
+	mustTaskAction(t, service, id, `{"action":"restore_archive"}`)
+	task, err = service.tasks.Get(id)
+	if err != nil || task.Status != taskstate.StatusActive || task.Archive != nil || task.CompletedAt != nil {
+		t.Fatalf("restored task = %#v, %v", task, err)
 	}
 }

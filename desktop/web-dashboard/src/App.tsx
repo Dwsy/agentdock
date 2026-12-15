@@ -240,7 +240,7 @@ function Dashboard({ onOpenBackground }: { onOpenBackground: () => void }) {
         if (prev) return { ...prev, ...got } as Snapshot; // 保留上次成功的数据
         // 首次加载：缺失的用空壳补上，保证页面能渲染（status 失败也用兜底）
         return {
-          status: got.status ?? { ok: false, service: 'agentdock', version: '-', agentdock_home: '-', agentdock_default_dir: '-', path_model: '-', auth_enabled: false, browser_enabled: false, memory_enabled: false, nexus_enabled: false, tool_count: 0, tools: [] },
+          status: got.status ?? { ok: false, service: 'agentdock', version: '-', agentdock_home: '-', agentdock_default_dir: '-', path_model: '-', auth_enabled: false, memory_enabled: false, nexus_enabled: false, tool_count: 0, tools: [] },
           overview: got.overview ?? { ok: false, source: '', tasks: { active: 0, completed: 0, blocked: 0, active_recent_24h: 0 }, skills: { count: 0 }, plugins: { count: 0, available: false }, mcp: { count: 0 } },
           analytics: got.analytics ?? { ok: false, source: '', started_at: '', total_calls: 0, total_errors: 0, window_calls: 0, active_calls: 0, total_input_tokens: 0, total_output_tokens: 0, process: { goroutines: 0, heap_alloc_bytes: 0, heap_inuse_bytes: 0, heap_sys_bytes: 0, gc_cycles: 0, uptime_ms: 0 }, tool_stats: [], recent_calls: [], daily_tokens: [] },
           alerts: got.alerts ?? { ok: false, source: '', alerts: [], resolved_count: 0, rules: [] },

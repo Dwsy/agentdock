@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -42,15 +43,17 @@ const STATUS_UI: Record<TaskStatusKind, { badge: string; dot: string }> = {
   blocked: { badge: 'bg-amber-500/10 text-amber-500', dot: 'bg-amber-500' },
   pending: { badge: 'bg-violet-500/10 text-violet-500', dot: 'bg-violet-500' },
   completed: { badge: 'bg-emerald-500/10 text-emerald-500', dot: 'bg-emerald-500' },
+  archived: { badge: 'bg-slate-500/10 text-slate-500', dot: 'bg-slate-500' },
   unknown: { badge: 'bg-muted/20 text-muted-foreground', dot: 'bg-muted-foreground/60' },
 };
 
-/** 四个常驻分段；待处理与其他只在有任务（或正被筛选）时出现。 */
+/** 常驻分段；待处理与其他只在有任务（或正被筛选）时出现。 */
 const BASE_SEGMENTS: { kind: StatusFilter; label: string }[] = [
   { kind: 'all', label: '全部' },
   { kind: 'active', label: '进行中' },
   { kind: 'blocked', label: '阻塞' },
   { kind: 'completed', label: '已完成' },
+  { kind: 'archived', label: '已归档' },
 ];
 
 function fullTime(iso: string): string {
@@ -275,6 +278,7 @@ const BOARD_COLUMNS: BoardColumn[] = [
   { kind: 'blocked', label: '阻塞', icon: CircleAlert, dotClass: 'bg-amber-500' },
   { kind: 'pending', label: '待处理', icon: CircleOff, dotClass: 'bg-violet-500' },
   { kind: 'completed', label: '已完成', icon: CheckCircle2, dotClass: 'bg-emerald-500' },
+  { kind: 'archived', label: '已归档', icon: Archive, dotClass: 'bg-slate-500' },
   { kind: 'unknown', label: '其他', icon: Circle, dotClass: 'bg-muted-foreground/60' },
 ];
 
@@ -297,6 +301,7 @@ export default function Tasks({
   const [status, setStatus] = usePersistedState<StatusFilter>('tasks-status', 'all');
   const [projectKey, setProjectKey] = usePersistedState<string>('tasks-project-key', ALL_PROJECTS);
   const [doneOpen, setDoneOpen] = usePersistedState<boolean>('tasks-board-done-open', false);
+  const [archiveOpen, setArchiveOpen] = usePersistedState<boolean>('tasks-board-archive-open', false);
   const [alertsOpen, setAlertsOpen] = useState(false);
   // 拖拽中的任务（仅本页内存态）与拖拽结果提示：提示是短命的，不必持久化。
   const [draggingId, setDraggingId] = useState<string | null>(null);
@@ -381,7 +386,7 @@ export default function Tasks({
     ...(scope.statusCounts.pending > 0 || status === 'pending'
       ? [{ kind: 'pending' as const, label: '待处理' }]
       : []),
-    BASE_SEGMENTS[3],
+    ...BASE_SEGMENTS.slice(3),
     ...(scope.statusCounts.unknown > 0 || status === 'unknown'
       ? [{ kind: 'unknown' as const, label: '其他' }]
       : []),
@@ -405,12 +410,9 @@ export default function Tasks({
   const selectSegment = useCallback((kind: StatusFilter) => {
     setStatus(kind);
     if (kind === 'completed') setDoneOpen(true);
-    const target: TaskStatusKind | null =
-      kind === 'active' || kind === 'blocked' || kind === 'pending' || kind === 'completed' || kind === 'unknown'
-        ? kind
-        : null;
-    if (target) requestAnimationFrame(() => scrollToColumn(target));
-  }, [scrollToColumn]);
+    if (kind === 'archived') setArchiveOpen(true);
+    if (kind !== 'all') requestAnimationFrame(() => scrollToColumn(kind));
+  }, [scrollToColumn, setArchiveOpen, setDoneOpen]);
   const visibleColumns = BOARD_COLUMNS.filter((column) => {
     if (column.kind === 'pending') return scope.statusCounts.pending > 0 || status === 'pending';
     if (column.kind === 'unknown') return scope.statusCounts.unknown > 0 || status === 'unknown';
@@ -721,7 +723,10 @@ export default function Tasks({
                     const Icon = column.icon;
                     const isCompletedColumn = column.kind === 'completed';
                     const isDropTarget = dragOverKind === column.kind;
-                    const isCollapsedDone = isCompletedColumn && !doneOpen;
+                    const isArchivedColumn = column.kind === 'archived';
+                    const canCollapse = isCompletedColumn || isArchivedColumn;
+                    const updateOpen = isArchivedColumn ? setArchiveOpen : setDoneOpen;
+                    const isCollapsed = canCollapse && !(isArchivedColumn ? archiveOpen : doneOpen);
                     return (
                       <section
                         key={column.kind}
@@ -741,14 +746,14 @@ export default function Tasks({
                           <Icon size={14} className="shrink-0 text-muted-foreground" />
                           <h3 className="text-[13px] font-semibold">{column.label}</h3>
                           <span className="tabular ml-auto text-[11px] text-muted-foreground">{fmt.format(tasks.length)}</span>
-                          {isCompletedColumn && (
+                          {canCollapse && (
                             <button
-                              onClick={() => setDoneOpen((value) => !value)}
-                              aria-expanded={!isCollapsedDone}
-                              aria-label={isCollapsedDone ? '展开已完成列' : '收起已完成列'}
+                              onClick={() => updateOpen((value) => !value)}
+                              aria-expanded={!isCollapsed}
+                              aria-label={`${isCollapsed ? '展开' : '收起'}${column.label}列`}
                               className="u-press shrink-0 rounded-md p-1 text-muted-foreground hover:bg-card/60 hover:text-foreground"
                             >
-                              <ChevronDown size={14} className={`transition-transform ${isCollapsedDone ? '-rotate-90' : ''}`} />
+                              <ChevronDown size={14} className={`transition-transform ${isCollapsed ? '-rotate-90' : ''}`} />
                             </button>
                           )}
                         </header>
@@ -757,12 +762,12 @@ export default function Tasks({
                             拖卡片到这里尝试完成；未通过评审的任务会被拒绝，请打开详情走评审。
                           </p>
                         )}
-                        {isCollapsedDone ? (
+                        {isCollapsed ? (
                           <button
-                            onClick={() => setDoneOpen(true)}
+                            onClick={() => updateOpen(true)}
                             className="u-press mx-2 mb-3 rounded-lg border border-dashed border-border/70 px-3 py-2 text-left text-xs text-muted-foreground hover:bg-card/50 hover:text-foreground"
                           >
-                            已完成 {tasks.length} 条，点击展开
+                            {column.label} {tasks.length} 条，点击展开
                           </button>
                         ) : (
                           <div

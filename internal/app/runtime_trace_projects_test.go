@@ -256,3 +256,32 @@ func TestTraceProjectPathStructuredFields(t *testing.T) {
 		t.Fatalf("delegated project = %q, want %q", got, want)
 	}
 }
+
+func TestTraceProjectUsesTaskBeforeDirectory(t *testing.T) {
+	rt := newTraceTestRuntime(t, config.TraceModeMemory)
+	withProject := createTaskForSearch(t, rt, "task project", "test task project", "bw-platform")
+	withoutProject := createTaskForSearch(t, rt, "no project", "test empty project", "")
+	actual := filepath.Join(rt.ws.Root(), "app")
+	if err := os.MkdirAll(actual, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	record := func(taskID string) uint64 {
+		return rt.traces.Record(observability.TraceRecord{
+			Tool: "bash", TaskID: taskID, Command: &observability.CommandTrace{Workdir: actual},
+		})
+	}
+	forTask, repeated, noProject, missing, noTask := record(withProject), record(withProject), record(withoutProject), record("tsk_gone"), record("")
+	page, err := rt.RuntimeTraces(observability.TraceQuery{Summary: true, Projects: true, Tool: "bash", Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := page["project_paths"].(map[uint64]string)
+	if page["project_paths_task_first"] != true || paths[forTask] != "bw-platform" ||
+		paths[repeated] != "bw-platform" || paths[noProject] != "" || paths[missing] != "" || paths[noTask] == "" {
+		t.Fatalf("unexpected project mapping: %v", paths)
+	}
+	retained, ok := rt.traces.RecordByID(forTask)
+	if !ok || retained.Command == nil || retained.Command.Workdir != actual {
+		t.Fatalf("project projection modified real command directory: %v", retained.Command)
+	}
+}

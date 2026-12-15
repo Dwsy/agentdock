@@ -82,6 +82,11 @@ func compactTaskSummary(task taskstate.Task) map[string]any {
 			"verified_count": len(task.FinalReview.VerifiedFacts), "risk_count": len(task.FinalReview.OpenRisks), "reviewed_at": task.FinalReview.ReviewedAt,
 		}
 	}
+	if task.Archive != nil {
+		archive := *task.Archive
+		archive.Summary = truncateString(archive.Summary, 300)
+		summary["archive"] = archive
+	}
 	if task.CompletedAt != nil {
 		summary["completed_at"] = *task.CompletedAt
 	}
@@ -111,7 +116,7 @@ func compactTaskListItem(task taskstate.Task, progress taskstate.SubtaskProgress
 	if task.Device != "" {
 		item["device"] = task.Device
 	}
-	for _, key := range []string{"current_step", "summary", "blocker"} {
+	for _, key := range []string{"current_step", "summary", "blocker", "archive"} {
 		if value, ok := summary[key]; ok {
 			item[key] = value
 		}
@@ -131,7 +136,7 @@ func reviewStatus(task taskstate.Task) string {
 // 附 has_subtasks 方便列表页判断是否渲染子任务入口。
 func subtaskProgressResult(task taskstate.Task, progress taskstate.SubtaskProgress) map[string]any {
 	return map[string]any{
-		"total": progress.Total, "completed": progress.Completed, "active": progress.Active, "blocked": progress.Blocked,
+		"total": progress.Total, "completed": progress.Completed, "active": progress.Active, "blocked": progress.Blocked, "archived": progress.Archived,
 		"has_subtasks": progress.Total > 0,
 	}
 }
@@ -147,6 +152,8 @@ func progressesOf(children []taskstate.Task) taskstate.SubtaskProgress {
 			progress.Completed++
 		case taskstate.StatusBlocked:
 			progress.Blocked++
+		case taskstate.StatusArchived:
+			progress.Archived++
 		default:
 			progress.Active++
 		}

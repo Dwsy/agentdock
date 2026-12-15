@@ -49,6 +49,7 @@ const (
 	StatusActive    Status = "active"
 	StatusBlocked   Status = "blocked"
 	StatusCompleted Status = "completed"
+	StatusArchived  Status = "archived"
 )
 
 type Condition struct {
@@ -66,18 +67,27 @@ type FinalReviewInput struct {
 }
 
 type FinalReview struct {
-	Status        string    `json:"status"`
-	Summary       string    `json:"summary"`
-	VerifiedFacts []string  `json:"verified_facts,omitempty"`
-	OpenRisks     []string  `json:"open_risks,omitempty"`
-	MissingChecks []string  `json:"missing_checks,omitempty"`
-	ReviewedAt    time.Time `json:"reviewed_at"`
+	// ReviewRevision was written by older cores and must survive archival.
+	ReviewRevision string    `json:"review_revision,omitempty"`
+	Status         string    `json:"status"`
+	Summary        string    `json:"summary"`
+	VerifiedFacts  []string  `json:"verified_facts,omitempty"`
+	OpenRisks      []string  `json:"open_risks,omitempty"`
+	MissingChecks  []string  `json:"missing_checks,omitempty"`
+	ReviewedAt     time.Time `json:"reviewed_at"`
 }
 
 type Event struct {
 	Type      string    `json:"type"`
 	Summary   string    `json:"summary"`
 	CreatedAt time.Time `json:"created_at"`
+}
+
+// ArchiveInfo stores the progress review separately from the task's own outcome.
+type ArchiveInfo struct {
+	PreviousStatus Status    `json:"previous_status"`
+	ArchivedAt     time.Time `json:"archived_at"`
+	Summary        string    `json:"summary"`
 }
 
 type Task struct {
@@ -103,5 +113,6 @@ type Task struct {
 	FinalReview     *FinalReview        `json:"final_review,omitempty"`
 	CreatedAt       time.Time           `json:"created_at"`
 	UpdatedAt       time.Time           `json:"updated_at"`
+	Archive         *ArchiveInfo        `json:"archive,omitempty"`
 	CompletedAt     *time.Time          `json:"completed_at,omitempty"`
 }

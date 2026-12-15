@@ -16,7 +16,7 @@ func taskCreateInputProperties(cfg config.Config) map[string]any {
 		"title":                 stringProp("Short task title."),
 		"goal":                  stringProp("Fixed task goal."),
 		"completion_conditions": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "string"}, "description": "Conditions that must be true before final_review can pass."},
-		"parent_id":             stringProp("Optional parent task id. When set, the new task becomes a direct child of that task (single-parent tree like GitHub sub-issues); omitted project/device are inherited from the parent. Only allowed while the parent is not completed."),
+		"parent_id":             stringProp("Optional existing parent task ID. Creates a direct child for independently tracked work. Omitted project/device inherit from the parent."),
 		"project":               stringProp("Optional project identifier stored with the task."),
 		"device":                stringProp("Optional device identifier stored with the task."),
 		"steps": map[string]any{
@@ -43,23 +43,23 @@ func ManageInputSchema(cfg config.Config) map[string]any {
 	stringProp := toolcontract.String
 	boundedIntProp := toolcontract.BoundedInteger
 	props := map[string]any{
-		"action":             map[string]any{"type": "string", "description": "Task lifecycle action. Use checkpoint to update live step progress.", "enum": []string{"create", "list", "get", "checkpoint", "block", "resume", "final_review", "complete"}},
-		"task_id":            stringProp("Persistent task id for get, checkpoint, block, resume, final_review, or complete."),
-		"parent_id":          stringProp("Direct parent task id. On create: file the new task under this parent. On list: return only direct children of this parent. Rejected on other actions."),
+		"action":             map[string]any{"type": "string", "description": "Task lifecycle action. Use checkpoint to update live step progress.", "enum": []string{"create", "list", "get", "checkpoint", "block", "resume", "final_review", "complete", "archive", "restore_archive"}},
+		"task_id":            stringProp("Persistent task id for get, checkpoint, block, resume, final_review, complete, archive, or restore_archive."),
 		"step_id":            stringProp("Task step id for a single-step checkpoint."),
 		"completed_step_ids": map[string]any{"type": "array", "minItems": 1, "maxItems": 12, "uniqueItems": true, "items": map[string]any{"type": "string"}, "description": "Task step ids to mark completed in one atomic batch checkpoint."},
 		"current_step_id":    stringProp("Single task step id to mark in_progress in a batch checkpoint."),
-		"status":             map[string]any{"type": "string", "description": "Action-specific status: task list filter, single-step checkpoint status, or final review status.", "enum": []string{"active", "blocked", "completed", "pending", "in_progress", "pass", "failed"}},
+		"status":             map[string]any{"type": "string", "description": "Action-specific status: task list filter, single-step checkpoint status, or final review status.", "enum": []string{"active", "blocked", "completed", "archived", "pending", "in_progress", "pass", "failed"}},
 		"query":              stringProp("Case-insensitive keyword filter for action=list. Matches task title, goal, summary, and project, the same fields as the Web console task search."),
 		"path":               stringProp("Case-insensitive path or project filter for action=list. Matches when the task project equals the given path, is an ancestor directory of it, is contained in it, or is the same directory name, and also matches files the task edited or directories it ran commands in. Use it to find the tasks behind a file path or a project root."),
 		"limit":              boundedIntProp("Maximum tasks returned by list. Defaults to 50 and is capped at 200.", 1, 200),
-		"summary":            stringProp("Current progress, blocker, resume, or final review summary."),
+		"summary":            stringProp("Current progress, blocker, resume, final review, or archive summary."),
 		"verified":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Facts verified during final_review. Required when status=pass."},
 		"risks":              map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Remaining risks. Required when final_review status=failed."},
 	}
 	for name, schema := range taskCreateInputProperties(cfg) {
 		props[name] = schema
 	}
+	props["parent_id"] = stringProp("On create: create a direct child of this parent (omitted project/device inherit). On list: return only direct children of this parent. Other actions use task_id, not parent_id.")
 	return taskManageInputObject(props)
 }
 
@@ -89,7 +89,7 @@ func ManageOutputSchema(cfg config.Config) map[string]any {
 		"final_review":         objectProp("Compact final review state with status and counts."),
 		"tasks":                arrayProp("Compact task summaries ordered by most recent update."),
 		"subtasks":             arrayProp("Direct child task summaries returned only by get, one level deep."),
-		"subtask_progress":     objectProp("Direct-child progress counts (total/completed/active/blocked) returned by get and embedded in list items."),
+		"subtask_progress":     objectProp("Direct-child progress counts (total/completed/active/blocked/archived) returned by get and embedded in list items."),
 		"count":                intProp("Returned item count."),
 		"matched_count":        intProp("Tasks matching the list filter before limit was applied."),
 		"state_dir":            stringProp("Local AgentDock task state directory."),

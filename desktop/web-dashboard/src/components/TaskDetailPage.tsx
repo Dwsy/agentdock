@@ -18,6 +18,7 @@ const TaskFileChanges = lazy(() => import('./TaskFileChanges'));
 
 const statusMeta: Record<string, { label: string; cls: string }> = {
   completed: { label: '已完成', cls: 'bg-emerald-500/10 text-emerald-500' },
+  archived: { label: '已归档', cls: 'bg-slate-500/10 text-slate-500' },
   active: { label: '进行中', cls: 'bg-sky-500/10 text-sky-500' },
   blocked: { label: '阻塞', cls: 'bg-amber-500/10 text-amber-500' },
   in_progress: { label: '进行中', cls: 'bg-sky-500/10 text-sky-500' },
@@ -82,7 +83,7 @@ function fallbackDetail(task: Task): TaskDetail {
       id: task.id, title: task.title, goal: task.goal, project: task.project,
       status: task.status, phase: task.phase, review_status: task.review_status, blocker: task.blocker,
       conditions: [], steps: [], events: [], summary: task.summary ?? '',
-      created_at: task.created_at, updated_at: task.updated_at, completed_at: task.completed_at,
+      created_at: task.created_at, updated_at: task.updated_at, completed_at: task.completed_at, archive: task.archive,
     },
   };
 }
@@ -309,6 +310,7 @@ export default function TaskDetailPage({
         <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
           <span>创建 {fullTime(t.created_at)}</span>
           <span title={fullTime(t.updated_at)}>更新 {relTime(t.updated_at)}</span>
+          {t.archive && <span>归档 {fullTime(t.archive.archived_at)} · 原状态：{statusOf(t.archive.previous_status).label}</span>}
           {t.completed_at && <span>完成 {fullTime(t.completed_at)}</span>}
           {stepCount > 0 && <span>步骤 {detail.ok ? doneSteps : fallback?.completed_step_count ?? 0}/{stepCount}</span>}
         </div>
@@ -326,6 +328,12 @@ export default function TaskDetailPage({
           <AlertTriangle size={15} className="mt-0.5 shrink-0" />
           <div className="min-w-0"><div className="mb-1 text-xs font-semibold">阻塞原因 <FreshMark mark={marks.blocker} /></div><DetailText text={t.blocker || "阻塞原因已清除"} /></div>
         </div>
+      )}
+
+      {t.archive && (
+        <Panel className="px-3 py-3 sm:px-4">
+          <Section icon={FileText} title="归档说明"><DetailText text={t.archive.summary} /></Section>
+        </Panel>
       )}
 
       {(t.goal || t.summary || marks.goal || marks.summary) && (

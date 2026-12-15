@@ -7,13 +7,14 @@ export const ALL_PROJECTS = '__all_projects__';
 export const UNCLASSIFIED_PROJECT = '';
 export const UNCLASSIFIED_LABEL = '未分类';
 
-export type TaskStatusKind = 'active' | 'completed' | 'blocked' | 'pending' | 'unknown';
+export type TaskStatusKind = 'active' | 'completed' | 'archived' | 'blocked' | 'pending' | 'unknown';
 export type StatusFilter = TaskStatusKind | 'all';
 
 export type TaskCounts = {
   total: number;
   active: number;
   completed: number;
+  archived: number;
   blocked: number;
   pending: number;
   unknown: number;
@@ -47,7 +48,7 @@ export type TaskScope = {
 };
 
 /**
- * 状态只认后端约定的四个值。其余值保留原文展示，避免把未知状态
+ * 状态只认后端和历史记录约定的值。其余值保留原文展示，避免把未知状态
  * 硬塞进 pending 或 active 而误导执行中的判断。
  */
 export function classifyStatus(raw: string | undefined): { kind: TaskStatusKind; label: string } {
@@ -57,6 +58,8 @@ export function classifyStatus(raw: string | undefined): { kind: TaskStatusKind;
       return { kind: 'active', label: '进行中' };
     case 'completed':
       return { kind: 'completed', label: '已完成' };
+    case 'archived':
+      return { kind: 'archived', label: '已归档' };
     case 'blocked':
       return { kind: 'blocked', label: '阻塞' };
     case 'pending':
@@ -85,7 +88,7 @@ export function projectBasename(value: string): string {
 }
 
 export function countTasks(tasks: Task[]): TaskCounts {
-  const counts: TaskCounts = { total: 0, active: 0, completed: 0, blocked: 0, pending: 0, unknown: 0 };
+  const counts: TaskCounts = { total: 0, active: 0, completed: 0, archived: 0, blocked: 0, pending: 0, unknown: 0 };
   for (const task of tasks) {
     counts.total += 1;
     counts[classifyStatus(task.status).kind] += 1;
@@ -105,6 +108,7 @@ const TASK_STATUS_RANK: Record<TaskStatusKind, number> = {
   pending: 2,
   unknown: 3,
   completed: 4,
+  archived: 5,
 };
 
 function updatedAt(task: Task): number {
@@ -215,7 +219,7 @@ export function resolveSelectedProjectKey(groups: ProjectGroup[], oldKey: string
 export function taskMatchesQuery(task: Task, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
-  return [task.title, task.summary, task.goal, task.project, normalizeProject(task.project)].some((value) =>
+  return [task.title, task.summary, task.archive?.summary, task.goal, task.project, normalizeProject(task.project)].some((value) =>
     (value ?? '').toLowerCase().includes(needle),
   );
 }

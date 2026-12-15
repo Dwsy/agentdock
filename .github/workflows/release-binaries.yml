@@ -1,0 +1,137 @@
+name: Release binaries
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (for example v1.0.1)
+        required: true
+        type: string
+      publish:
+        description: Publish the six verified archives to GitHub Releases
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  dashboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Validate version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: '[[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: desktop/web-dashboard/package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: desktop/web-dashboard/pnpm-lock.yaml
+      - run: make dashboard
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dashboard
+          path: internal/httpx/dashboard/dist
+          if-no-files-found: error
+
+  build:
+    name: Build ${{ matrix.os }} ${{ matrix.arch }}
+    needs: dashboard
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [linux, darwin, windows]
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v8
+        with:
+          name: dashboard
+          path: internal/httpx/dashboard/dist
+      - name: Build and package
+        env:
+          CGO_ENABLED: '0'
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          test -r internal/httpx/dashboard/dist/index.html
+          mkdir -p package/bin package/share/agentdock assets
+          bin=agentdock
+          if [[ "$GOOS" == windows ]]; then bin=agentdock.exe; fi
+          flags="-s -w -X github.com/uvwt/agentdock/internal/buildinfo.Version=$VERSION -X github.com/uvwt/agentdock/internal/buildinfo.Commit=$GITHUB_SHA -X github.com/uvwt/agentdock/internal/buildinfo.BuildDate=$(date -u +%FT%TZ)"
+          go build -trimpath -ldflags "$flags" -o "package/bin/$bin" ./cmd/agentdock
+          case "$GOOS/$GOARCH" in
+            linux/amd64) expected='ELF.*x86-64';;
+            linux/arm64) expected='ELF.*aarch64';;
+            darwin/amd64) expected='Mach-O.*x86_64';;
+            darwin/arm64) expected='Mach-O.*arm64';;
+            windows/amd64) expected='PE32\+.*x86-64';;
+            windows/arm64) expected='PE32\+.*(Aarch64|ARM64)';;
+          esac
+          file "package/bin/$bin" | grep -Ei "$expected"
+          cp -R core-skills package/share/agentdock/
+          cp LICENSE package/
+          asset="agentdock_${GOOS}_${GOARCH}"
+          if [[ "$GOOS" == windows ]]; then
+            (cd package && zip -qr "../assets/$asset.zip" bin share LICENSE)
+          else
+            tar -C package -czf "assets/$asset.tar.gz" bin share LICENSE
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: agentdock-${{ matrix.os }}-${{ matrix.arch }}
+          path: assets/*
+          if-no-files-found: error
+
+  publish:
+    if: ${{ inputs.publish }}
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-binaries-${{ inputs.version }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: agentdock-*
+          path: assets
+          merge-multiple: true
+      - name: Publish verified binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          ref="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$VERSION" --jq '.[] | select(.ref == "refs/tags/'"$VERSION"'") | [.object.type,.object.sha] | @tsv')"
+          tag_args=()
+          if [[ -n "$ref" ]]; then
+            read -r type sha <<< "$ref"
+            if [[ "$type" == tag ]]; then
+              sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq .object.sha)"
+            fi
+            [[ "$sha" == "$GITHUB_SHA" ]] || { echo "Existing tag does not point to this build." >&2; exit 1; }
+            tag_args+=(--verify-tag)
+          fi
+          files=(
+            assets/agentdock_linux_amd64.tar.gz assets/agentdock_linux_arm64.tar.gz
+            assets/agentdock_darwin_amd64.tar.gz assets/agentdock_darwin_arm64.tar.gz
+            assets/agentdock_windows_amd64.zip assets/agentdock_windows_arm64.zip
+          )
+          for file in "${files[@]}"; do test -s "$file"; done
+          printf 'Portable AgentDock Core builds for Linux, macOS and Windows (x64 and ARM64). Includes the local web dashboard and bundled skills. No desktop installers or platform signatures.\n\nSHA-256:\n```text\n' > notes.md
+          (cd assets && sha256sum *) >> notes.md
+          printf '```\n' >> notes.md
+          gh release create "$VERSION" "${files[@]}" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" "${tag_args[@]}" --title "AgentDock $VERSION" --notes-file notes.md

@@ -285,6 +285,11 @@ export default function PrivacyPage() {
         </div>
       </Panel>
 
+      <Banner tone="amber" icon={AlertTriangle} title="这个开关不保护 ChatGPT 聊天正文">
+        仅保护经过 AgentDock 的受支持内容，如手动推理请求和 MCP 工具返回。直接在 ChatGPT 输入框粘贴文字或上传截图，
+        不会经过 AgentDock 脱敏。发送前请先在本机移除密钥；已经发送过的真实密钥请撤销并换新。
+      </Banner>
+
       {actionError && (
         <Banner tone="red" icon={AlertTriangle} title="操作失败" onClose={() => setActionError(null)}>
           {actionError}

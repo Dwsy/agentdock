@@ -798,6 +798,13 @@ func splitCommaSeparated(value string) []string {
 	return result
 }
 
+// NormalizeCommaSeparated 把逗号分隔列表归一化成运行期实际使用的形式：去掉每项
+// 首尾空格、丢掉空项，再用逗号连接。env 文件保留用户原文，回显和「是否已生效」
+// 的判断都要用归一化后的形式，否则重启后两者永远不相等。
+func NormalizeCommaSeparated(value string) string {
+	return strings.Join(splitCommaSeparated(value), ",")
+}
+
 func getenv(key, fallback string) string {
 	if value := os.Getenv(key); value != "" {
 		return value

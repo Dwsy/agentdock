@@ -59,11 +59,6 @@ const CAPABILITY_GROUP: FieldGroup = {
   icon: Monitor,
   fields: [
     { key: 'AGENTDOCK_MCP_APPS_MODE', label: 'MCP Apps 模式', kind: 'enum', options: [{ value: 'full', label: '完整' }, { value: 'compact', label: '紧凑' }, { value: 'off', label: '关闭' }] },
-    { key: 'AGENTDOCK_BROWSER_ENABLED', label: '浏览器自动化', kind: 'bool' },
-    { key: 'AGENTDOCK_BROWSER_CDP_URL', label: 'CDP 地址', kind: 'text', hint: '留空则自动发现或新启浏览器' },
-    { key: 'AGENTDOCK_BROWSER_REUSE_EXISTING_CDP', label: '复用已有浏览器', kind: 'bool' },
-    { key: 'AGENTDOCK_ACP_ENABLED', label: 'ACP 编码代理', kind: 'bool' },
-    { key: 'AGENTDOCK_ACP_DEFAULT_PROFILE', label: '默认 ACP Profile', kind: 'text' },
     { key: 'AGENTDOCK_MANUAL_LLM_ENABLED', label: '手动推理桥接', kind: 'bool', hint: '开放 /v1/responses（SSE）与精简 2 工具 /mcp/manual；支持热切换，其余调优参数重启生效' },
   ],
 };

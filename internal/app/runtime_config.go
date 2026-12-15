@@ -20,6 +20,10 @@ import (
 	"github.com/uvwt/agentdock/internal/rtk"
 )
 
+// manualLLMModelsConfigKey 的值在运行期会被归一化（逗号切分、去空格、去空项），
+// env 文件里保留的却是用户原文，两者比较前要先归一化。
+const manualLLMModelsConfigKey = "AGENTDOCK_MANUAL_LLM_MODELS"
+
 // 配置 API 只暴露这份白名单里的键：token、OAuth 密钥、设备身份等敏感项
 // 既不回显也不允许从这里改，避免把凭据带进 Web 控制台。
 var editableConfigKeys = []string{
@@ -189,6 +193,12 @@ func mergeStoredConfigValues(effective map[string]string, stored map[string]stri
 		storedValue, ok := stored[key]
 		if !ok {
 			continue
+		}
+		if key == manualLLMModelsConfigKey {
+			// env 文件里保留用户原文，运行期按逗号切分归一化。比较和回显都用归一化
+			// 后的形式，否则重启后 stored 与 effective 永远不相等，「待重启」提示
+			// 消不掉，回显也会一直显示未生效的原始文本。
+			storedValue = config.NormalizeCommaSeparated(storedValue)
 		}
 		if storedValue == effective[key] {
 			continue

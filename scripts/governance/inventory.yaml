@@ -38,6 +38,27 @@ scripts:
     deletable: false
     notes: Setup RedirectionGuard 进程树到当前用户 interactive session 的内部薄 broker；通过原生 service task-start 选择 RunEx session。
 
+  - path: scripts/install/install-agentdock-nexus.ps1
+    class: runtime-adapter
+    owner: installer
+    public_contract: false
+    deletable: false
+    notes: Windows 便携版安装 + NexusDock 配对脚本；下载 zip 并校验 SHA256、落盘 Core 后启动，再把配对码交给节点完成 NodeDO 配对。
+
+  - path: scripts/install/windows-supervisor/start-agentdock.ps1
+    class: runtime-adapter
+    owner: installer
+    public_contract: false
+    deletable: false
+    notes: 便携版 supervisor。由 Task Scheduler 经 start-agentdock.vbs 拉起：等本地代理端口就绪、只在交互 session 起托盘、反复拉起 Core 直到报告 nexus_connected。@@INSTALL_ROOT@@ 由 install-agentdock-nexus.ps1 替换。
+
+  - path: scripts/nexus/node-exec.sh
+    class: dev
+    owner: release
+    public_contract: false
+    deletable: true
+    notes: 运维手工脚本。用 MCP token 经 NexusDock 的 MCP 端点在注册节点上执行一条命令，依赖 curl 与 python3。
+
   - path: scripts/test/check-scripts.sh
     class: test
     owner: ci

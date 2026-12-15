@@ -177,7 +177,7 @@ type TraceRecord struct {
 	// run_code）。与 Arguments 不同，它是给人看的自由文本而不是工具入参，
 	// 所以单独成字段：summary 投影会保留它，控制面板才能在不拉详情的情况下
 	// 显示调用动机。
-	Intent    string `json:"intent,omitempty"`
+	Intent string `json:"intent,omitempty"`
 	// ArgsSummary 是列表页专用的一小段入参摘要（动作 + 关键字段），
 	// Summary() 投影保留它：完整 Arguments 会让 100 条列表膨胀到 MB 级，
 	// 但只丢不留的话，task_manage 这类「结果几乎一样、区别全在入参」的
@@ -185,9 +185,9 @@ type TraceRecord struct {
 	// 旧记录没有时为空，前端降级为只显示工具名。
 	ArgsSummary string `json:"args_summary,omitempty"`
 	Arguments   string `json:"arguments,omitempty"`
-	Result    string `json:"result,omitempty"`
-	Error     string `json:"error,omitempty"`
-	Truncated bool   `json:"truncated,omitempty"`
+	Result      string `json:"result,omitempty"`
+	Error       string `json:"error,omitempty"`
+	Truncated   bool   `json:"truncated,omitempty"`
 	// Command 只在命令类工具（bash 等）非空：它把命令、cwd 与输出
 	// 拆成有上限的独立字段，UI 才能分段渲染并标出到底哪一侧被截断。
 	Command *CommandTrace `json:"command,omitempty"`

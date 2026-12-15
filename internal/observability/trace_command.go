@@ -57,33 +57,33 @@ func IntentFromArgsWithRedact(args map[string]any, commandRedactEnabled bool) st
 // UI 只能原文展示；结构化字段才能让详情页分段渲染并按需展开。
 type CommandTrace struct {
 	// Summary 是列表页专用的一行摘要（命令首行），列表请求不再下发正文。
-	Summary                 string `json:"summary,omitempty"`
-	Command                 string `json:"command,omitempty"`
-	Workdir                 string `json:"workdir,omitempty"`
-	Runtime                 string `json:"runtime,omitempty"`
-	WSLDistribution         string `json:"wsl_distribution,omitempty"`
-	SkillRef                string `json:"skill_ref,omitempty"`
-	ExecutionMode           string `json:"execution_mode,omitempty"`
-	TimeoutMS               *int   `json:"timeout_ms,omitempty"`
-	YieldTimeMS             *int   `json:"yield_time_ms,omitempty"`
-	MaxOutputBytes          *int   `json:"max_output_bytes,omitempty"`
-	Action                  string `json:"action,omitempty"`
-	SessionID               string `json:"session_id,omitempty"`
-	Status                  string `json:"status,omitempty"`
-	ElapsedMS               *int   `json:"elapsed_ms,omitempty"`
-	Stdout                  string `json:"stdout,omitempty"`
-	Stderr                  string `json:"stderr,omitempty"`
-	StdoutBytes             int    `json:"stdout_bytes,omitempty"`
-	StderrBytes             int    `json:"stderr_bytes,omitempty"`
-	ExitCode                *int   `json:"exit_code,omitempty"`
-	CommandOK               *bool  `json:"command_ok,omitempty"`
-	TimedOut                bool   `json:"timed_out,omitempty"`
-	StdoutTruncated         bool   `json:"stdout_truncated,omitempty"`
-	StderrTruncated         bool   `json:"stderr_truncated,omitempty"`
+	Summary         string `json:"summary,omitempty"`
+	Command         string `json:"command,omitempty"`
+	Workdir         string `json:"workdir,omitempty"`
+	Runtime         string `json:"runtime,omitempty"`
+	WSLDistribution string `json:"wsl_distribution,omitempty"`
+	SkillRef        string `json:"skill_ref,omitempty"`
+	ExecutionMode   string `json:"execution_mode,omitempty"`
+	TimeoutMS       *int   `json:"timeout_ms,omitempty"`
+	YieldTimeMS     *int   `json:"yield_time_ms,omitempty"`
+	MaxOutputBytes  *int   `json:"max_output_bytes,omitempty"`
+	Action          string `json:"action,omitempty"`
+	SessionID       string `json:"session_id,omitempty"`
+	Status          string `json:"status,omitempty"`
+	ElapsedMS       *int   `json:"elapsed_ms,omitempty"`
+	Stdout          string `json:"stdout,omitempty"`
+	Stderr          string `json:"stderr,omitempty"`
+	StdoutBytes     int    `json:"stdout_bytes,omitempty"`
+	StderrBytes     int    `json:"stderr_bytes,omitempty"`
+	ExitCode        *int   `json:"exit_code,omitempty"`
+	CommandOK       *bool  `json:"command_ok,omitempty"`
+	TimedOut        bool   `json:"timed_out,omitempty"`
+	StdoutTruncated bool   `json:"stdout_truncated,omitempty"`
+	StderrTruncated bool   `json:"stderr_truncated,omitempty"`
 	// FullOutputPath 指向被裁剪掉的完整输出文件（输出超限时会外挂到
 	// <AgentDockHome>/tmp/）。没有它，调用方在 50KB 截断后就失去了
 	//「完整内容在哪」的线索，只能重新跑一遍命令。
-	FullOutputPath string `json:"full_output_path,omitempty"`
+	FullOutputPath          string `json:"full_output_path,omitempty"`
 	CommandPreviewTruncated bool   `json:"command_preview_truncated,omitempty"`
 	StdoutPreviewTruncated  bool   `json:"stdout_preview_truncated,omitempty"`
 	StderrPreviewTruncated  bool   `json:"stderr_preview_truncated,omitempty"`

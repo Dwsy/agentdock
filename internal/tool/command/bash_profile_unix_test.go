@@ -50,6 +50,19 @@ func TestHostBashProfileFindsADBWithoutReplacingExplicitPATH(t *testing.T) {
 	svc, _ := newCommandTestService(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	// 宿主 PATH 里可能已含真实的 Android SDK platform-tools（本机装了 adb），它会抢在
+	// AgentDock 按 $HOME 追加的目录之前命中。剔除后测试只验证追加逻辑本身。
+	kept := make([]string, 0, 8)
+	for _, entry := range filepath.SplitList(os.Getenv("PATH")) {
+		if strings.HasSuffix(entry, filepath.Join("Android", "sdk", "platform-tools")) {
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	if len(kept) == 0 {
+		kept = []string{"/usr/bin", "/bin"}
+	}
+	t.Setenv("PATH", strings.Join(kept, ":"))
 	if err := os.WriteFile(filepath.Join(home, ".bashrc"), []byte("exit 91\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

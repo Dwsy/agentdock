@@ -28,13 +28,20 @@ func InputSchema() map[string]any {
 	code := toolcontract.String("Async JavaScript function body. Use await tools.<name>(arguments) and return the fields you need. Mutually exclusive with path; exactly one of code/path is required.")
 	code["minLength"] = 1
 	code["maxLength"] = maxCodeBytes
-	return toolcontract.InputObject(map[string]any{
+	schema := toolcontract.InputObject(map[string]any{
 		"code":    code,
 		"path":    toolcontract.String("Path to a script file containing the same async function body as code (tools/args/console are injected; no module system, imports, or top-level return outside the body). Relative paths resolve from the default working directory, like read_file. Mutually exclusive with code; exactly one of code/path is required."),
 		"persist": toolcontract.Boolean("Optional, default false. Only valid with code: writes the inline code to a server-generated file under the trace root before running and returns it as saved_path, so later runs can use path (or file_edit) instead of resending the whole script."),
 		"args":    toolcontract.OpenObject("Optional JSON object exposed to JavaScript as args. Defaults to {}."),
 		"intent":  toolcontract.BoundedString(toolcontract.IntentDescription, toolcontract.IntentMaxLength),
 	})
+	// code 与 path 是提供脚本体的两种互斥方式：必须且只能给一个。少了这个约束，
+	// 空入参和「两个都给」都能通过 schema 校验，只能等运行期才报错。
+	schema["oneOf"] = []map[string]any{
+		{"type": "object", "required": []string{"code"}},
+		{"type": "object", "required": []string{"path"}},
+	}
+	return schema
 }
 
 // OutputSchema describes the selected result and captured console output.

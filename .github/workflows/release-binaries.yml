@@ -11,6 +11,10 @@ on:
         description: Publish the six verified archives to GitHub Releases
         default: false
         type: boolean
+      replace_tag_object:
+        description: Exact old tag object SHA, only for an authorized tag replacement
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -32,11 +36,15 @@ jobs:
           node-version: '22'
           cache: pnpm
           cache-dependency-path: desktop/web-dashboard/pnpm-lock.yaml
-      - run: make dashboard
+      - name: Build dashboard on Linux
+        working-directory: desktop/web-dashboard
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
       - uses: actions/upload-artifact@v7
         with:
           name: dashboard
-          path: internal/httpx/dashboard/dist
+          path: desktop/web-dashboard/dist
           if-no-files-found: error
 
   build:
@@ -104,6 +112,7 @@ jobs:
       group: release-binaries-${{ inputs.version }}
       cancel-in-progress: false
     steps:
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v8
         with:
           pattern: agentdock-*
@@ -112,17 +121,23 @@ jobs:
       - name: Publish verified binaries
         env:
           GH_TOKEN: ${{ github.token }}
+          OLD_TAG_OBJECT: ${{ inputs.replace_tag_object }}
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           ref="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$VERSION" --jq '.[] | select(.ref == "refs/tags/'"$VERSION"'") | [.object.type,.object.sha] | @tsv')"
           tag_args=()
+          replace=false
           if [[ -n "$ref" ]]; then
             read -r type sha <<< "$ref"
+            object="$sha"
             if [[ "$type" == tag ]]; then
               sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq .object.sha)"
             fi
-            [[ "$sha" == "$GITHUB_SHA" ]] || { echo "Existing tag does not point to this build." >&2; exit 1; }
+            if [[ "$sha" != "$GITHUB_SHA" ]]; then
+              [[ "$OLD_TAG_OBJECT" =~ ^[0-9a-f]{40}$ && "$object" == "$OLD_TAG_OBJECT" ]] || { echo "Existing tag changed or replacement not approved." >&2; exit 1; }
+              replace=true
+            fi
             tag_args+=(--verify-tag)
           fi
           files=(
@@ -134,4 +149,8 @@ jobs:
           printf 'Portable AgentDock Core builds for Linux, macOS and Windows (x64 and ARM64). Includes the local web dashboard and bundled skills. No desktop installers or platform signatures.\n\nSHA-256:\n```text\n' > notes.md
           (cd assets && sha256sum *) >> notes.md
           printf '```\n' >> notes.md
-          gh release create "$VERSION" "${files[@]}" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" "${tag_args[@]}" --title "AgentDock $VERSION" --notes-file notes.md
+          gh release create "$VERSION" "${files[@]}" -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" "${tag_args[@]}" --title "AgentDock $VERSION" --notes-file notes.md
+          if [[ "$replace" == true ]]; then
+            git push --force-with-lease="refs/tags/$VERSION:$OLD_TAG_OBJECT" origin "$GITHUB_SHA:refs/tags/$VERSION"
+          fi
+          gh release edit "$VERSION" -R "$GITHUB_REPOSITORY" --draft=false
